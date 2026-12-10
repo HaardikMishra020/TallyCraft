@@ -1,0 +1,31 @@
+{
+  "name": "tally-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "vite build web",
+    "start": "node server/main.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "practice": "node tools/practice.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@fontsource-variable/anek-devanagari": "^5.3.1",
+    "@fontsource-variable/anek-latin": "^5.3.1",
+    "groq-sdk": "^1.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

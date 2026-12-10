@@ -1,0 +1,248 @@
+// The complete list of requests this app can send to Tally (R1).
+// Every one was tried on a real TallyPrime first. See docs/TALLY_RULES.md before adding any.
+// There is deliberately no stock item or unit request (R15), and none that works out GST (R14).
+// Changing or deleting always names one record that was read just before (R8).
+
+export type TallyRequest = Readonly<{ kind: 'read' | 'write'; headers: Record<string, string>; body: string }>;
+
+const issued = new WeakSet<object>();
+export const isFromCatalog = (r: object) => issued.has(r);
+
+function issue(kind: 'read' | 'write', headers: Record<string, string>, body: unknown): TallyRequest {
+  const r = Object.freeze({ kind, headers: Object.freeze({ version: '1', ...headers }), body: JSON.stringify(body) });
+  issued.add(r);
+  return r;
+}
+
+const variables = (format: string, company: string | null, more: Record<string, string> = {}) =>
+  Object.entries({ [format]: 'jsonex', ...(company === null ? {} : { svCurrentCompany: company }), ...more })
+    .map(([name, value]) => ({ name, value }));
+
+type RecordType = 'Company' | 'Group' | 'Ledger' | 'Voucher' | 'VoucherType' | 'StockItem' | 'Unit' | 'Godown';
+
+// Filters are built only from whole numbers and checked dates. User text never goes into one.
+function collection(type: RecordType, company: string | null, fetch: string, filter?: string) {
+  const id = `TallyWeb${type}`;
+  const definitions: unknown[] = [{
+    metadata: { name: id, type: 'Collection' },
+    attributes: [{ Type: type }, { Fetch: fetch }, ...(filter ? [{ Filters: `${id}Filter` }] : [])],
+  }];
+  if (filter) {
+    definitions.push({ metadata: { name: `${id}Filter`, type: 'System', sys_type: 'Formulae', ismodify: true }, value: filter });
+  }
+  return issue('read', { tallyrequest: 'export', type: 'collection', id },
+    { static_variables: variables('svExportFormat', company), tdlmessage: [{ definitions }] });
+}
+
+function formulaDate(date: string) {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(date);
+  if (!m) throw new TypeError('date must be YYYYMMDD');
+  return `($$Date:"${m[3]}-${m[2]}-${m[1]}")`;
+}
+
+const VOUCHER_FIELDS = 'Date,VoucherNumber,GUID,MasterID,AlterID,Narration,PartyLedgerName,IsCancelled,IsOptional,IsPostDated,AllLedgerEntries.*';
+/** Item lines are long, so they are read only to check a voucher that was just sent, or to open one. */
+const ITEM_FIELDS = ',Reference,AllInventoryEntries.*';
+
+export const companies = () => collection('Company', null, 'Name,GUID,BooksFrom,AltMstID,AltVchID,IsGSTOn');
+export const groups = (company: string) => collection('Group', company, 'Name,GUID,Parent,IsRevenue');
+export const ledgers = (company: string) =>
+  collection('Ledger', company, 'Name,GUID,Parent,IsBillWiseOn,ClosingBalance,OpeningBalance,TaxType,GSTDutyHead,AlterID,BillAllocations.*');
+export const voucherTypes = (company: string) => collection('VoucherType', company, 'Name,GUID,Parent,IsActive,NumberingMethod,IsOptional');
+export const stockItems = (company: string) => collection('StockItem', company, 'Name,GUID,Parent,BaseUnits,IsBatchWiseOn');
+export const units = (company: string) => collection('Unit', company, 'Name,GUID,IsSimpleUnit,DecimalPlaces');
+export const godowns = (company: string) => collection('Godown', company, 'Name,GUID,Parent');
+
+/** Dates go in the filter because Tally ignores the period setting for voucher lists (R9). */
+export const vouchersBetween = (company: string, from: string, to: string) =>
+  collection('Voucher', company, VOUCHER_FIELDS, `$Date >= ${formulaDate(from)} AND $Date <= ${formulaDate(to)}`);
+
+export function vouchersChangedSince(company: string, alterId: number) {
+  if (!Number.isSafeInteger(alterId) || alterId < 0) throw new TypeError('alterId must be a whole number');
+  return collection('Voucher', company, VOUCHER_FIELDS + ITEM_FIELDS, `$AlterID > ${alterId}`);
+}
+
+/** One voucher with everything in it. */
+export function voucherById(company: string, masterId: number) {
+  if (!Number.isSafeInteger(masterId) || masterId <= 0) throw new TypeError('masterId must be a whole number');
+  return collection('Voucher', company, VOUCHER_FIELDS + ITEM_FIELDS, `$MasterID = ${masterId}`);
+}
+
+/** Receipts settle bills owed to us, payments settle bills we owe. Unlike voucher lists, this report does follow the period. */
+export const openBills = (company: string, type: EntryType, from: string, to: string) => {
+  formulaDate(from); formulaDate(to);
+  return issue('read', { tallyrequest: 'export', type: 'data', id: type === 'Receipt' ? 'Bills Receivable' : 'Bills Payable' },
+    { static_variables: variables('svExportFormat', company, { svFromDate: from, svToDate: to }) });
+};
+
+/** One day of Tally's own log, the only place that shows why an entry was refused. */
+export const eventLog = (company: string, day: string) => {
+  formulaDate(day);
+  return issue('read', { tallyrequest: 'export', type: 'data', id: 'Event Log' },
+    { static_variables: variables('svExportFormat', company, { svFromDate: day, svToDate: day }) });
+};
+
+export type EntryType = 'Receipt' | 'Payment';
+export type EntryMessage = {
+  type: EntryType; date: string; party: string; account: string; paise: number; narration: string;
+  neftReference: string | null;
+  bills: { name: string; type: 'Agst Ref' | 'New Ref'; paise: number }[];
+};
+
+export const rupees = (p: number) =>
+  `${p < 0 ? '-' : ''}${Math.floor(Math.abs(p) / 100)}.${String(Math.abs(p) % 100).padStart(2, '0')}`;
+
+/** Tally's sign of the party line. Debit is negative: a receipt credits the party, a payment debits it. */
+export const partySign = (type: EntryType) => (type === 'Receipt' ? 1 : -1);
+
+/** The voucher to change, as Tally identified it when it was last read. */
+export type VoucherRef = { guid: string; remoteId: string; key: string; view: string; type: string };
+/** A new voucher has our own ID. A change names the voucher it replaces: its lines are replaced, anything else left out is kept. */
+export type Into = { remoteId: string } | VoucherRef;
+
+function into(to: Into, typeName: string, view: string) {
+  if (!('guid' in to)) {
+    if (!to.remoteId) throw new TypeError('a new voucher needs its own ID');
+    return { metadata: { type: 'Voucher', vchtype: typeName, action: 'Create', objview: view, remoteid: to.remoteId } };
+  }
+  if (to.type !== typeName) throw new TypeError('a change cannot give a voucher another type');
+  return change(to, 'Alter', view);
+}
+
+function change(r: VoucherRef, action: 'Alter' | 'Cancel' | 'Delete', view = r.view) {
+  if (!r.guid || !r.remoteId || !r.key) throw new TypeError('a change needs the voucher it is for');
+  return { metadata: { type: 'Voucher', vchtype: r.type, remoteid: r.remoteId, vchkey: r.key, action, objview: view }, guid: r.guid };
+}
+
+/** Cancelling keeps the number and empties the voucher. Deleting removes it. Neither can be undone (R22). */
+export const removeVoucher = (company: string, action: 'Cancel' | 'Delete', r: VoucherRef) =>
+  issue('write', { tallyrequest: 'import', type: 'data', id: 'Vouchers' }, { static_variables: variables('svVchImportFormat', company), tallymessage: [change(r, action)] });
+
+/** Both lines come from one amount, so the voucher always balances. */
+export function writeEntry(company: string, r: EntryMessage, to: Into) {
+  if (r.type !== 'Receipt' && r.type !== 'Payment') throw new TypeError('only receipts and payments can be written');
+  const sign = partySign(r.type);
+  const line = (ledgername: string, p: number, ispartyledger: boolean) =>
+    ({ ledgername, isdeemedpositive: p < 0, ispartyledger, amount: rupees(p) });
+  return issue('write', { tallyrequest: 'import', type: 'data', id: 'Vouchers' }, {
+    static_variables: variables('svVchImportFormat', company),
+    tallymessage: [{
+      ...into(to, r.type, 'Accounting Voucher View'),
+      date: r.date, vouchertypename: r.type, narration: r.narration,
+      partyledgername: r.party, persistedview: 'Accounting Voucher View',
+      allledgerentries: [
+        {
+          ...line(r.party, sign * r.paise, true),
+          ...(r.bills.length ? { billallocations: r.bills.map((b) => ({ name: b.name, billtype: b.type, amount: rupees(sign * b.paise) })) } : {}),
+        },
+        {
+          ...line(r.account, -sign * r.paise, false),
+          ...(r.neftReference ? {
+            bankallocations: [{
+              date: r.date, instrumentdate: r.date, transactiontype: 'Inter Bank Transfer', transfermode: 'NEFT',
+              paymentfavouring: r.party, bankpartyname: r.party, instrumentnumber: r.neftReference,
+              paymentmode: 'Transacted', amount: rupees(-sign * r.paise),
+            }],
+          } : {}),
+        },
+      ],
+    }],
+  });
+}
+
+/** Tally's own voucher types that were tried and read back correctly. A company's own types are based on one of these. */
+export const BASES = ['Contra', 'Payment', 'Receipt', 'Journal', 'Memorandum', 'Sales', 'Purchase', 'Credit Note', 'Debit Note', 'Sales Order', 'Purchase Order',
+  'Delivery Note', 'Receipt Note', 'Rejections In', 'Rejections Out', 'Stock Journal'] as const;
+export type Base = typeof BASES[number];
+export type ItemLine = {
+  item: string; unit: string; quantity: string; rate: number; paise: number;
+  godown: string; account: string | null;
+};
+/** Amounts carry Tally's sign: debit, and goods coming in, are negative. */
+export type VoucherMessage = {
+  type: 'Voucher'; base: Base; typeName: string; date: string; narration: string; party: string | null; reference: string;
+  /** Links an order or a delivery to its invoice. */
+  tracking: string; dueDate: string;
+  paise: number; lines: { ledger: string; paise: number }[]; items: ItemLine[];
+  bill: { name: string; type: 'Agst Ref' | 'New Ref' } | null;
+};
+
+const tallyDate = (d: string) => `${Number(d.slice(6))}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(4, 6)) - 1]}-${d.slice(2, 4)}`;
+
+export function writeVoucher(company: string, v: VoucherMessage, to: Into) {
+  const changing = 'guid' in to; // a value left out would be kept, so an empty one has to be sent
+  if (!BASES.includes(v.base)) throw new TypeError('this voucher type was never tried');
+  const stockOnly = v.base === 'Stock Journal';
+  const unposted = v.base === 'Rejections In' || v.base === 'Rejections Out'; // Tally drops their ledger lines
+  if (!stockOnly && !unposted && (v.lines.length + v.items.length < 2 || v.lines.reduce((s, l) => s + l.paise, 0) + v.items.reduce((s, i) => s + i.paise, 0) !== 0)) {
+    throw new TypeError('the voucher does not balance');
+  }
+  const view = stockOnly ? 'Consumption Voucher View' : v.items.length ? 'Invoice Voucher View' : 'Accounting Voucher View';
+  const ledgers = v.lines.map((l, i) => {
+    const party = i === 0 && l.ledger === v.party;
+    return {
+      ledgername: l.ledger, isdeemedpositive: l.paise < 0, ispartyledger: party, amount: rupees(l.paise),
+      ...(party && v.bill ? { billallocations: [{ name: v.bill.name, billtype: v.bill.type, amount: rupees(l.paise) }] } : {}),
+    };
+  });
+  const order = v.base === 'Sales Order' || v.base === 'Purchase Order';
+  const item = (i: ItemLine) => {
+    const what = { amount: rupees(i.paise), actualqty: ` ${i.quantity} ${i.unit}`, billedqty: ` ${i.quantity} ${i.unit}` };
+    return {
+      stockitemname: i.item, isdeemedpositive: i.paise < 0, rate: `${rupees(i.rate)}/${i.unit}`, ...what,
+      batchallocations: [{
+        godownname: i.godown, batchname: 'Primary Batch', ...what,
+        ...(v.tracking ? order ? { orderno: v.tracking, orderduedate: tallyDate(v.dueDate) } : { trackingnumber: v.tracking } : {}),
+      }],
+      ...(i.account ? { accountingallocations: [{ ledgername: i.account, isdeemedpositive: i.paise < 0, ispartyledger: false, amount: rupees(i.paise) }] } : {}),
+    };
+  };
+  return issue('write', { tallyrequest: 'import', type: 'data', id: 'Vouchers' }, {
+    static_variables: variables('svVchImportFormat', company),
+    tallymessage: [{
+      ...into(to, v.typeName, view),
+      date: v.date, vouchertypename: v.typeName, narration: v.narration, persistedview: view,
+      ...(stockOnly ? {} : { partyledgername: v.party ?? v.lines[0].ledger }), ...(v.party ? { partyname: v.party } : {}),
+      ...(v.reference || changing ? { reference: v.reference } : {}),
+      ...(stockOnly ? { inventoryentriesin: v.items.filter((i) => i.paise < 0).map(item), inventoryentriesout: v.items.filter((i) => i.paise > 0).map(item) }
+        : v.items.length ? { isinvoice: true, allinventoryentries: v.items.map(item), ...(unposted ? {} : { ledgerentries: ledgers }) }
+          : { ...(changing ? { isinvoice: false } : {}), allledgerentries: ledgers }),
+    }],
+  });
+}
+
+export type DutyHead = 'CGST' | 'SGST/UTGST' | 'IGST';
+export type MasterMessage = {
+  type: 'Ledger' | 'Group'; name: string; group: string; billWise: boolean;
+  /** Debit is negative. */
+  opening: number; dutyHead: string | null;
+};
+
+/** Tally changes an existing record of the same name instead of refusing (R17), so `masters.ts` must have checked the name. */
+export function createMaster(company: string, m: MasterMessage) {
+  if (m.type !== 'Ledger' && m.type !== 'Group') throw new TypeError('only ledgers and groups can be created');
+  if (!m.name || !m.group) throw new TypeError('a name and a group are needed');
+  return issue('write', { tallyrequest: 'import', type: 'data', id: 'All Masters' }, {
+    static_variables: variables('svMstImportFormat', company),
+    tallymessage: [{
+      metadata: { type: m.type, action: 'Create', name: m.name }, name: m.name, parent: m.group,
+      ...(m.type === 'Ledger' ? {
+        isbillwiseon: m.billWise, ...(m.opening ? { openingbalance: rupees(m.opening) } : {}), ...(m.dutyHead ? { taxtype: 'GST', gstdutyhead: m.dutyHead } : {}),
+      } : {}),
+    }],
+  });
+}
+
+/** Only what changed is sent, so everything else about the ledger is kept. An unknown name would be created, so `masters.ts` must have just read it (R21). */
+export function changeLedger(company: string, was: MasterMessage, m: MasterMessage) {
+  if (was.type !== 'Ledger' || m.type !== 'Ledger' || !was.name || !m.name || !m.group) throw new TypeError('only a ledger can be changed');
+  return issue('write', { tallyrequest: 'import', type: 'data', id: 'All Masters' }, {
+    static_variables: variables('svMstImportFormat', company),
+    tallymessage: [{
+      metadata: { type: 'Ledger', action: 'Alter', name: was.name },
+      ...(m.name !== was.name ? { name: m.name } : {}), ...(m.group !== was.group ? { parent: m.group } : {}),
+      ...(m.billWise !== was.billWise ? { isbillwiseon: m.billWise } : {}), ...(m.opening !== was.opening ? { openingbalance: rupees(m.opening) } : {}),
+      ...(m.dutyHead !== was.dutyHead ? { taxtype: m.dutyHead ? 'GST' : 'Others', gstdutyhead: m.dutyHead ?? '' } : {}),
+    }],
+  });
+}

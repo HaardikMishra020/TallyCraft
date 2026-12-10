@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ProviderId } from '../../server/assistant/providers.ts';
+import type { Edition } from '../../server/entries.ts';
+import type { LogEntry } from '../../server/log.ts';
+import type { DraftView as ServerDraft, Message } from '../../server/posting.ts';
+import type { EntryMessage, MasterMessage } from '../../server/tally/catalog.ts';
+import type { Company } from '../../server/tally/client.ts';
+
+export type { Statement } from '../../server/statement.ts';
+export type { Field, Note, Task } from '../../server/assistant/drafts.ts';
+export type { LogEntry } from '../../server/log.ts';
+export type { Edition, Issue } from '../../server/entries.ts';
+export type { Message } from '../../server/posting.ts';
+export type { EntryType, MasterMessage, VoucherMessage } from '../../server/tally/catalog.ts';
+export type { Bill, Group, Ledger, Setup, Voucher, VoucherType } from '../../server/tally/client.ts';
+/** `lost`: the service no longer knows it, so only the user can say whether it was saved. */
+export type DraftView<M extends Message = Message> = ServerDraft<M> & { lost?: boolean };
+/** A type's name inside a sentence: "this contra", but "this sales voucher". */
+export const nounOf = (name: string) => `${name.toLowerCase()}${/^(sales|purchase)$/i.test(name) ? ' voucher' : ''}`;
+export const isMaster = (m: Message): m is MasterMessage => m.type === 'Ledger' || m.type === 'Group';
+export type EntryDraft = DraftView<EntryMessage>;
+export type OpenCompany = Company & { writable: boolean };
+export type AiSetup = { provider: ProviderId | null; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
+export type Status = {
+  tally: 'ready' | 'blocked' | 'closed' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
+  companies: OpenCompany[]; unconfirmed: DraftView[]; unresolved: LogEntry[];
+};
+
+const token = document.querySelector<HTMLMetaElement>('meta[name=app-token]')!.content;
+
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(`/api/${path}`, {
+      method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': token },
+      body: body === undefined ? undefined : JSON.stringify(body), signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error('The Tally Web service is not running on this computer.');
+  }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+export function useStatus() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const refresh = useCallback(async () => {
+    try { setStatus(await api<Status>('status')); } catch (e) {
+      setStatus((s) => ({
+        edition: s?.edition ?? 'education', assistant: s?.assistant ?? { provider: null, providers: [] }, unresolved: s?.unresolved ?? [], unconfirmed: s?.unconfirmed ?? [],
+        companies: [], tally: 'app', problem: (e as Error).message,
+      }));
+    }
+  }, []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let run = 0;
+    const tick = async (n: number) => {
+      await refresh();
+      if (n === run) timer = setTimeout(tick, document.hidden ? 20_000 : 3000, n);
+    };
+    const wake = () => { if (!document.hidden) { clearTimeout(timer); void tick(++run); } };
+    void tick(++run);
+    document.addEventListener('visibilitychange', wake);
+    return () => { run = -1; clearTimeout(timer); document.removeEventListener('visibilitychange', wake); };
+  }, [refresh]);
+  return { status, refresh };
+}
+
+/** Loads again whenever `version` changes, and keeps trying after an error. Only for reading. Old data for the same path stays visible meanwhile. */
+export function useData<T>(path: string | null, version: string) {
+  const [state, set] = useState<{ path: string | null; data: T | null; error: string; at: Date | null }>({ path: null, data: null, error: '', at: null });
+  const latest = useRef(0);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const n = ++latest.current;
+    if (!path) return;
+    api<T>(path).then(
+      (data) => { if (n === latest.current) set({ path, data, error: '', at: new Date() }); },
+      (e) => { if (n === latest.current) set((s) => ({ path, data: s.path === path ? s.data : null, error: e.message, at: s.path === path ? s.at : null })); },
+    );
+  }, [path, version, attempt]);
+  useEffect(() => {
+    if (!state.error) return;
+    const t = setTimeout(() => setAttempt((n) => n + 1), 4000);
+    return () => clearTimeout(t);
+  }, [state]);
+  const current = state.path === path;
+  return { data: current ? state.data : null, error: current ? state.error : '', at: current ? state.at : null };
+}
+
+const digits = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const money = (p: number) => `₹${digits.format(Math.abs(p) / 100)}`;
+/** For large type: no “.00” on a whole amount. */
+export const figure = (p: number) => money(p).replace(/\.00$/, '');
+/** Tally stores debits as negative. */
+export const balance = (p: number | null) => (p === null ? 'Not readable' : p === 0 ? '₹0.00' : `${money(p)} ${p < 0 ? 'Dr' : 'Cr'}`);
+export const showDate = (d: string) => new Date(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T00:00:00`)
+  .toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+export const toInput = (d: string) => (d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : '');
+export const fromInput = (s: string) => s.replaceAll('-', '');
+export const inputDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const toPaise = (s: string) => {
+  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(s.trim().replace(/,/g, ''));
+  return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : 0;
+};

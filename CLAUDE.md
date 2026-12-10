@@ -1,0 +1,30 @@
+# Tally Web
+
+Web interface for TallyPrime. Tally holds the books; this app has no database.
+
+Read `docs/TALLY_RULES.md` before touching anything that reaches Tally. It records assumptions that
+turned out wrong, some of which froze Tally.
+
+`docs/HANDOVER.md` has the structure, what is untested and what comes next. Keep it up to date when that changes.
+
+- Only `server/tally/catalog.ts` may build Tally requests. Never guess a record type, field or filter:
+  follow "Adding a new Tally request" in the rules first.
+- All writes go through `server/posting.ts`: check, preview, approve, send once, read back.
+- `server/vouchers.ts` lists what each voucher type may contain (`KINDS`), and `server/masters.ts` checks ledgers and groups. Offer a new type only
+  after it was saved and read back correctly in real Tally. A create request with an existing name silently changes that record, so never skip the name check.
+- A change to a saved record goes through the same steps with a `target` (`server/changes.ts`). It is refused if the record moved since it was opened,
+  or holds details the form cannot show. Never loosen that: Tally replaces lines as a whole, so anything not sent is lost.
+- Never send a period with a ledger list: it hangs Tally (R23). Statements come from `server/statement.ts`.
+- AI features may only produce receipt or payment input for `prepare`. They never approve, and never build requests.
+- The AI sees only the user's typed words and today's date. Do not send it ledgers, bills or balances without asking the user.
+- Never trust an AI answer. `server/assistant/drafts.ts` keeps a value only if the user wrote it, and matches ledgers and bills
+  locally. When unsure, leave the field empty and say why. Only the connectors in
+  `server/assistant/` (`claude.ts`, `groq.ts`) call an AI.
+- Users bring their own AI key. Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
+  To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.
+- Never add automatic retries to a write.
+- Only companies in `config.json` `writableCompanies` can be written to. Do not add one unless the user asks.
+- The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.
+- If Tally behaves differently from `test/fake-tally.ts`, fix the fake first, then the code.
+
+Run `npm run check` and `npm test` after changes. `npm run build` then `npm start` runs the app. `npm run practice` runs it on a pretend Tally: use that for screens.

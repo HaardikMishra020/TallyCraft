@@ -1,0 +1,70 @@
+// The app on a pretend Tally with a stand-in AI, for working on screens and trying failures. Nothing here reaches the real Tally.
+// npm run practice, then open http://localhost:4824
+// Make something go wrong: http://localhost:4825/?fault=lose reply after saving   (see `fault` in test/fake-tally.ts; empty clears it)
+//                          http://localhost:4825/?frozen=1   http://localhost:4825/?add=New Company Name
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server/app.ts';
+import { AiProblem } from '../server/assistant/reader.ts';
+import { FakeTally } from '../test/fake-tally.ts';
+
+const webDir = path.resolve(import.meta.dirname, '../web/dist');
+if (!fs.existsSync(path.join(webDir, 'index.html'))) { console.error('Build the interface first: npm run build'); process.exit(1); }
+const keep = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-web-practice-'));
+const tally = new FakeTally();
+const tallyPort = await tally.start();
+const co = tally.co;
+const typed = (type: string, value: unknown) => ({ type, value });
+
+const ledgers: [string, string, boolean][] = [['Sharma Steel', 'Sundry Creditors', true], ['Verma & Sons', 'Sundry Creditors', true], ['Office Rent', 'Indirect Expenses', false],
+  ['Sales', 'Sales Accounts', false], ['CGST 9%', 'Duties & Taxes', false], ['Discount Allowed', 'Indirect Expenses', false]];
+ledgers.forEach(([name, parent, billWise], i) => co.ledgers.push({
+  metadata: { type: 'Ledger', name, reservedname: '' }, guid: typed('String', `${co.guid}-${20 + i}`), parent: typed('String', parent),
+  isbillwiseon: typed('Logical', billWise), alterid: typed('Number', ` ${20 + i}`), closingbalance: typed('Amount', ''),
+}));
+co.gst = true;
+tally.stock('Cotton Fabric', 'mtr', 2);
+tally.stock('Shirt Box', 'nos', 0);
+tally.bill('INV-101', 'Sharma Traders', '45000.00');
+tally.bill('INV-117', 'Sharma Traders', '125000.50');
+tally.bill('VS/117', 'Verma & Sons', '-12500.00');
+const line = (ledgername: string, amount: string, more = {}) => ({ ledgername, amount, ...more });
+const voucher = (date: string, vouchertypename: string, narration: string, ...lines: ReturnType<typeof line>[]) =>
+  tally.save(co, { date, vouchertypename, narration, partyledgername: lines[0].ledgername, allledgerentries: lines });
+voucher('20260601', 'Receipt', 'Counter sale', line('Walk-in', '18500.00'), line('City Bank', '-18500.00', { bankallocations: [{ transfermode: 'NEFT', instrumentnumber: 'N5512', amount: '-18500.00' }] }));
+voucher('20260701', 'Payment', 'July rent', line('Office Rent', '-25000.00'), line('City Bank', '25000.00'));
+voucher('20260801', 'Contra', 'Cash withdrawn', line('Cash', '-5000.00'), line('City Bank', '5000.00'));
+voucher('20261201', 'Receipt', 'Part of INV-101', line('Sharma Traders', '20000.00', { billallocations: [{ name: 'INV-101', billtype: 'Agst Ref', amount: '20000.00' }] }), line('City Bank', '-20000.00'));
+voucher('20261201', 'Journal', 'Cannot be edited here: it has cost centres', line('Office Rent', '-300.00', { categoryallocations: [{ category: 'Primary', amount: '300' }] }), line('Verma & Sons', '300.00'));
+tally.add('Second Co', 'bbbbbbbb-0000-0000-0000-000000000002'); // view only
+
+/** Knows only a few names: try the two sentences printed below, or start with "fail". */
+const blank = { kind: 'payment' as const, quote: '', party: null, partyLatin: null, account: null, accountLatin: null, mode: 'unsaid' as const, amount: null, amountQuote: null, date: null, dateQuote: null, reference: null, bills: [], narration: null };
+const reader = {
+  check: async () => {},
+  read: async (_key: string, words: string) => {
+    if (/^fail/i.test(words)) throw new AiProblem('Your AI account has reached its limit. Try again in 20 seconds.');
+    const tasks = [];
+    if (/Sharma Traders/.test(words)) tasks.push({ ...blank, kind: 'receipt' as const, quote: words, party: 'Sharma Traders', account: 'City Bank', mode: 'neft' as const, amount: '45000', amountQuote: '45,000', bills: ['INV-101'] });
+    if (/Verma/.test(words)) tasks.push({ ...blank, quote: words, party: 'Verma', mode: 'neft' as const, amount: '12500', amountQuote: '12.5k', bills: ['117'] });
+    return { tasks };
+  },
+};
+const appPort = await createApp({ tallyPort, appPort: 4824, writableCompanies: [{ guid: co.guid }] }, {
+  webDir, logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
+}).listen();
+
+http.createServer((req, res) => {
+  const q = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  if (q.has('fault')) tally.fault = q.get('fault') as typeof tally.fault;
+  if (q.has('frozen')) tally.frozen = q.get('frozen') === '1';
+  if (q.get('add')) tally.add(q.get('add')!, randomUUID());
+  res.end(JSON.stringify({ fault: tally.fault, frozen: tally.frozen }));
+}).listen(4825, '127.0.0.1');
+console.log(`Practice app: http://localhost:${appPort} (pretend Tally, nothing is real)
+To try the AI box, paste any 20 letters as a Groq key in Settings, then write:
+  Got 45,000 from Sharma Traders by NEFT in City Bank for INV-101
+  Paid Verma 12.5k by NEFT for bill 117`);

@@ -1,0 +1,14 @@
+node_modules/
+web/dist/
+
+# Private to each computer: AI keys, the approval log, settings, and which companies may be written to
+data/
+config.json
+.env*
+.claude/settings.local.json
+
+# Results of tools/tally-test.mjs can hold company data
+results/
+
+# Design drafts
+.impeccable/

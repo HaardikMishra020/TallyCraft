@@ -1,0 +1,249 @@
+// The local web service. Reachable only from this computer, and only by pages it served itself.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
+import { KeyStore } from './assistant/key.ts';
+import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
+import { AiProblem, type Reader } from './assistant/reader.ts';
+import { copyOf, openVoucher, targetOf } from './changes.ts';
+import { ApprovalLog } from './log.ts';
+import { statementOf } from './statement.ts';
+import { isDate, latestAllowed, type Edition } from './entries.ts';
+import { localToday, Posting, Refused, type Settings } from './posting.ts';
+import { CompanyUnavailable, TallyClient, type Company } from './tally/client.ts';
+import { BadReply } from './tally/reply.ts';
+import { NoReply, NotSent, Transport } from './tally/transport.ts';
+
+export type Config = Omit<Settings, 'edition'> & { tallyPort: number; appPort: number };
+type Options = { webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader> };
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+};
+
+export function createApp(config: Config, o: Options) {
+  const token = randomBytes(32).toString('hex');
+  const client = new TallyClient(new Transport(config.tallyPort, o.tallyTimeoutMs));
+  const log = new ApprovalLog(o.logFile);
+  const saved = readSettings(o.settingsFile);
+  const settings: Settings = { writableCompanies: config.writableCompanies, edition: saved.edition };
+  let provider = saved.provider;
+  const saveSettings = (edition: Edition, chosen: ProviderId | null) => {
+    fs.mkdirSync(path.dirname(o.settingsFile), { recursive: true });
+    fs.writeFileSync(o.settingsFile, JSON.stringify({ edition, provider: chosen }, null, 2));
+    settings.edition = edition;
+    provider = chosen;
+    status = null;
+  };
+  const posting = new Posting(client, log, settings);
+
+  const ids = Object.keys(PROVIDERS) as ProviderId[];
+  const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
+  const keys = Object.fromEntries(ids.map((id) => [id, new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore>;
+  const assistant = () => ({ provider, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved })) });
+
+  /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
+  async function assist(body: any) {
+    const guid = String(body?.companyGuid ?? '');
+    const words = typeof body?.words === 'string' ? body.words.trim() : '';
+    if (!words) throw new Refused('Write what was received or paid.');
+    if (words.length > 2000) throw new Refused('Keep the request under 2,000 characters.');
+    if (!posting.canWrite(guid)) throw new Refused('Posting is turned off for this company.');
+    const ledgers = await client.ledgers(guid); // first, so nothing is sent to the AI when Tally cannot be read
+    const chosen = provider;
+    const key = chosen && await keys[chosen].get();
+    if (!chosen || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
+    if (body?.provider !== chosen) throw new Refused('The AI provider was changed. Check the new one, then try again.');
+    const today = localToday();
+    const answer = await reader(chosen).read(key, words, iso(today));
+    const tasks = await draftTasks(answer, words, { edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today) });
+    if (!tasks.length) throw new Refused('No receipt or payment was found in this. Try "Received 5,000 from Sharma in cash".');
+    return { tasks, more: ((answer as any).tasks.length as number) > MAX_TASKS };
+  }
+
+  const whole = (s: string | null) => {
+    if (!/^[1-9]\d{0,9}$/.test(s ?? '')) throw new Refused('Choose a voucher.');
+    return Number(s);
+  };
+  /** One voucher, and the form it opens in to be changed or copied. */
+  async function openOne(guid: string, id: number) {
+    const voucher = await client.voucher(guid, id);
+    if (!voucher) throw new Refused('This voucher is no longer in Tally.');
+    const { opened, problem } = openVoucher(voucher, { ledgers: await client.ledgers(guid), setup: await client.setup(guid) });
+    return { voucher, target: targetOf(voucher), problem, opened, copy: opened && copyOf(opened, latestAllowed(settings.edition, localToday())) };
+  }
+
+  async function statement(guid: string, ledgerGuid: string, from: string, to: string) {
+    if (from > to) throw new Refused('The period must end after it starts.');
+    const company = await client.company(guid);
+    const ledger = (await client.ledgers(guid)).find((l) => l.guid === ledgerGuid);
+    if (!ledger) throw new Refused('This ledger is no longer in Tally.');
+    if (ledger.group === 'Primary') throw new Refused('Tally works this balance out by itself. Open it in Tally.');
+    const setup = await client.setup(guid);
+    const today = localToday();
+    const vouchers = await client.vouchers(guid, company.booksFrom, to > today ? to : today);
+    const s = statementOf({ company, ledger, revenue: setup.groups.some((g) => g.name === ledger.group && g.revenue), setup, vouchers, from: from < company.booksFrom ? company.booksFrom : from, to, today });
+    if (!s) throw new Refused('Some amounts could not be read, for example in another currency. Open this ledger in Tally.');
+    return s;
+  }
+
+  // Several open tabs share one check of Tally.
+  let status: { at: number; value: Promise<unknown> } | null = null;
+  const readStatus = async () => {
+    let companies: Company[] = [];
+    let problem = '';
+    try { companies = await client.companies(); } catch (e) { problem = (e as Error).message; }
+    return {
+      tally: problem ? (client.state === 'ready' ? 'error' : client.state) : 'ready', problem, edition: settings.edition, assistant: assistant(),
+      companies: companies.map((c) => ({ ...c, writable: posting.canWrite(c.guid) })),
+      unconfirmed: posting.unconfirmed(),
+      unresolved: log.unresolved().filter((e) => !posting.has(e.recordId)),
+    };
+  };
+
+  async function entries(b: string, c: string | undefined, body: any): Promise<unknown> {
+    if (b === 'prepare') return posting.prepare(body);
+    if (c === 'approve') return posting.approve(b, String(body?.fingerprint));
+    if (c === 'check') return posting.check(b);
+    if (c === 'resend') return posting.resend(b, String(body?.fingerprint));
+    if (c === 'settle') { posting.settle(b); return {}; }
+    return undefined;
+  }
+
+  async function api(method: string, url: URL, body: any): Promise<unknown> {
+    const [, , a, b, c] = url.pathname.split('/');
+    const day = (k: string) => {
+      const v = url.searchParams.get(k) ?? '';
+      if (!isDate(v)) throw new Refused('Choose a valid date.');
+      return v;
+    };
+    if (method === 'GET') {
+      if (a === 'status') {
+        if (!status || Date.now() - status.at > 2000) status = { at: Date.now(), value: readStatus() };
+        return status.value;
+      }
+      if (a === 'entries' && b && !c) return { draft: posting.get(b) };
+      if (a === 'activity') return log.entries().slice(-200).reverse();
+      if (a === 'companies' && c === 'ledgers') return client.ledgers(b);
+      if (a === 'companies' && c === 'setup') return client.setup(b);
+      if (a === 'companies' && c === 'bills') {
+        const except = url.searchParams.get('except'); // a voucher being changed does not count against itself
+        return client.openBills(b, url.searchParams.get('type') === 'Payment' ? 'Payment' : 'Receipt', day('date'), localToday(), except ? await client.voucher(b, whole(except)) : null);
+      }
+      if (a === 'companies' && c === 'voucher') return openOne(b, whole(url.searchParams.get('id')));
+      if (a === 'companies' && c === 'statement') return statement(b, url.searchParams.get('ledger') ?? '', day('from'), day('to'));
+      if (a === 'companies' && c === 'vouchers') {
+        const [from, to] = [day('from'), day('to')];
+        const days = (Date.parse(iso(to)) - Date.parse(iso(from))) / 864e5;
+        if (days < 0 || days > 366) throw new Refused('Choose a period of up to one year.');
+        return client.vouchers(b, from, to);
+      }
+    }
+    if (method === 'POST' && a === 'entries') {
+      try { return await entries(b, c, body); } finally { status = null; }
+    }
+    if (method === 'POST' && a === 'assistant' && !b) return assist(body);
+    if (method === 'POST' && a === 'assistant' && b === 'key') {
+      if (!isProvider(body?.provider)) throw new Refused('Choose an AI provider.');
+      const id: ProviderId = body.provider;
+      if (body.key === null) keys[id].clear();
+      else {
+        const key = typeof body.key === 'string' ? body.key.trim() : '';
+        const wrong = keyProblem(id, key);
+        if (wrong) throw new Refused(wrong);
+        await reader(id).check(key);
+        await keys[id].set(key);
+      }
+      status = null;
+      return assistant();
+    }
+    if (method === 'POST' && a === 'settings') {
+      const { edition = settings.edition, provider: chosen = provider } = body ?? {};
+      if (edition !== 'education' && edition !== 'full') throw new Refused('Choose Education mode or Full version.');
+      if (chosen !== null && !isProvider(chosen)) throw new Refused('Choose an AI provider.');
+      saveSettings(edition, chosen);
+      return { edition, provider };
+    }
+    if (method === 'POST' && a === 'activity' && b === 'checked') {
+      const e = log.unresolved().find((x) => x.recordId === body?.recordId && !posting.has(x.recordId));
+      if (!e) throw new Refused('This entry is already resolved.');
+      log.add({ company: e.company, action: e.action, recordId: e.recordId, event: 'checked by user' });
+      status = null;
+      return {};
+    }
+    return undefined;
+  }
+
+  const hosts = new Set<string>();
+  const server = http.createServer(async (req, res) => {
+    const reply = (code: number, body: string | Buffer, type = 'application/json') => {
+      res.writeHead(code, {
+        'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      });
+      res.end(body);
+    };
+    const fail = (code: number, message: string) => reply(code, JSON.stringify({ error: message }));
+    try {
+      if (!hosts.has(req.headers.host ?? '')) return fail(403, 'Open this app from its own address.');
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname.startsWith('/api/')) {
+        const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
+        if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
+        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req) : null);
+        return result === undefined ? fail(404, 'Not found') : reply(200, JSON.stringify(result));
+      }
+      if (req.method !== 'GET') return fail(405, 'Not allowed');
+      const root = path.resolve(o.webDir);
+      let file = path.resolve(root, '.' + decodeURIComponent(url.pathname));
+      if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) file = path.join(root, 'index.html');
+      const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
+      if (file.endsWith('index.html')) return reply(200, fs.readFileSync(file, 'utf8').replace('%APP_TOKEN%', token), type);
+      return reply(200, fs.readFileSync(file), type);
+    } catch (e) {
+      const m = (e as Error).message;
+      if (e instanceof Refused || e instanceof CompanyUnavailable) return fail(409, m);
+      if (e instanceof AiProblem) return fail(502, m);
+      if (e instanceof NotSent || e instanceof NoReply) return fail(503, m);
+      if (e instanceof BadReply) return fail(502, `${m}.`);
+      if (e instanceof SyntaxError || e instanceof URIError) return fail(400, 'The request could not be read.');
+      console.error((e as Error).stack); // no request contents
+      return fail(500, 'Something went wrong in the app.');
+    }
+  });
+
+  return {
+    token,
+    listen: () => new Promise<number>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(config.appPort, '127.0.0.1', () => {
+        const { port } = server.address() as { port: number };
+        hosts.add(`localhost:${port}`).add(`127.0.0.1:${port}`);
+        resolve(port);
+      });
+    }),
+    close: () => { server.closeAllConnections(); server.close(); },
+  };
+}
+
+/** Anything but a clear "full" means Education mode, which is the safer of the two. No provider is used until one is chosen. */
+function readSettings(file: string): { edition: Edition; provider: ProviderId | null } {
+  let x: any;
+  try { x = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not saved yet */ }
+  return { edition: x?.edition === 'full' ? 'full' : 'education', provider: isProvider(x?.provider) ? x.provider : null };
+}
+
+const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
+
+async function readJson(req: http.IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 200_000) throw new Refused('The request is too large.');
+    chunks.push(c);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+}
