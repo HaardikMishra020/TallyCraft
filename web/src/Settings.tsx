@@ -60,8 +60,8 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
         ))}
       </div>
       {chosen && ai.keysOnServer && (
-        <p className="hint">{chosen.saved ? `Your ${chosen.name} key is set on the server.` : `No ${chosen.name} key is set yet.`} On the server, the key is a file you put there
-          yourself: <code>data/server-key-{chosen.id}</code>, readable only by the app (<code>chmod 600</code>). It never goes through this page.</p>
+        <p className="hint">{chosen.saved ? `Your ${chosen.name} key is set on the server.` : `No ${chosen.name} key is set yet.`} On the server it is set there, never
+          through this page: the hidden setting <code>TALLY_CRAFT_{chosen.id.toUpperCase()}_KEY</code>, or the file <code>data/server-key-{chosen.id}</code> readable only by the app.</p>
       )}
       {chosen?.saved && !ai.keysOnServer && (
         <div className="row"><span>Your {chosen.name} key is saved.</span>

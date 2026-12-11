@@ -1,5 +1,6 @@
-// Sets the sign-in password for server mode. Run it on the server itself: npm run set-password
-// The password is typed here, never in a chat or on the command line, and only its scrypt hash is saved.
+// Sets the sign-in password for server mode. The password is typed here, never in a chat or on the command line.
+//   npm run set-password              saves its scrypt hash in data/sign-in (run it where the app runs)
+//   npm run set-password -- --print   only prints the hash, for a hidden setting TALLY_CRAFT_PASSWORD_HASH (a container)
 import path from 'node:path';
 import { hashPassword, MIN_PASSWORD, savePassword } from '../server/signin.ts';
 
@@ -26,5 +27,10 @@ function ask(question: string) {
 const first = await ask(`New password (at least ${MIN_PASSWORD} characters): `);
 if (first.length < MIN_PASSWORD) { console.error(`Too short. Use at least ${MIN_PASSWORD} characters.`); process.exit(1); }
 if (await ask('Type it again: ') !== first) { console.error('The two did not match. Nothing was changed.'); process.exit(1); }
-savePassword(file, await hashPassword(first));
-console.log(`Saved. Restart the app to use it. (${file})`);
+const hash = await hashPassword(first);
+if (process.argv.includes('--print')) {
+  console.log(`\nThe hash (not the password). Give it as the hidden setting TALLY_CRAFT_PASSWORD_HASH:\n${hash}`);
+} else {
+  savePassword(file, hash);
+  console.log(`Saved. Restart the app to use it. (${file})`);
+}

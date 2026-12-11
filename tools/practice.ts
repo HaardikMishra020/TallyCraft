@@ -8,7 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.ts';
-import { loadConfig } from '../server/config.ts';
+import { loadConfig, secretsFrom } from '../server/config.ts';
 import { AiProblem } from '../server/assistant/reader.ts';
 import { FakeTally } from '../test/fake-tally.ts';
 
@@ -56,9 +56,10 @@ const reader = {
 };
 // A config.json can put the practice app in server mode too (phase 2 of docs/CONNECTOR_PLAN.md). Tally is always the pretend one.
 const root = path.resolve(import.meta.dirname, '..');
+process.on('uncaughtException', (e) => { console.error(e.message); process.exit(1); });
 const config = { ...loadConfig(root, { tallyPort, appPort: 4824 }), tallyPort };
 const appPort = await createApp(config, {
-  webDir, signInFile: path.join(root, 'data', 'sign-in'), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
+  webDir, signInFile: path.join(config.dataDir!, 'sign-in'), secrets: secretsFrom(), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
 }).listen();
 
 http.createServer((req, res) => {
@@ -67,7 +68,7 @@ http.createServer((req, res) => {
   if (q.has('frozen')) tally.frozen = q.get('frozen') === '1';
   if (q.get('add')) tally.add(q.get('add')!, randomUUID());
   res.end(JSON.stringify({ fault: tally.fault, frozen: tally.frozen }));
-}).listen(4825, '127.0.0.1');
+}).listen(4825, '127.0.0.1'); // faults stay reachable only from inside the machine or container
 console.log(`Practice app: http://localhost:${appPort} (pretend Tally, nothing is real)
 To try the AI box, paste any 20 letters as a Groq key in Settings, then write:
   Got 45,000 from Sharma Traders by NEFT in City Bank for INV-101

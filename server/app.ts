@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
 import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
-import type { Config } from './config.ts';
+import type { Config, Secrets } from './config.ts';
 import { SignIn, signInPage } from './signin.ts';
 import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
 import { AiProblem, type Reader } from './assistant/reader.ts';
@@ -31,6 +31,8 @@ type Options = {
   webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader>;
   /** Server mode only: the password hash made by `npm run set-password`. */
   signInFile?: string; now?: () => number;
+  /** Server mode only: the password hash and AI keys from hidden settings. */
+  secrets?: Secrets;
 };
 
 const TYPES: Record<string, string> = {
@@ -40,7 +42,7 @@ const TYPES: Record<string, string> = {
 export function createApp(config: Config, o: Options) {
   const token = randomBytes(32).toString('hex');
   const onServer = config.mode === 'server';
-  const signIn = onServer ? new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), o.now) : null;
+  const signIn = onServer ? new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), o.now, o.secrets?.passwordHash) : null;
   const client = new TallyClient(new Transport(config.tallyPort, o.tallyTimeoutMs));
   const log = new ApprovalLog(o.logFile);
   const saved = readSettings(o.settingsFile);
@@ -57,7 +59,7 @@ export function createApp(config: Config, o: Options) {
 
   const ids = Object.keys(PROVIDERS) as ProviderId[];
   const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
-  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`)) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
+  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`), o.secrets?.keys[id]) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
   const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved })) });
 
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
@@ -178,7 +180,7 @@ export function createApp(config: Config, o: Options) {
     if (method === 'POST' && a === 'assistant' && b === 'key') {
       if (!isProvider(body?.provider)) throw new Refused('Choose an AI provider.');
       const id: ProviderId = body.provider;
-      if (onServer) throw new KeyFileOpen(`On the server, the key goes in the file data/server-key-${id}, put there by you. It is never sent through this page.`);
+      if (onServer) throw new KeyFileOpen(`On the server, the key is set there: the hidden setting TALLY_CRAFT_${id.toUpperCase()}_KEY, or the file data/server-key-${id}. It is never sent through this page.`);
       if (body.key === null) keys[id].clear();
       else {
         const key = typeof body.key === 'string' ? body.key.trim() : '';

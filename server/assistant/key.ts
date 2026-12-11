@@ -46,12 +46,15 @@ export class KeyStore {
  */
 export class ServerKeyFile {
   #file: string;
-  constructor(file: string) { this.#file = file; }
+  #given: string | undefined;
+  /** `given` comes from a hidden container setting, and wins over the file. */
+  constructor(file: string, given?: string) { this.#file = file; this.#given = given || undefined; }
 
-  get saved() { return fs.existsSync(this.#file); }
+  get saved() { return !!this.#given || fs.existsSync(this.#file); }
   get file() { return this.#file; }
 
   async get(): Promise<string | null> {
+    if (this.#given) return this.#given;
     if (!this.saved) return null;
     if (process.platform !== 'win32' && (fs.statSync(this.#file).mode & 0o077)) {
       throw new KeyFileOpen(`Other users on the server can read ${this.#file}. Run: chmod 600 ${this.#file}`);

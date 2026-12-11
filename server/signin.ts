@@ -27,13 +27,17 @@ export class SignIn {
   #failures: number[] = [];
   #now: () => number;
 
-  /** Throws when the password file is missing or broken, so the app does not start unprotected. */
-  constructor(file: string, now = Date.now) {
-    let text = '';
-    try { text = fs.readFileSync(file, 'utf8').trim(); } catch { /* reported below */ }
+  /**
+   * The hash comes from a hidden setting (TALLY_CRAFT_PASSWORD_HASH) or else the file. Throws when neither holds one,
+   * so the app does not start unprotected.
+   */
+  constructor(file: string, now = Date.now, given?: string) {
+    let text = given ?? '';
+    if (!given) try { text = fs.readFileSync(file, 'utf8').trim(); } catch { /* reported below */ }
     const [kind, salt, hash] = text.split(':');
     if (kind !== 'scrypt' || !/^[0-9a-f]{32}$/.test(salt ?? '') || !/^[0-9a-f]{64}$/.test(hash ?? '')) {
-      throw new Error(`No sign-in password is set. Run: npm run set-password   (it writes ${file})`);
+      throw new Error(given ? 'TALLY_CRAFT_PASSWORD_HASH is not a hash from npm run set-password -- --print'
+        : `No sign-in password is set. Run: npm run set-password   (it writes ${file}), or set TALLY_CRAFT_PASSWORD_HASH`);
     }
     this.#salt = Buffer.from(salt, 'hex');
     this.#hash = Buffer.from(hash, 'hex');

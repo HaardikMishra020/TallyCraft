@@ -104,11 +104,12 @@ Editing, cancelling or deleting a voucher this app made needs the ID from `data/
 
 In a new session on the dev server (folder `jewel-crm-haardik`, mode Auto):
 
-> Make this in my experiments folder and put it live: clone https://github.com/HaardikMishra020/TallyCraft, branch dev-server, as tally-craft.
-> Node 26 or newer. `npm install`, `npm run build`. Make config.json `{ "mode": "server", "appPort": 4820, "publicHost": "tally-craft.haardik.vitragsearch.online" }`,
-> then run `npm run practice` (it serves on appPort). Name it tally-craft. I will set the password myself with `npm run set-password`.
+The dev server runs each experiment as a container built from `experiments/APP/` (`sudo site deploy APP`), keeps only `/data`, and takes
+secrets as hidden settings (`sudo site env APP KEY`). The repo's `Dockerfile` fits that: Node 26, server mode, `0.0.0.0:4820`, data in `/data`,
+and settings and secrets from `TALLY_CRAFT_*` environment variables, so no `config.json` is needed. The password is given as its hash
+(`npm run set-password -- --print` on the laptop) in `TALLY_CRAFT_PASSWORD_HASH`. Checked with Docker on the laptop on 11 Dec 2026.
 
-Then Haardik sets the sign-in password on the server himself and opens the site on laptop and phone. This proves the deploy, sign-in and AI box
+Then Haardik gives the password hash as a hidden setting himself and opens the site on laptop and phone. This proves the deploy, sign-in and AI box
 with the pretend Tally before any real books are involved.
 
 ### Phase 3 – Relay and connector (this session)

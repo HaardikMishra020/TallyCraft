@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../server/app.ts';
 import { ServerKeyFile } from '../server/assistant/key.ts';
-import { loadConfig } from '../server/config.ts';
+import { loadConfig, secretsFrom } from '../server/config.ts';
 import { hashPassword, savePassword } from '../server/signin.ts';
 import { FakeTally } from './fake-tally.ts';
 
@@ -25,11 +25,11 @@ beforeEach(async () => {
 });
 afterEach(() => { app?.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-async function start(mode: 'local' | 'server', password = true) {
+async function start(mode: 'local' | 'server', password = true, secrets?: ReturnType<typeof secretsFrom>) {
   if (password) savePassword(path.join(dir, 'sign-in'), await hashPassword(PASSWORD));
   app = createApp({ tallyPort: await tally.start(), appPort: 0, mode, publicHost: HOST }, {
     webDir: path.join(dir, 'web'), logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir,
-    signInFile: path.join(dir, 'sign-in'), tallyTimeoutMs: 250, now: () => clock,
+    signInFile: path.join(dir, 'sign-in'), tallyTimeoutMs: 250, now: () => clock, secrets,
   });
   port = await app.listen();
 }
@@ -156,4 +156,28 @@ test('on the server the AI key is a file put there by hand; the page cannot send
     fs.chmodSync(file.file, 0o644);
     await assert.rejects(file.get(), /chmod 600/);
   }
+});
+
+test('in a container, settings and secrets come from environment variables', async () => {
+  const env = {
+    TALLY_CRAFT_MODE: 'server', TALLY_CRAFT_PUBLIC_HOST: HOST, TALLY_CRAFT_LISTEN_HOST: '0.0.0.0', TALLY_CRAFT_PORT: '4820', TALLY_CRAFT_DATA: '/data',
+    TALLY_CRAFT_PASSWORD_HASH: await hashPassword(PASSWORD), TALLY_CRAFT_GROQ_KEY: ' gsk_from_env ',
+  };
+  const config = loadConfig(dir, { tallyPort: 9000, appPort: 4824 }, env);
+  assert.deepEqual([config.mode, config.publicHost, config.listenHost, config.appPort, config.dataDir], ['server', HOST, '0.0.0.0', 4820, path.resolve('/data')]);
+  assert.equal(loadConfig(dir, { tallyPort: 9000, appPort: 4820 }, {}).dataDir, path.join(dir, 'data'), 'the data folder by default');
+  assert.throws(() => loadConfig(dir, { tallyPort: 9000, appPort: 4820 }, { TALLY_CRAFT_MODE: 'cloud' }), /local" or "server/);
+  const secrets = secretsFrom(env);
+  assert.equal(secrets.keys.groq, 'gsk_from_env');
+  await start('server', false, secrets); // no sign-in file: the hidden setting is enough
+  assert.equal(fs.existsSync(path.join(dir, 'sign-in')), false);
+  const { cookie, token } = await signedIn();
+  const status = await call('GET', '/api/status', { headers: { cookie, 'x-app-token': token } });
+  assert.equal(JSON.parse(status.body).assistant.providers.find((p: any) => p.id === 'groq').saved, true);
+  assert.equal(await new ServerKeyFile(path.join(dir, 'server-key-groq'), secrets.keys.groq).get(), 'gsk_from_env');
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => /key|sign-in/.test(f)), [], 'no secret was written to disk');
+});
+
+test('a broken password hash in the hidden setting stops the app from starting', async () => {
+  await assert.rejects(start('server', false, { passwordHash: 'not-a-hash', keys: {} }), /TALLY_CRAFT_PASSWORD_HASH/);
 });
