@@ -176,7 +176,7 @@ beforeEach(async () => {
     read: async (...a) => { seen.push([id, ...a]); return answer(); },
   });
   tally = new FakeTally();
-  app = createApp({ tallyPort: await tally.start(), appPort: 0, writableCompanies: [{ guid: G }] }, {
+  app = createApp({ tallyPort: await tally.start(), appPort: 0 }, {
     webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250, readers: { claude: reader('claude'), groq: reader('groq') },
   });
   base = `http://127.0.0.1:${await app.listen()}`;
@@ -211,10 +211,9 @@ test('the AI gets the words and the date, nothing from Tally, and writes nothing
   assert.equal(tally.writes.length, 1);
 });
 
-test('nothing goes to the AI without a key, for a view-only company, or when Tally is not replying', async () => {
+test('nothing goes to the AI without a key, for a company that is not open, or when Tally is not replying', async () => {
   assert.equal((await ask('x')).code, 409);
   await use('claude', KEY);
-  tally.add('Other', 'bbbbbbbb-0000-0000-0000-000000000002');
   assert.equal((await ask('x', 'claude', 'bbbbbbbb-0000-0000-0000-000000000002')).code, 409);
   assert.equal((await ask(' ')).code, 409);
   assert.equal((await ask('x'.repeat(2001))).code, 409);

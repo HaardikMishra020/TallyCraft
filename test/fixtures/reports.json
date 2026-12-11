@@ -1,0 +1,618 @@
+{
+ "Balance Sheet": {
+  "bsbody": {
+   "bsinfo": {
+    "bssources": {
+     "bsdetail": [
+      {
+       "bsname": {
+        "dspaccname": {
+         "dspdispname": "Capital Account"
+        }
+       },
+       "bsamt": [
+        {
+         "bsmainamt": 500000.0
+        }
+       ]
+      },
+      {
+       "bsname": {
+        "dspaccname": {
+         "dspdispname": "Loans (Liability)"
+        }
+       },
+       "bsamt": [
+        {}
+       ]
+      },
+      {
+       "bsname": {
+        "dspaccname": {
+         "dspdispname": "Current Liabilities"
+        }
+       },
+       "bsamt": [
+        {
+         "bsmainamt": 70000.0
+        }
+       ]
+      },
+      {
+       "bsname": {
+        "dspaccname": {
+         "dspdispname": "Profit & Loss A/c"
+        }
+       },
+       "bsamt": [
+        {
+         "bsmainamt": 25000.0
+        }
+       ]
+      }
+     ]
+    },
+    "bsapp": {
+     "bsdetail": [
+      {
+       "bsname": {
+        "dspaccname": {
+         "dspdispname": "Current Assets"
+        }
+       },
+       "bsamt": [
+        {
+         "bsmainamt": -595000.0
+        }
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ "Profit and Loss": {
+  "plbody": {
+   "pltradingsales": {
+    "pldetail": [
+     {
+      "dspaccname": {
+       "dspdispname": "Sales Accounts"
+      },
+      "plamt": [
+       {
+        "bsmainamt": 120000.0
+       }
+      ]
+     }
+    ]
+   },
+   "pltradingcost": {
+    "pldetail": [
+     {
+      "dspaccname": {
+       "dspdispname": "Cost of Sales :"
+      },
+      "plamt": [
+       {
+        "bsmainamt": -70000.0
+       }
+      ],
+      "plcostofsales": {
+       "plpurchase": {
+        "dspaccname": {
+         "dspdispname": "Purchase Accounts"
+        },
+        "plamt": [
+         {
+          "plsubamt": -70000.0
+         }
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "plexpensestmt": {
+    "pldetail": [
+     {
+      "dspaccname": {
+       "dspdispname": "Indirect Expenses"
+      },
+      "plamt": [
+       {
+        "bsmainamt": -25000.0
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "Trial Balance": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "Capital Account"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 500000.0
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Current Liabilities"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 70000.0
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Current Assets"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -595000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Sales Accounts"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 120000.0
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Purchase Accounts"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -70000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Indirect Expenses"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -25000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Ratio Analysis": {
+  "ratiobody": {
+   "ratioinfo": {
+    "ratiovertgroups": {
+     "ratiodetail": [
+      {
+       "rationame": "Working Capital",
+       "ratiovalue": [
+        "5,25,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "Cash-in-Hand",
+       "ratiovalue": [
+        "10,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "Bank Accounts",
+       "ratiovalue": [
+        "5,15,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "Bank OD A/c",
+       "ratiovalue": []
+      },
+      {
+       "rationame": "Sundry Debtors",
+       "ratiovalue": [
+        "70,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "(due till today)",
+       "ratiovalue": [
+        "70,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "Sundry Creditors",
+       "ratiovalue": [
+        "70,000.00 Cr"
+       ]
+      },
+      {
+       "rationame": "(due till today)",
+       "ratiovalue": [
+        "70,000.00 Cr"
+       ]
+      },
+      {
+       "rationame": "Sales Accounts",
+       "ratiovalue": [
+        "1,20,000.00 Cr"
+       ]
+      },
+      {
+       "rationame": "Purchase Accounts",
+       "ratiovalue": [
+        "70,000.00 Dr"
+       ]
+      },
+      {
+       "rationame": "Stock-in-Hand",
+       "ratiovalue": []
+      },
+      {
+       "rationame": "Nett Profit",
+       "ratiovalue": [
+        "25,000.00 Cr"
+       ]
+      },
+      {
+       "rationame": "Wkg. Capital Turnover",
+       "ratiovalue": [
+        "0.23"
+       ]
+      },
+      {
+       "rationame": "Inventory Turnover",
+       "ratiovalue": [
+        "0.00"
+       ]
+      }
+     ]
+    },
+    "ratiovertratios": {
+     "ratiodetail": [
+      {
+       "rationame": "Current Ratio",
+       "ratiovalue": [
+        "8.50 : 1"
+       ]
+      },
+      {
+       "rationame": "Quick Ratio",
+       "ratiovalue": [
+        "8.50 : 1"
+       ]
+      },
+      {
+       "rationame": "Debt/Equity Ratio",
+       "ratiovalue": [
+        "0.00 : 1"
+       ]
+      },
+      {
+       "rationame": "Gross Profit %",
+       "ratiovalue": [
+        "41.67 %"
+       ]
+      },
+      {
+       "rationame": "Nett Profit %",
+       "ratiovalue": [
+        "20.83 %"
+       ]
+      },
+      {
+       "rationame": "Operating Cost %",
+       "ratiovalue": [
+        "79.17 %"
+       ]
+      },
+      {
+       "rationame": "Recv. Turnover in days",
+       "ratiovalue": [
+        "212.92 days"
+       ]
+      },
+      {
+       "rationame": "Return on Investment %",
+       "ratiovalue": [
+        "4.76 %"
+       ]
+      },
+      {
+       "rationame": "Return on Wkg. Capital %",
+       "ratiovalue": [
+        "4.76 %"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ "Group Summary|Current Assets": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "Sundry Debtors"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -70000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Cash-in-Hand"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -10000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "Bank Accounts"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -515000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Sundry Debtors": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ App Test Customer"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -70000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Bank Accounts": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Test Bank"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -515000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Cash-in-Hand": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "Cash"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -10000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Capital Account": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Owner Capital"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 500000.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Current Liabilities": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "Sundry Creditors"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 70000.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Sundry Creditors": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Test Supplier"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 70000.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Indirect Expenses": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Rent"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -25000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Sales Accounts": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Sales"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 120000.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Summary|Purchase Accounts": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Purchases"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -70000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Outstandings|Sundry Debtors": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ App Test Customer"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {
+        "dspcldramta": -70000.0
+       },
+       "dspclcramt": {}
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Group Outstandings|Sundry Creditors": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Test Supplier"
+     },
+     "dspaccinfo": [
+      {
+       "dspcldramt": {},
+       "dspclcramt": {
+        "dspclcramta": 70000.0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

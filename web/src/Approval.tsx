@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Change as Changed } from '../../server/changes.ts';
-import { api, isMaster, money, nounOf, type DraftView, type Issue, type Message } from './api.ts';
+import { STOCK_NOUN } from '../../server/stock.ts';
+import { api, isMaster, isStock, money, nounOf, type DraftView, type Issue, type Message } from './api.ts';
 import { Key, useKeys } from './keys.tsx';
 import { Rosette } from './Rosette.tsx';
 
@@ -12,6 +13,7 @@ export const writing = () => document.activeElement instanceof HTMLTextAreaEleme
 export function describe({ message: m, action, subject }: DraftView) {
   if (action !== 'create') return `${action === 'edit' ? 'The change to' : action === 'cancel' ? 'Cancelling' : 'Deleting'} ${subject}`;
   if (isMaster(m)) return `The new ${m.type.toLowerCase()} ${m.name}`;
+  if (isStock(m)) return `The new ${STOCK_NOUN[m.type]} ${m.name}`;
   if (m.type === 'Voucher') return `A ${nounOf(m.typeName)} of ${money(m.paise)}${m.party ? ` with ${m.party}` : ''}`;
   return `A ${m.type.toLowerCase()} of ${money(m.paise)} ${m.type === 'Payment' ? 'to' : 'from'} ${m.party}`;
 }
@@ -86,7 +88,7 @@ function titleOf(d: DraftView, name: string) {
     return { review: `${verb} ${s}?`, posting: `${doing} ${s}…`, posted: `${s} ${done}`, refused: `Tally did not ${verb.toLowerCase()} this`, exception: `Not ${done}`, unknown: `${doing} ${s} is not confirmed`, mismatch: `${s} is still in Tally` }[d.state];
   }
   if (d.state === 'exception' && d.dateRefused) return d.dateRefused === 'yes' ? 'Date refused' : 'Date probably refused';
-  const made = isMaster(d.message);
+  const made = isMaster(d.message) || isStock(d.message);
   return {
     review: `Check this ${noun}`, posting: `${made ? 'Creating' : 'Posting'} this ${noun}…`, posted: made ? `${name} created` : `${name} ${d.voucher?.number ?? ''} posted`,
     refused: `Tally refused this ${noun}`, exception: made ? 'Not added to Tally' : 'Not in the books', unknown: `This ${noun} is not confirmed`, mismatch: 'Saved, but not as approved',
@@ -115,7 +117,7 @@ export function Approval({ draft: d, name, tone, flow, offline, visible, edit, n
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef(0);
   useEffect(() => { if (visible) { if (!writing()) heading.current?.focus(); shown.current = performance.now(); } }, [visible, d.id, d.state, d.fingerprint]);
-  const made = isMaster(d.message);
+  const made = isMaster(d.message) || isStock(d.message);
   const reviewing = d.state === 'review';
   const saved = d.state === 'posted' || d.state === 'mismatch';
   const failed = d.state === 'refused' || d.state === 'exception';
@@ -145,6 +147,12 @@ export function Approval({ draft: d, name, tone, flow, offline, visible, edit, n
       {notices}
       {reviewing && d.warnings.map((x) => <p className="alert warn" key={x}>{x}</p>)}
       {d.differences.length > 0 && <ul className="alert bad">{d.differences.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {failed && d.tallySays?.length > 0 && (
+        <div className="said" role="note">
+          <p>Tally’s own words, from its Event Log</p>
+          <ul>{d.tallySays.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
       {d.changes.length > 0 && <Changes changes={d.changes} reviewing={d.state === 'review'} />}
       <div className="below facts">{facts}</div>
       {error && <p className="alert bad" role="alert">{error}</p>}

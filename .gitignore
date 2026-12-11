@@ -1,7 +1,7 @@
 node_modules/
 web/dist/
 
-# Private to each computer: AI keys, the approval log, settings, and which companies may be written to
+# Private to each computer: AI keys, the approval log, settings and local ports
 data/
 config.json
 .env*

@@ -16,7 +16,7 @@ const CASH = `${G}-1`, BANK = `${G}-2`, SHARMA = `${G}-3`, WALKIN = `${G}-4`;
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-web-'));
   tally = new FakeTally();
-  app = createApp({ tallyPort: await tally.start(), appPort: 0, writableCompanies: [{ guid: G }] },
+  app = createApp({ tallyPort: await tally.start(), appPort: 0 },
     { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250 });
   base = `http://127.0.0.1:${await app.listen()}`;
 });

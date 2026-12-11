@@ -42,8 +42,7 @@ export function VoucherDetail({ voucher: v, company, offline, close, start }: {
     } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
   }
   const remove = (type: Removal) => { if (!offline) start({ type, subject, target: { guid: v.guid, masterId: v.masterId, alterId: v.alterId }, from: location.hash.slice(1), draft: null }); };
-  const can = company.writable;
-  useKeys({ 'Alt+2': can && !v.cancelled && (() => void open(true)), 'Alt+X': can && !v.cancelled && (() => remove('Cancel')), 'Alt+D': can && (() => remove('Delete')) });
+  useKeys({ 'Alt+2': !v.cancelled && (() => void open(true)), 'Alt+X': !v.cancelled && (() => remove('Cancel')), 'Alt+D': (() => remove('Delete')) });
   return (
     <aside ref={panel} className={`note detail ${v.type}`} aria-label="Voucher details">
       <div className="row"><h2>{subject}</h2><button onClick={close}>Close <Key>Esc</Key></button></div>
@@ -65,7 +64,7 @@ export function VoucherDetail({ voucher: v, company, offline, close, start }: {
       ) : <p>The amounts in this voucher could not be read. Open it in Tally.</p>}
       {v.narration && <p>{v.narration}</p>}
       {problem && <p className="alert bad" role="alert">{problem}</p>}
-      {can && (
+      {(
         <div className="doings">
           {!v.cancelled && <button className="primary" data-edit disabled={offline} aria-disabled={busy} onClick={() => void open(false)}>{busy ? 'Opening…' : 'Edit'} <Key>Enter</Key></button>}
           {!v.cancelled && <button disabled={offline} onClick={() => void open(true)}>Duplicate <Key>Alt 2</Key></button>}

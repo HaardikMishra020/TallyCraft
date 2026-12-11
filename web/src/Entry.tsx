@@ -100,7 +100,6 @@ export function Entry({ type, company, edition, offline, visible, ledgers, ledge
   if (draft) {
     return <Review draft={draft} flow={flow} offline={offline} visible={visible} edit={edit} next={next} task={task} />;
   }
-  if (!company.writable) return <div className="empty"><h2>{company.name} is view only</h2><p>This app can only post to companies listed in config.json.</p></div>;
   if (!ledgers) return <p className="empty" role="status">{ledgerError || 'Loading ledgers from Tally…'}</p>;
   if (task?.auto) return <div className={`note wait ${type}`}><Rosette /><p role="status">Checking this {w.noun} with Tally…</p></div>;
 

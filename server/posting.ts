@@ -4,16 +4,19 @@ import type { ApprovalLog, LogEvent } from './log.ts';
 import { changesBetween, openVoucher, readTarget, removalOf, type Change, type RemovalInput, type RemovalMessage, type Target } from './changes.ts';
 import { allowedOn, checkEntry, differences, isDate, readInput, type Edition, type EntryInput, type Issue } from './entries.ts';
 import { checkMaster, masterDifferences, messageOf, readMaster, type MasterInput } from './masters.ts';
-import { changeLedger, createMaster, removeVoucher, writeEntry, writeVoucher, type EntryMessage, type MasterMessage, type VoucherMessage, type VoucherRef } from './tally/catalog.ts';
-import type { Bill, Company, Ledger, TallyClient, Voucher } from './tally/client.ts';
+import { checkStock, isStockType, readStock, STOCK_NOUN, stockDifferences, type StockInput } from './stock.ts';
+import { changeLedger, createMaster, createStock, removeVoucher, writeEntry, writeVoucher, type EntryMessage, type MasterMessage, type StockMessage, type VoucherMessage, type VoucherRef } from './tally/catalog.ts';
+import { dateRefusedIn, tallyWords, type Bill, type Company, type Ledger, type TallyClient, type Voucher } from './tally/client.ts';
 import { masterVerdict, writeVerdict } from './tally/reply.ts';
 import { NotSent } from './tally/transport.ts';
 import { checkVoucher, kindOf, readVoucher, voucherDifferences, type VoucherInput } from './vouchers.ts';
 
-export type Message = EntryMessage | VoucherMessage | MasterMessage | RemovalMessage;
+export type Message = EntryMessage | VoucherMessage | MasterMessage | RemovalMessage | StockMessage;
 /** `target` is the record to change. Without one, a new record is made. */
-type Input = (EntryInput | VoucherInput | MasterInput | RemovalInput) & { target: Target | null };
+type Input = (EntryInput | VoucherInput | MasterInput | RemovalInput | StockInput) & { target: Target | null };
 const isMaster = <T extends { type: string }>(x: T): x is Extract<T, { type: 'Ledger' | 'Group' }> => x.type === 'Ledger' || x.type === 'Group';
+/** Inventory masters can only be created here. */
+const isStock = <T extends { type: string }>(x: T): x is Extract<T, { type: StockMessage['type'] }> => isStockType(x.type);
 const isRemoval = <T extends { type: string }>(x: T): x is Extract<T, { type: 'Cancel' | 'Delete' }> => x.type === 'Cancel' || x.type === 'Delete';
 function readAny(x: any): Input {
   const target = readTarget(x?.target);
@@ -22,6 +25,10 @@ function readAny(x: any): Input {
     return { type: x.type, companyGuid: String(x.companyGuid ?? ''), target };
   }
   if (x?.type === 'Group' && target) throw new SyntaxError('groups cannot be changed here');
+  if (isStockType(x?.type)) {
+    if (target) throw new SyntaxError('inventory masters cannot be changed here');
+    return { ...readStock(x), target: null };
+  }
   return { ...(x?.type === 'Voucher' ? readVoucher(x) : x?.type === 'Ledger' || x?.type === 'Group' ? readMaster(x) : readInput(x)), target };
 }
 const compare = (m: EntryMessage | VoucherMessage, v: Voucher) => (m.type === 'Voucher' ? voucherDifferences(m, v) : differences(m, v));
@@ -38,6 +45,8 @@ export type DraftView<M extends Message = Message> = {
   missing: boolean;
   /** Set when Tally turned the entry down because of its date: seen in its log, or only likely. */
   dateRefused: 'yes' | 'likely' | null;
+  /** What Tally wrote in its Event Log when it refused this or kept it as an exception (R29). Empty when it wrote nothing, or was not asked. */
+  tallySays: string[];
 };
 type Draft = DraftView & {
   input: Input;
@@ -53,7 +62,7 @@ type Draft = DraftView & {
   /** Tally reported the change as done. */
   applied: boolean;
 };
-export type Settings = { writableCompanies: { guid: string }[]; edition: Edition };
+export type Settings = { edition: Edition };
 
 /** The request cannot be carried out. The message is for the user. */
 export class Refused extends Error {}
@@ -76,7 +85,6 @@ export class Posting {
     this.#settings = settings;
   }
 
-  canWrite(guid: string) { return this.#settings.writableCompanies.some((c) => c.guid === guid); }
   /** Entries that may or may not be in Tally. The user must settle these before entering them again. */
   unconfirmed() { return [...this.#drafts.values()].filter((d) => d.state === 'unknown').map(view); }
   /** Where a draft stands now, for a page that was reloaded. */
@@ -87,11 +95,12 @@ export class Posting {
   has(remoteId: string) { return [...this.#drafts.values()].some((d) => d.remoteId === remoteId); }
 
   async #evaluate(input: Input) {
-    if (!this.canWrite(input.companyGuid)) throw new Refused('Posting is turned off for this company.');
     const company = await this.#client.company(input.companyGuid);
     const about: Pick<Draft, 'ref' | 'was' | 'changes' | 'subject' | 'oldDate'> = { ref: null, was: null, changes: [], subject: '', oldDate: '' };
     let result: { message: Message | null; issues: Issue[] };
-    if (isMaster(input)) {
+    if (isStock(input)) {
+      result = checkStock(input, await this.#client.inventory(company.guid));
+    } else if (isMaster(input)) {
       const facts = { groups: await this.#client.groups(company.guid), ledgers: await this.#client.ledgers(company.guid) };
       const self = input.target && this.#sameLedger(input.target, facts.ledgers);
       const was = self && messageOf(self);
@@ -189,7 +198,7 @@ export class Posting {
     const id = randomUUID();
     const draft: Draft = {
       id, action: !input.target ? 'create' : isRemoval(input) ? input.type === 'Cancel' ? 'cancel' : 'delete' : 'edit', state: 'review', company: e.company.name, message: e.message, warnings: e.warnings, fingerprint: e.fingerprint,
-      note: '', voucher: null, differences: [], canResend: false, missing: false, dateRefused: null, input, companyGuid: e.company.guid,
+      note: '', voucher: null, differences: [], canResend: false, missing: false, dateRefused: null, tallySays: [], input, companyGuid: e.company.guid,
       remoteId: `tallyweb-${randomUUID()}`, baseline: null, masterId: null, applied: false, ...e.about,
     };
     for (const [k, d] of this.#drafts) if (this.#drafts.size >= 200 && d.state !== 'unknown' && d.state !== 'posting') this.#drafts.delete(k);
@@ -272,11 +281,13 @@ export class Posting {
     d.baseline ??= before.vouchers;
     d.state = 'posting';
     d.note = '';
+    d.tallySays = [];
     let reply: unknown;
     const sentAt = Date.now();
     try {
       const to = d.ref ?? { remoteId: d.remoteId };
       reply = await this.#client.send(isRemoval(d.message) ? removeVoucher(before.name, d.message.type, d.ref!)
+        : isStock(d.message) ? createStock(before.name, d.message)
         : isMaster(d.message) ? d.was ? changeLedger(before.name, d.was, d.message) : createMaster(before.name, d.message)
           : d.message.type === 'Voucher' ? writeVoucher(before.name, d.message, to) : writeEntry(before.name, d.message, to));
     } catch (e) {
@@ -289,17 +300,24 @@ export class Posting {
       this.#finish(d, 'unknown', `${(e as Error).message} ${d.action === 'create' ? `This ${noun(d)} may or may not have been saved. Do not enter it again yet.` : 'This may or may not have been done. Look for the result first.'}`);
       return;
     }
+    // Tally's reply never says why, but its log does for a refusal, and names the record for an exception (R29).
+    const plain = d.action === 'create' && !isMaster(d.message) && !isStock(d.message) && !isRemoval(d.message);
+    const failed = plain ? ['refused', 'exception'].includes(writeVerdict(reply).kind) : ['refused', 'exception'].includes(masterVerdict(reply));
+    let logged: string[] = [];
+    if (failed) {
+      try { logged = await this.#client.logSince(before, sentAt, localToday()); } catch { /* the reason is only a help */ }
+      d.tallySays = tallyWords(logged);
+    }
     if (d.action !== 'create') return this.#changeSent(d, masterVerdict(reply));
-    if (isMaster(d.message)) return this.#masterSent(d, masterVerdict(reply));
+    if (isMaster(d.message) || isStock(d.message)) return this.#masterSent(d, masterVerdict(reply));
     if (isRemoval(d.message)) return;
     const verdict = writeVerdict(reply);
     if (verdict.kind === 'refused') return this.#finish(d, 'refused', `Tally refused this ${noun(d)}. Nothing was added to the books.`);
     if (verdict.kind === 'exception') {
-      let logged = false;
-      try { logged = await this.#client.dateRefusedSince(before, d.message.type === 'Voucher' ? d.message.typeName : d.message.type, sentAt, localToday()); } catch { /* the reason is only a help */ }
-      d.dateRefused = logged ? 'yes' : allowedOn('education', d.message.date) ? null : 'likely';
+      const dated = dateRefusedIn(logged, d.message.type === 'Voucher' ? d.message.typeName : d.message.type);
+      d.dateRefused = dated ? 'yes' : allowedOn('education', d.message.date) ? null : 'likely';
       const reason = !d.dateRefused ? 'Tally did not add this to the books.'
-        : `${logged ? 'Tally refused the date' : 'Tally did not add this to the books, most likely because of the date'}. Check whether your Tally is a full version or in Education mode, which only accepts the 1st, 2nd and 31st.`;
+        : `${dated ? 'Tally refused the date' : 'Tally did not add this to the books, most likely because of the date'}. Check whether your Tally is a full version or in Education mode, which only accepts the 1st, 2nd and 31st.`;
       return this.#finish(d, 'exception', `${reason} Tally may have kept a copy: press Alt+O in Tally, open Exceptions, and remove it there.`);
     }
     if (verdict.kind !== 'unclear') d.masterId = verdict.masterId;
@@ -353,6 +371,7 @@ export class Posting {
       d.differences = masterDifferences(m, { groups: [], ledgers }, t.guid)!.differences;
       return this.#finish(d, d.differences.length ? 'mismatch' : 'posted', d.differences.length ? 'Tally saved this ledger with different details. Correct it in Tally.' : 'Changed in Tally and checked against what you approved.', undefined, t.guid);
     }
+    if (isStock(m)) return gone(); // never sent as a change
     const now = await this.#client.voucher(d.companyGuid, t.masterId);
     if (m.type === 'Delete') {
       if (!now) return this.#finish(d, 'posted', 'Deleted from Tally. It is no longer there.', undefined, t.guid);
@@ -380,16 +399,26 @@ export class Posting {
     else this.#finish(d, 'posted', 'Saved in Tally and checked against what you approved.', undefined, found.guid);
   }
 
+  async #searchStock(d: Draft, m: StockMessage) {
+    this.#client.forget(d.companyGuid); // inventory is kept until the master counter moves, and a new record must be read whole
+    const found = stockDifferences(m, await this.#client.inventory(d.companyGuid));
+    if (!found) return this.#notFound(d);
+    d.differences = found.differences;
+    if (found.differences.length) this.#finish(d, 'mismatch', `Tally saved this ${noun(d)} with different details. Correct it in Tally.`, undefined, found.guid);
+    else this.#finish(d, 'posted', 'Saved in Tally and checked against what you approved.', undefined, found.guid);
+  }
+
   #notFound(d: Draft) {
     d.canResend = d.masterId === null;
     d.missing = !d.canResend;
     d.note = !d.canResend ? `Tally reported this ${noun(d)} as saved, but it is not there now. Someone may have deleted it. Check in Tally.`
-      : `No matching ${noun(d)} was found in Tally. You can send it again safely${isMaster(d.message) ? '.' : ': it keeps the same ID.'}`;
+      : `No matching ${noun(d)} was found in Tally. You can send it again safely${isMaster(d.message) || isStock(d.message) ? '.' : ': it keeps the same ID.'}`;
   }
 
   async #search(d: Draft) {
     if (d.action !== 'create') return this.#searchChange(d);
     if (isMaster(d.message)) return this.#searchMaster(d, d.message);
+    if (isStock(d.message)) return this.#searchStock(d, d.message);
     if (isRemoval(d.message)) return;
     const message = d.message;
     const company: Company = await this.#client.company(d.companyGuid);
@@ -408,9 +437,9 @@ export class Posting {
 /** A bill that the voucher opened itself may keep its name, even when part of it was settled since. */
 const notOwn = (old: Voucher | null, bills: Bill[]) => bills.filter((b) => !old?.lines?.some((l) => l.ledger === b.party && l.bills.some((o) => o.name === b.name && o.type === 'New Ref')));
 
-const noun = (d: Draft) => ('typeName' in d.message ? d.message.typeName : d.message.type).toLowerCase();
+const noun = (d: Draft) => (isStock(d.message) ? STOCK_NOUN[d.message.type] : ('typeName' in d.message ? d.message.typeName : d.message.type).toLowerCase());
 
 function view(d: Draft): DraftView {
-  const { id, action, changes, subject, state, company, companyGuid, message, warnings, fingerprint, note, voucher, differences: diff, canResend, missing, dateRefused } = d;
-  return { id, action, changes, subject, state, company, companyGuid, message, warnings, fingerprint, note, voucher, differences: diff, canResend, missing, dateRefused };
+  const { id, action, changes, subject, state, company, companyGuid, message, warnings, fingerprint, note, voucher, differences: diff, canResend, missing, dateRefused, tallySays } = d;
+  return { id, action, changes, subject, state, company, companyGuid, message, warnings, fingerprint, note, voucher, differences: diff, canResend, missing, dateRefused, tallySays };
 }

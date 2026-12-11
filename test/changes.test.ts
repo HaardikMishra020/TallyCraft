@@ -14,7 +14,7 @@ const CASH = `${G}-1`, BANK = `${G}-2`, SHARMA = `${G}-3`, WALKIN = `${G}-4`;
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-web-'));
   tally = new FakeTally();
-  app = createApp({ tallyPort: await tally.start(), appPort: 0, writableCompanies: [{ guid: G }] },
+  app = createApp({ tallyPort: await tally.start(), appPort: 0 },
     { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250 });
   base = `http://127.0.0.1:${await app.listen()}`;
 });
@@ -95,11 +95,11 @@ test('R8 a voucher that changed or went away since it was opened is never writte
   assert.equal(tally.writes.length, 1);
 });
 
-test('nothing is sent when nothing was changed, and an edit needs a company that can be written to', async () => {
+test('nothing is sent when nothing was changed, and an edit needs a company that is open in Tally', async () => {
   await post(receipt());
   const o = await open();
   assert.match(await refusal(edited(o)), /Nothing has been changed/);
-  assert.match(await refusal({ ...edited(o, { amount: '5' }), companyGuid: 'x' }), /turned off/);
+  assert.match(await refusal({ ...edited(o, { amount: '5' }), companyGuid: 'x' }), /not open in Tally/);
   for (const target of [{}, { guid: 'x', masterId: -1, alterId: 1 }, { guid: 'x', masterId: '1 OR 1', alterId: 1 }]) {
     assert.equal((await call('POST', '/api/entries/prepare', { companyGuid: G, type: 'Delete', target })).code, 400);
   }
@@ -354,4 +354,13 @@ test('R24 a period may start and end on any day, although Education mode reads m
   assert.deepEqual(await list('20260602', '20260630'), ['20260602']);
   assert.deepEqual(await list('20260515', '20260615'), ['20260602', '20260601', '20260531']);
   assert.deepEqual(await list('20261205', '20261215'), []);
+});
+
+test('R29 a refusal shows the reason Tally logged', async () => {
+  await post(receipt());
+  const { draft } = await prepare({ type: 'Delete', target: (await open()).target });
+  tally.fault = 'cannot be deleted';
+  const d = await act(draft);
+  assert.equal(d.state, 'refused');
+  assert.deepEqual(d.tallySays, ['Cannot be deleted!']);
 });

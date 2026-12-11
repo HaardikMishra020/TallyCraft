@@ -1,4 +1,4 @@
-# Tally Web
+# Tally Craft
 
 A clean web interface for TallyPrime, for use on the computer where Tally runs. Write what was received or paid in plain English or
 Hindi, or fill in a form. The app prepares the entry, you check and approve it, and only then does it go into Tally. It then reads the
@@ -11,10 +11,13 @@ There is no database. Tally holds the books.
 - **Vouchers:** create, edit, duplicate, cancel and delete. Receipt, payment, contra, journal, sales, purchase, credit and debit notes,
   orders, delivery and receipt notes, rejections, stock journal and memorandum, if they are switched on in Tally.
 - **Ledgers and groups:** create both, edit ledgers, and open any ledger as a statement with a running balance.
+- **Inventory:** create stock items (with opening stock in a godown), units, stock groups, categories and godowns, and see every item with its stock.
+- **Reports:** Balance Sheet, Profit & Loss, Trial Balance, Ratio Analysis, cash and bank, receivables, payables, and stock by group, category and godown, for any period.
+  The figures are Tally's own. Click a group to open its parts, and a ledger to open its statement.
 - **AI box:** turns a sentence into receipt and payment drafts. It can never approve or post. You bring your own Claude or Groq key.
 - **Tally's own keys:** F4 to F9, Ctrl A, Alt C, F2, F3 and more. Press F1 in the app for the list. Every key also has a button.
 
-It does not work out GST, create stock items, or open and create companies. [PRODUCT.md](PRODUCT.md) has the full list of limits.
+It does not work out GST, make compound units (such as a box of 12), change or delete inventory masters, or open and create companies. [PRODUCT.md](PRODUCT.md) has the full list of limits.
 
 ## What you need
 
@@ -34,10 +37,6 @@ npm ci
 ```
 
 ```powershell
-Copy-Item config.example.json config.json
-```
-
-```powershell
 npm run build
 ```
 
@@ -47,27 +46,15 @@ npm start
 
 Then open http://localhost:4820. In Settings, choose your Tally version and, if you want the AI box, add a key.
 
-### Allow entries in a company
+### Companies
 
-Every company is view only until it is listed in `config.json`. To get its name and GUID, open it in Tally and run:
+Every company open in Tally can be read and posted to. Press F3 to switch. The approval screen always says which company an entry goes to.
 
-```powershell
-node tools/tally-test.mjs companies
-```
-
-Add it to `config.json` and start the app again. Try a sample company first.
-
-```json
-{
-  "tallyPort": 9000,
-  "appPort": 4820,
-  "writableCompanies": [{ "name": "My Sample Company", "guid": "the-guid-shown-above" }]
-}
-```
+If Tally or the app use other ports, copy `config.example.json` to `config.json` and change them there.
 
 ## What stays on your computer
 
-`config.json` and the `data` folder are not in git, so back them up yourself.
+The `data` folder is not in git, so back them up yourself.
 
 | File | Holds |
 | --- | --- |
@@ -81,7 +68,7 @@ The app answers only on this computer. The AI provider receives only the words y
 
 | You see | Do this |
 | --- | --- |
-| Tally is closed | Open Tally and a company. Check the port in Tally and in `config.json` |
+| Tally is closed | Open Tally and a company. Check that Tally's port is 9000, or set it in `config.json` |
 | Tally is not replying | Look at Tally's screen and close any message box. The app continues by itself |
 | An entry is not confirmed | Open it from the notice and look in Tally. Do not enter it again before that |
 | The date was refused | Check the Tally version in Settings. Education mode takes only the 1st, 2nd and 31st |

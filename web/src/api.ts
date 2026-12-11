@@ -3,7 +3,7 @@ import type { ProviderId } from '../../server/assistant/providers.ts';
 import type { Edition } from '../../server/entries.ts';
 import type { LogEntry } from '../../server/log.ts';
 import type { DraftView as ServerDraft, Message } from '../../server/posting.ts';
-import type { EntryMessage, MasterMessage } from '../../server/tally/catalog.ts';
+import { STOCK_TYPES, type EntryMessage, type MasterMessage, type StockMessage } from '../../server/tally/catalog.ts';
 import type { Company } from '../../server/tally/client.ts';
 
 export type { Statement } from '../../server/statement.ts';
@@ -11,15 +11,16 @@ export type { Field, Note, Task } from '../../server/assistant/drafts.ts';
 export type { LogEntry } from '../../server/log.ts';
 export type { Edition, Issue } from '../../server/entries.ts';
 export type { Message } from '../../server/posting.ts';
-export type { EntryType, MasterMessage, VoucherMessage } from '../../server/tally/catalog.ts';
-export type { Bill, Group, Ledger, Setup, Voucher, VoucherType } from '../../server/tally/client.ts';
+export type { EntryType, MasterMessage, StockMessage, StockType, VoucherMessage } from '../../server/tally/catalog.ts';
+export type { Bill, Group, Inventory, InventoryItem, Ledger, Report, ReportLine, Setup, StockLine, StockMaster, Unit, Voucher, VoucherType } from '../../server/tally/client.ts';
 /** `lost`: the service no longer knows it, so only the user can say whether it was saved. */
 export type DraftView<M extends Message = Message> = ServerDraft<M> & { lost?: boolean };
 /** A type's name inside a sentence: "this contra", but "this sales voucher". */
 export const nounOf = (name: string) => `${name.toLowerCase()}${/^(sales|purchase)$/i.test(name) ? ' voucher' : ''}`;
 export const isMaster = (m: Message): m is MasterMessage => m.type === 'Ledger' || m.type === 'Group';
+export const isStock = (m: Message): m is StockMessage => (STOCK_TYPES as readonly string[]).includes(m.type);
 export type EntryDraft = DraftView<EntryMessage>;
-export type OpenCompany = Company & { writable: boolean };
+export type OpenCompany = Company;
 export type AiSetup = { provider: ProviderId | null; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
 export type Status = {
   tally: 'ready' | 'blocked' | 'closed' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
@@ -37,7 +38,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new Error('The Tally Web service is not running on this computer.');
+    throw new Error('The Tally Craft service is not running on this computer.');
   }
   const data = await r.json();
   if (!r.ok) throw new Error(data.error);
@@ -74,21 +75,29 @@ export function useData<T>(path: string | null, version: string) {
   const [state, set] = useState<{ path: string | null; data: T | null; error: string; at: Date | null }>({ path: null, data: null, error: '', at: null });
   const latest = useRef(0);
   const [attempt, setAttempt] = useState(0);
+  /** Counts presses of Refresh. Each one asks the service to read again from Tally instead of from memory. */
+  const [fresh, setFresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const asked = useRef(0);
   useEffect(() => {
     const n = ++latest.current;
     if (!path) return;
-    api<T>(path).then(
+    const again = fresh > asked.current;
+    asked.current = fresh;
+    if (again) setBusy(true);
+    api<T>(again ? `${path}${path.includes('?') ? '&' : '?'}fresh=1` : path).then(
       (data) => { if (n === latest.current) set({ path, data, error: '', at: new Date() }); },
       (e) => { if (n === latest.current) set((s) => ({ path, data: s.path === path ? s.data : null, error: e.message, at: s.path === path ? s.at : null })); },
-    );
-  }, [path, version, attempt]);
+    ).finally(() => { if (n === latest.current) setBusy(false); });
+  }, [path, version, attempt, fresh]);
   useEffect(() => {
     if (!state.error) return;
     const t = setTimeout(() => setAttempt((n) => n + 1), 4000);
     return () => clearTimeout(t);
   }, [state]);
   const current = state.path === path;
-  return { data: current ? state.data : null, error: current ? state.error : '', at: current ? state.at : null };
+  const refresh = useCallback(() => setFresh((n) => n + 1), []);
+  return { data: current ? state.data : null, error: current ? state.error : '', at: current ? state.at : null, refresh, busy };
 }
 
 const digits = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

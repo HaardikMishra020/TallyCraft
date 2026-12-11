@@ -5,11 +5,15 @@ import { Key, useKeys } from './keys.tsx';
 import type { ChangeWork } from './work.ts';
 
 const readAt = (d: Date | null) => (d ? `Read from Tally at ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : '');
-const matches = (q: string, ...fields: string[]) => q.toLowerCase().split(/\s+/).every((w) => fields.some((f) => f.toLowerCase().includes(w)));
-const count = (n: number, what: string) => (n > 500 ? `First 500 of ${n}` : `${n} ${what}${n === 1 ? '' : 's'}`);
+/** When the figures were read, and a button to read them again from Tally now. */
+export const ReadAt = ({ at, busy, refresh }: { at: Date | null; busy: boolean; refresh: () => void }) => (
+  <span className="read"><span role="status">{busy ? 'Reading from Tally…' : readAt(at)}</span><button disabled={busy} onClick={refresh}>Refresh</button></span>
+);
+export const matches = (q: string, ...fields: string[]) => q.toLowerCase().split(/\s+/).every((w) => fields.some((f) => f.toLowerCase().includes(w)));
+export const count = (n: number, what: string) => (n > 500 ? `First 500 of ${n}` : `${n} ${what}${n === 1 ? '' : 's'}`);
 
 /** Up and down move between rows, as in a Tally report. */
-const moveRows = (e: KeyboardEvent<HTMLElement>) => {
+export const moveRows = (e: KeyboardEvent<HTMLElement>) => {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('tbody button')];
   const to = rows[rows.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)];
@@ -23,7 +27,7 @@ const enterAgain = (chosen: boolean) => (e: KeyboardEvent) => {
 };
 const leave = () => { location.hash = 'write'; };
 
-function periods(): [string, string, string][] {
+export function periods(): [string, string, string][] {
   const t = new Date();
   const month = (n: number): [string, string] =>
     [inputDate(new Date(t.getFullYear(), t.getMonth() + n, 1)), inputDate(new Date(t.getFullYear(), t.getMonth() + n + 1, 0))];
@@ -31,7 +35,7 @@ function periods(): [string, string, string][] {
   return [['This month', ...month(0)], ['Last month', ...month(-1)], ['This year', `${year}-04-01`, `${year + 1}-03-31`]];
 }
 
-function Period({ from, to, set, start }: { from: string; to: string; set: (from: string, to: string) => void; start: RefObject<HTMLInputElement | null> }) {
+export function Period({ from, to, set, start }: { from: string; to: string; set: (from: string, to: string) => void; start: RefObject<HTMLInputElement | null> }) {
   return (
     <>
       <div className="segments" role="group" aria-label="Period">
@@ -51,7 +55,7 @@ export function Vouchers({ company, offline, start: startChange }: { company: Op
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
   const [chosen, setChosen] = useState('');
-  const { data, error, at } = useData<Voucher[]>(
+  const { data, error, at, refresh, busy } = useData<Voucher[]>(
     from && to ? `companies/${company.guid}/vouchers?from=${fromInput(from)}&to=${fromInput(to)}` : null, `${company.masters}|${company.vouchers}`);
   const types = [...new Set([...(data ?? []).map((v) => v.type), ...(type ? [type] : [])])].sort();
   const shown = (data ?? []).filter((v) => (!type || v.type === type) && matches(query, v.party, v.number, v.narration, v.type));
@@ -88,7 +92,7 @@ export function Vouchers({ company, offline, start: startChange }: { company: Op
           </table>
           {!data && !error && <p className="empty">Loading vouchers from Tally…</p>}
           {data && !shown.length && <p className="empty">{data.length ? 'No voucher matches your filter.' : 'No vouchers in this period.'}</p>}
-          {data && <p className="foot"><span>{count(shown.length, 'voucher')}</span><span>{readAt(at)}</span></p>}
+          {data && <p className="foot"><span>{count(shown.length, 'voucher')}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
         </div>
         {open && <VoucherDetail voucher={open} company={company} offline={offline} close={close} start={startChange} />}
       </div>
@@ -112,7 +116,7 @@ export function Statement({ company, offline, guid, start: startChange, edit }: 
   const [chosen, setChosen] = useState('');
   const start = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const { data: s, error, at } = useData<Account>(from && to ? `companies/${company.guid}/statement?ledger=${encodeURIComponent(guid)}&from=${fromInput(from)}&to=${fromInput(to)}` : null, `${company.masters}|${company.vouchers}`);
+  const { data: s, error, at, refresh, busy } = useData<Account>(from && to ? `companies/${company.guid}/statement?ledger=${encodeURIComponent(guid)}&from=${fromInput(from)}&to=${fromInput(to)}` : null, `${company.masters}|${company.vouchers}`);
   const open = s?.rows.find((r) => r.voucher.guid === chosen)?.voucher;
   const close = () => { list.current?.querySelector<HTMLElement>('tr.chosen button')?.focus(); setChosen(''); };
   const change = s && edit && !offline ? () => edit(s.ledger) : null;
@@ -151,7 +155,7 @@ export function Statement({ company, offline, guid, start: startChange, edit }: 
             </tbody>}
           </table>
           {!s && !error && <p className="empty">Loading this ledger from Tally…</p>}
-          {s && <p className="foot"><span>{s.rows.length ? `${s.rows.length} voucher${s.rows.length === 1 ? '' : 's'}` : 'No vouchers in this period'}</span><span>{readAt(at)}</span></p>}
+          {s && <p className="foot"><span>{s.rows.length ? `${s.rows.length} voucher${s.rows.length === 1 ? '' : 's'}` : 'No vouchers in this period'}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
         </div>
         {open && <VoucherDetail voucher={open} company={company} offline={offline} close={close} start={startChange} />}
       </div>
@@ -162,7 +166,7 @@ export function Statement({ company, offline, guid, start: startChange, edit }: 
 export function Ledgers({ company, offline, groups }: { company: OpenCompany; offline: boolean; groups: Group[] | null }) {
   const [query, setQuery] = useState('');
   const [view, setView] = useState<'ledgers' | 'groups'>('ledgers');
-  const { data, error, at } = useData<Ledger[]>(`companies/${company.guid}/ledgers`, `${company.masters}|${company.vouchers}`);
+  const { data, error, at, refresh, busy } = useData<Ledger[]>(`companies/${company.guid}/ledgers`, `${company.masters}|${company.vouchers}`);
   const shown = (data ?? []).filter((l) => matches(query, l.name, l.group));
   const rows = tree(groups ?? []).filter((x) => matches(query, x.group.name));
   const search = useRef<HTMLInputElement>(null);
@@ -176,7 +180,7 @@ export function Ledgers({ company, offline, groups }: { company: OpenCompany; of
         </div>
         <div className="find"><input ref={search} type="search" aria-label={`Filter ${view}`} placeholder={view === 'ledgers' ? 'Filter by name or group' : 'Filter by name'} value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); list.current?.querySelector<HTMLElement>('tbody button')?.focus(); } }} /><Key>Ctrl F</Key></div>
-        {company.writable && <><a className="button" href="#ledger">New ledger <Key>Alt C</Key></a><a className="button" href="#group">New group</a></>}
+        <a className="button" href="#ledger">New ledger <Key>Alt C</Key></a><a className="button" href="#group">New group</a>
       </div>
       {error && !offline && <p className="alert bad" role="alert">{error}</p>}
       {view === 'groups' && (
@@ -200,7 +204,7 @@ export function Ledgers({ company, offline, groups }: { company: OpenCompany; of
         </table>
         {!data && !error && <p className="empty">Loading ledgers from Tally…</p>}
         {data && !shown.length && <p className="empty">No ledger matches your filter.</p>}
-        {data && <p className="foot"><span>{count(shown.length, 'ledger')}</span><span>{readAt(at)}</span></p>}
+        {data && <p className="foot"><span>{count(shown.length, 'ledger')}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
       </div>
     </>
   );

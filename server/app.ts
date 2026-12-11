@@ -15,8 +15,15 @@ import { localToday, Posting, Refused, type Settings } from './posting.ts';
 import { CompanyUnavailable, TallyClient, type Company } from './tally/client.ts';
 import { BadReply } from './tally/reply.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
+import type { ReportName } from './tally/catalog.ts';
 
-export type Config = Omit<Settings, 'edition'> & { tallyPort: number; appPort: number };
+/** The reports the interface can ask for, by the short names in its addresses. */
+const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(null), {
+  balance: 'Balance Sheet', profit: 'Profit and Loss', trial: 'Trial Balance', ratios: 'Ratio Analysis', group: 'Group Summary', outstanding: 'Group Outstandings',
+  stock: 'Stock Summary', godowns: 'Godown Summary', 'stock-group': 'Stock Group Summary', categories: 'Stock Category Summary',
+});
+
+export type Config = { tallyPort: number; appPort: number };
 type Options = { webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader> };
 
 const TYPES: Record<string, string> = {
@@ -28,7 +35,7 @@ export function createApp(config: Config, o: Options) {
   const client = new TallyClient(new Transport(config.tallyPort, o.tallyTimeoutMs));
   const log = new ApprovalLog(o.logFile);
   const saved = readSettings(o.settingsFile);
-  const settings: Settings = { writableCompanies: config.writableCompanies, edition: saved.edition };
+  const settings: Settings = { edition: saved.edition };
   let provider = saved.provider;
   const saveSettings = (edition: Edition, chosen: ProviderId | null) => {
     fs.mkdirSync(path.dirname(o.settingsFile), { recursive: true });
@@ -50,7 +57,6 @@ export function createApp(config: Config, o: Options) {
     const words = typeof body?.words === 'string' ? body.words.trim() : '';
     if (!words) throw new Refused('Write what was received or paid.');
     if (words.length > 2000) throw new Refused('Keep the request under 2,000 characters.');
-    if (!posting.canWrite(guid)) throw new Refused('Posting is turned off for this company.');
     const ledgers = await client.ledgers(guid); // first, so nothing is sent to the AI when Tally cannot be read
     const chosen = provider;
     const key = chosen && await keys[chosen].get();
@@ -97,7 +103,7 @@ export function createApp(config: Config, o: Options) {
     try { companies = await client.companies(); } catch (e) { problem = (e as Error).message; }
     return {
       tally: problem ? (client.state === 'ready' ? 'error' : client.state) : 'ready', problem, edition: settings.edition, assistant: assistant(),
-      companies: companies.map((c) => ({ ...c, writable: posting.canWrite(c.guid) })),
+      companies,
       unconfirmed: posting.unconfirmed(),
       unresolved: log.unresolved().filter((e) => !posting.has(e.recordId)),
     };
@@ -120,6 +126,7 @@ export function createApp(config: Config, o: Options) {
       return v;
     };
     if (method === 'GET') {
+      if (a === 'companies' && b && url.searchParams.get('fresh') === '1') client.forget(b); // Refresh: read again from Tally, not from memory
       if (a === 'status') {
         if (!status || Date.now() - status.at > 2000) status = { at: Date.now(), value: readStatus() };
         return status.value;
@@ -128,12 +135,23 @@ export function createApp(config: Config, o: Options) {
       if (a === 'activity') return log.entries().slice(-200).reverse();
       if (a === 'companies' && c === 'ledgers') return client.ledgers(b);
       if (a === 'companies' && c === 'setup') return client.setup(b);
+      if (a === 'companies' && c === 'inventory') return client.inventory(b);
       if (a === 'companies' && c === 'bills') {
         const except = url.searchParams.get('except'); // a voucher being changed does not count against itself
         return client.openBills(b, url.searchParams.get('type') === 'Payment' ? 'Payment' : 'Receipt', day('date'), localToday(), except ? await client.voucher(b, whole(except)) : null);
       }
       if (a === 'companies' && c === 'voucher') return openOne(b, whole(url.searchParams.get('id')));
       if (a === 'companies' && c === 'statement') return statement(b, url.searchParams.get('ledger') ?? '', day('from'), day('to'));
+      if (a === 'companies' && c === 'report') {
+        const name = REPORT_NAMES[url.searchParams.get('name') ?? ''];
+        if (!name) throw new Refused('Choose a report.');
+        const [from, to] = [day('from'), day('to')];
+        if (from > to) throw new Refused('The period ends before it starts.');
+        const needed = name === 'Group Summary' || name === 'Group Outstandings' || name === 'Stock Group Summary';
+        const group = url.searchParams.get('group') ?? '';
+        if (needed && !group) throw new Refused('Choose a group.');
+        return client.report(b, { name, from, to, group: needed || (name === 'Stock Category Summary' && group) ? group : null });
+      }
       if (a === 'companies' && c === 'vouchers') {
         const [from, to] = [day('from'), day('to')];
         const days = (Date.parse(iso(to)) - Date.parse(iso(from))) / 864e5;

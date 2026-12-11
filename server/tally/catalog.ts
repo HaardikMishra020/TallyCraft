@@ -1,6 +1,6 @@
 // The complete list of requests this app can send to Tally (R1).
 // Every one was tried on a real TallyPrime first. See docs/TALLY_RULES.md before adding any.
-// There is deliberately no stock item or unit request (R15), and none that works out GST (R14).
+// Inventory masters are created only in the shapes tried in R28: simple units, never compound ones (R15). Nothing works out GST (R14).
 // Changing or deleting always names one record that was read just before (R8).
 
 export type TallyRequest = Readonly<{ kind: 'read' | 'write'; headers: Record<string, string>; body: string }>;
@@ -18,7 +18,7 @@ const variables = (format: string, company: string | null, more: Record<string, 
   Object.entries({ [format]: 'jsonex', ...(company === null ? {} : { svCurrentCompany: company }), ...more })
     .map(([name, value]) => ({ name, value }));
 
-type RecordType = 'Company' | 'Group' | 'Ledger' | 'Voucher' | 'VoucherType' | 'StockItem' | 'Unit' | 'Godown';
+type RecordType = 'Company' | 'Group' | 'Ledger' | 'Voucher' | 'VoucherType' | 'StockItem' | 'Unit' | 'Godown' | 'StockGroup' | 'StockCategory';
 
 // Filters are built only from whole numbers and checked dates. User text never goes into one.
 function collection(type: RecordType, company: string | null, fetch: string, filter?: string) {
@@ -49,8 +49,11 @@ export const groups = (company: string) => collection('Group', company, 'Name,GU
 export const ledgers = (company: string) =>
   collection('Ledger', company, 'Name,GUID,Parent,IsBillWiseOn,ClosingBalance,OpeningBalance,TaxType,GSTDutyHead,AlterID,BillAllocations.*');
 export const voucherTypes = (company: string) => collection('VoucherType', company, 'Name,GUID,Parent,IsActive,NumberingMethod,IsOptional');
-export const stockItems = (company: string) => collection('StockItem', company, 'Name,GUID,Parent,BaseUnits,IsBatchWiseOn');
-export const units = (company: string) => collection('Unit', company, 'Name,GUID,IsSimpleUnit,DecimalPlaces');
+export const stockItems = (company: string) =>
+  collection('StockItem', company, 'Name,GUID,Parent,Category,BaseUnits,IsBatchWiseOn,OpeningBalance,OpeningValue,ClosingBalance,ClosingValue,AlterID');
+export const units = (company: string) => collection('Unit', company, 'Name,GUID,OriginalName,IsSimpleUnit,DecimalPlaces');
+export const stockGroups = (company: string) => collection('StockGroup', company, 'Name,GUID,Parent');
+export const stockCategories = (company: string) => collection('StockCategory', company, 'Name,GUID,Parent');
 export const godowns = (company: string) => collection('Godown', company, 'Name,GUID,Parent');
 
 /** Dates go in the filter because Tally ignores the period setting for voucher lists (R9). */
@@ -73,6 +76,26 @@ export const openBills = (company: string, type: EntryType, from: string, to: st
   formulaDate(from); formulaDate(to);
   return issue('read', { tallyrequest: 'export', type: 'data', id: type === 'Receipt' ? 'Bills Receivable' : 'Bills Payable' },
     { static_variables: variables('svExportFormat', company, { svFromDate: from, svToDate: to }) });
+};
+
+/** Tally's own reports, worked out by Tally (R27). Unlike voucher lists, they follow any period, also in Education mode. */
+export const REPORTS = ['Balance Sheet', 'Profit and Loss', 'Trial Balance', 'Ratio Analysis', 'Group Summary', 'Group Outstandings',
+  'Stock Summary', 'Godown Summary', 'Stock Group Summary', 'Stock Category Summary'] as const;
+export type ReportName = typeof REPORTS[number];
+/** The variable that names the group a report is about. Stock Category Summary lists every category when it is left out (R28). */
+const GROUP_VARIABLE: Partial<Record<ReportName, { name: string; needed: boolean }>> = {
+  'Group Summary': { name: 'GroupName', needed: true }, 'Group Outstandings': { name: 'GroupName', needed: true },
+  'Stock Group Summary': { name: 'StockGroupName', needed: true }, 'Stock Category Summary': { name: 'StockCategoryName', needed: false },
+};
+export const isStockReport = (name: ReportName) => name.startsWith('Stock') || name === 'Godown Summary';
+/** A group report needs the exact name of a group just read from Tally: Tally answers an unknown one with an empty report, not an error (R27, R28). */
+export const report = (company: string, name: ReportName, from: string, to: string, group: string | null = null) => {
+  if (!REPORTS.includes(name)) throw new TypeError('not a report this app reads');
+  const v = GROUP_VARIABLE[name];
+  if (group ? !v : v?.needed) throw new TypeError('only group reports take a group');
+  formulaDate(from); formulaDate(to);
+  return issue('read', { tallyrequest: 'export', type: 'data', id: name },
+    { static_variables: variables('svExportFormat', company, { svFromDate: from, svToDate: to, ...(group && v ? { [v.name]: group } : {}) }) });
 };
 
 /** One day of Tally's own log, the only place that shows why an entry was refused. */
@@ -244,5 +267,40 @@ export function changeLedger(company: string, was: MasterMessage, m: MasterMessa
       ...(m.billWise !== was.billWise ? { isbillwiseon: m.billWise } : {}), ...(m.opening !== was.opening ? { openingbalance: rupees(m.opening) } : {}),
       ...(m.dutyHead !== was.dutyHead ? { taxtype: m.dutyHead ? 'GST' : 'Others', gstdutyhead: m.dutyHead ?? '' } : {}),
     }],
+  });
+}
+
+export const STOCK_TYPES = ['Unit', 'StockGroup', 'StockCategory', 'Godown', 'StockItem'] as const;
+export type StockType = typeof STOCK_TYPES[number];
+/** One of the inventory masters tried in R28. `under` is blank for Tally's Primary. */
+export type StockMessage = {
+  type: StockType; name: string; under: string;
+  /** A unit's full name and its decimals. */
+  formalName: string; decimals: number;
+  /** A stock item's category (blank for none) and unit. */
+  category: string; unit: string;
+  /** Stock the item held when the books began, in one godown. `paise` is its value, sent as a debit. */
+  opening: { godown: string; quantity: string; rate: number; paise: number } | null;
+};
+
+/** Creates one inventory master. Tally changes a record with the same name instead of refusing (R17, R28), so `stock.ts` must have checked the name. */
+export function createStock(company: string, m: StockMessage) {
+  if (!STOCK_TYPES.includes(m.type) || !m.name) throw new TypeError('not an inventory master this app makes');
+  const primary = (s: string) => s || '\u0004 Primary';
+  let fields: Record<string, unknown>;
+  if (m.type === 'Unit') {
+    if (!m.formalName || !Number.isInteger(m.decimals) || m.decimals < 0 || m.decimals > 4) throw new TypeError('a unit needs a full name and 0 to 4 decimals');
+    fields = { originalname: m.formalName, issimpleunit: true, decimalplaces: m.decimals }; // R15: never a compound unit
+  } else if (m.type === 'StockItem') {
+    if (!m.unit) throw new TypeError('a stock item needs a unit');
+    const o = m.opening;
+    if (o && (!o.godown || !/^\d+(\.\d+)?$/.test(o.quantity) || o.rate <= 0 || o.paise <= 0)) throw new TypeError('opening stock needs a godown, a quantity, a rate and a value');
+    const stock = o && { openingbalance: `${o.quantity} ${m.unit}`, openingrate: `${rupees(o.rate)}/${m.unit}`, openingvalue: rupees(-o.paise) };
+    fields = { parent: primary(m.under), ...(m.category ? { category: m.category } : {}), baseunits: m.unit,
+      ...(stock ? { ...stock, batchallocations: [{ godownname: o!.godown, batchname: 'Primary Batch', ...stock }] } : {}) };
+  } else fields = { parent: primary(m.under) };
+  return issue('write', { tallyrequest: 'import', type: 'data', id: 'All Masters' }, {
+    static_variables: variables('svMstImportFormat', company),
+    tallymessage: [{ metadata: { type: m.type, action: 'Create', name: m.name }, name: m.name, ...fields }],
   });
 }

@@ -1,5 +1,4 @@
 {
   "tallyPort": 9000,
-  "appPort": 4820,
-  "writableCompanies": []
+  "appPort": 4820
 }

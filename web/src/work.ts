@@ -68,7 +68,7 @@ export const finished = (c: Card) => c.draft?.state === 'posted' || c.draft?.sta
 
 export const STORE = 'tally-web-work-1';
 /** A draft kept from before an update lacks what was added since, and the screens read all of it. */
-const whole = <T extends { draft: object | null }>(x: T): T => (x.draft ? { ...x, draft: { action: 'create', changes: [], subject: '', warnings: [], differences: [], ...x.draft } } : x);
+const whole = <T extends { draft: object | null }>(x: T): T => (x.draft ? { ...x, draft: { action: 'create', changes: [], subject: '', warnings: [], differences: [], tallySays: [], ...x.draft } } : x);
 const wholeAll = <T extends object>(slots: T) => Object.fromEntries(Object.entries(slots).map(([k, x]) => [k, whole(x)])) as T;
 function load(): Record<string, Work> {
   try {

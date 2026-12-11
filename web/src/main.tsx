@@ -5,7 +5,7 @@ import '@fontsource-variable/anek-devanagari/wght.css';
 import type { MasterType } from '../../server/masters.ts';
 import { latestAllowed } from '../../server/entries.ts';
 import { typeProblem } from '../../server/vouchers.ts';
-import { api, isMaster, nounOf, toPaise, useData, useStatus, type DraftView, type EntryDraft, type EntryType, type Ledger, type OpenCompany, type Setup } from './api.ts';
+import { api, isMaster, isStock, nounOf, toPaise, useData, useStatus, type DraftView, type EntryDraft, type EntryType, type Ledger, type OpenCompany, type Setup } from './api.ts';
 import { describe } from './Approval.tsx';
 import { Assistant } from './Assistant.tsx';
 import { Broken } from './Broken.tsx';
@@ -17,32 +17,36 @@ import { Key, useKeys } from './keys.tsx';
 import { Activity, Ledgers, Statement, Vouchers } from './Lists.tsx';
 import { Master } from './Master.tsx';
 import { Create } from './Picker.tsx';
+import { REPORTS, ReportList, ReportPage, reportTitle } from './Reports.tsx';
 import { Rosette } from './Rosette.tsx';
 import { Settings } from './Settings.tsx';
+import { Inventory, keepStockDraft, STOCK_PAGES, stockPage, StockForm, stockTitle } from './Stock.tsx';
 import { pageOf, TYPE_KEYS, Types } from './Types.tsx';
 import { Voucher } from './Voucher.tsx';
 import { blank, blankMaster, blankVoucher, finished, sameForm, today, useWork, type ChangeWork, type Form, type MasterSlot, type VoucherSlot, type Work } from './work.ts';
 import './styles.css';
 
 const PAGES = {
-  write: 'Write', vouchers: 'Vouchers', ledgers: 'Ledgers', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
+  write: 'Write', vouchers: 'Vouchers', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
+  item: 'Stock item', unit: 'Unit', 'stock-group': 'Stock group', category: 'Stock category', godown: 'Godown',
 } as const;
 type Named = keyof typeof PAGES;
 /** "voucher/" is followed by the name of a voucher type. */
-type Page = Named | `voucher/${string}` | `statement/${string}`;
-const MENU: Named[] = ['write', 'vouchers', 'ledgers', 'activity', 'settings'];
+type Page = Named | `voucher/${string}` | `statement/${string}` | `report/${string}`;
+const MENU: Named[] = ['write', 'vouchers', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
 const NEW: Page[] = ['voucher/Contra', 'payment', 'receipt', 'voucher/Journal', 'voucher/Sales', 'voucher/Purchase', 'ledger', 'types'];
 const KEYS: Partial<Record<Page, string>> = { ...Object.fromEntries(Object.entries(TYPE_KEYS).map(([t, k]) => [`voucher/${t}`, k])), payment: 'F5', receipt: 'F6', types: 'F10', ledger: 'Alt C', settings: 'F12' }; // the same keys as in Tally
 const FORMS: Partial<Record<Page, EntryType>> = { receipt: 'Receipt', payment: 'Payment' };
 const MASTERS: Partial<Record<Page, MasterType>> = { ledger: 'Ledger', group: 'Group' };
 const typeIn = (p: Page) => (p.startsWith('voucher/') ? p.slice(8) : '');
 const ledgerIn = (p: Page) => (p.startsWith('statement/') ? p.slice(10) : '');
-const titleOf = (p: Page) => typeIn(p) || PAGES[p as Named];
+const reportIn = (p: Page) => (p.startsWith('report/') ? p.slice(7) : '');
+const titleOf = (p: Page) => typeIn(p) || (reportIn(p) ? reportTitle(reportIn(p)) : PAGES[p as Named]);
 const STATUS = { ready: 'Connected to Tally', blocked: 'Tally is not replying', closed: 'Tally is closed', error: 'Problem with Tally', app: 'Service stopped' };
 const hashPage = (): Page => {
   const h = location.hash.slice(1);
   try { if (h.startsWith('voucher/')) return `voucher/${decodeURIComponent(h.slice(8))}`; } catch { /* not one of ours */ }
-  if (h.startsWith('statement/')) return h as Page;
+  if (h.startsWith('statement/') || h.startsWith('report/')) return h as Page;
   return Object.hasOwn(PAGES, h) ? h as Named : 'write';
 };
 const hrefOf = (p: Page) => (typeIn(p) ? `voucher/${encodeURIComponent(typeIn(p))}` : p);
@@ -67,7 +71,7 @@ function App() {
     return () => removeEventListener('hashchange', onHash);
   }, []);
   // A statement or a change belongs to one company, so the list it came from is shown instead.
-  useEffect(() => { if (page !== 'companies') setBefore(ledgerIn(page) ? 'ledgers' : page === 'change' ? 'vouchers' : page); }, [page]);
+  useEffect(() => { if (page !== 'companies') setBefore(ledgerIn(page) ? 'ledgers' : reportIn(page) ? 'reports' : page === 'change' ? 'vouchers' : STOCK_PAGES[page] ? 'inventory' : page); }, [page]);
   // Going somewhere else by hand ends the errand.
   useEffect(() => { setAsked((a) => a.filter((x) => (x.name ? x.page === page : !!MASTERS[page]))); }, [page]);
   // While Tally is not replying, keep showing what was last read. Stay on the first company even if others open later.
@@ -81,7 +85,7 @@ function App() {
   const ready = status?.tally === 'ready';
   const companies = ready ? status.companies : last;
   const company = companies.find((c) => c.guid === guid);
-  const { data: ledgers, error: ledgerError } = useData<Ledger[]>(company?.writable ? `companies/${company.guid}/ledgers` : null, `${company?.masters}|${company?.vouchers}`);
+  const { data: ledgers, error: ledgerError } = useData<Ledger[]>(company ? `companies/${company.guid}/ledgers` : null, `${company?.masters}|${company?.vouchers}`);
 
   const { data: setup, error: setupError } = useData<Setup>(company ? `companies/${company.guid}/setup` : null, `${company?.masters}`);
 
@@ -118,6 +122,7 @@ function App() {
       open('change');
       return;
     }
+    if (isStock(m)) { keepStockDraft(d.companyGuid, { ...d, message: m }); open(stockPage(m.type) as Page); return; }
     if (isMaster(m)) { ofMaster(m.type, (x) => ({ ...x, draft: { ...d, message: m } }), d.companyGuid); open(m.type === 'Ledger' ? 'ledger' : 'group'); return; }
     if (m.type === 'Voucher') { ofVoucher(m.typeName, (x) => ({ ...x, draft: { ...d, message: m } }), d.companyGuid); open(`voucher/${m.typeName}`); return; }
     if (!('account' in m)) return;
@@ -141,13 +146,15 @@ function App() {
   const places: Place[] = [
     ...(setup?.types ?? []).filter((t) => !typeProblem(t)).map((t) => ({ name: `New ${nounOf(t.name)}`, kind: 'Voucher', key: t.own ? undefined : TYPE_KEYS[t.base], go: () => { location.hash = pageOf(t); } })),
     { name: 'New ledger', kind: 'Ledgers', key: 'Alt C', go: () => open('ledger') }, { name: 'New group', kind: 'Ledgers', go: () => open('group') },
+    ...Object.entries(STOCK_PAGES).map(([p, t]) => ({ name: `New ${stockTitle(t).toLowerCase()}`, kind: 'Inventory', go: () => open(p as Page) })),
     { name: 'All voucher types', kind: 'Page', key: 'F10', go: () => open('types') },
+    ...Object.entries(REPORTS).map(([k, r]) => ({ name: r.title, kind: 'Report', go: () => open(`report/${k}`) })),
     { name: 'Switch, open or create a company', kind: 'Company', key: 'F3', go: () => open('companies') },
     ...MENU.map((p) => ({ name: PAGES[p], kind: 'Page', key: KEYS[p], go: () => open(p) })),
     ...companies.map((c) => ({ name: c.name, kind: 'Company', go: () => setGuid(c.guid) })),
   ];
   const link = (p: Page) => (
-    <a key={p} href={`#${hrefOf(p)}`} onClick={() => setMenu(false)} aria-current={page === p || (p === 'ledgers' && ledgerIn(page)) || (page === 'change' && mine.change && p === (mine.change.from === 'vouchers' ? 'vouchers' : 'ledgers')) ? 'page' : undefined}>{titleOf(p)}
+    <a key={p} href={`#${hrefOf(p)}`} onClick={() => setMenu(false)} aria-current={page === p || (p === 'ledgers' && ledgerIn(page)) || (p === 'reports' && reportIn(page)) || (p === 'inventory' && !!STOCK_PAGES[page]) || (page === 'change' && mine.change && p === (mine.change.from === 'vouchers' ? 'vouchers' : 'ledgers')) ? 'page' : undefined}>{titleOf(p)}
       {p === 'write' && waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}{KEYS[p] && <Key>{KEYS[p]}</Key>}</a>
   );
 
@@ -160,25 +167,25 @@ function App() {
             <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d={menu ? 'M4 4l12 12M16 4L4 16' : 'M2 5h16M2 10h16M2 15h16'} /></svg>
             Menu{waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}
           </button>
-          <span className={ready ? '' : 'bad'}>{ready ? company?.name ?? 'Tally Web' : STATUS[status.tally]}</span>
+          <span className={ready ? '' : 'bad'}>{ready ? company?.name ?? 'Tally Craft' : STATUS[status.tally]}</span>
           <a href="#types" onClick={() => setMenu(false)} aria-current={page === 'types' ? 'page' : undefined}>New</a>
         </div>
         {menu && <div className="scrim" onClick={() => setMenu(false)} />}
         <div id="menu" className={menu ? 'menu open' : 'menu'}>
-        <strong>Tally Web</strong>
+        <strong>Tally Craft</strong>
         <div><p className="narrow">Pages</p>{MENU.map(link)}</div>
         <div><p>New</p>{NEW.map(link)}</div>
         <div className="foot-nav">
           <div className="pair"><button onClick={() => setDialog('goto')}>Go to <Key>Alt G</Key></button><button onClick={() => setDialog('keys')}>Keys <Key>F1</Key></button></div>
           <a className="company" href="#companies" onClick={() => setMenu(false)} aria-current={page === 'companies' ? 'page' : undefined}>
-            <span>Company <Key>F3</Key></span><b>{company?.name ?? 'Choose a company'}</b>{company && !company.writable && <small>View only</small>}
+            <span>Company <Key>F3</Key></span><b>{company?.name ?? 'Choose a company'}</b>
           </a>
           <span className={ready ? 'link-state' : 'link-state bad'} role="status">{STATUS[status.tally]}</span>
         </div>
         </div>
       </nav>
       <main>
-        {!ledgerIn(page) && <h1 className={page === 'write' || page === 'change' || type || master || vtype ? 'sr' : ''}>{page === 'change' ? mine.change?.subject ?? 'Change' : type || master || vtype ? `New ${nounOf(titleOf(page))}` : page === 'types' ? 'What do you want to make?' : titleOf(page)}</h1>}
+        {!ledgerIn(page) && !reportIn(page) && <h1 className={page === 'write' || page === 'change' || type || master || vtype || STOCK_PAGES[page] ? 'sr' : ''}>{page === 'change' ? mine.change?.subject ?? 'Change' : type || master || vtype ? `New ${nounOf(titleOf(page))}` : page === 'types' ? 'What do you want to make?' : titleOf(page)}</h1>}
         {!ready && !company && page !== 'activity' && page !== 'settings' && page !== 'companies' ? (
           <section className="note Receipt setup" role="alert">
             <Rosette />
@@ -211,11 +218,15 @@ function App() {
         )}
         {page === 'vouchers' && company && <Vouchers key={company.guid} company={company} offline={!ready} start={startChange} />}
         {company && ledgerIn(page) && <Statement key={company.guid + page} company={company} offline={!ready} guid={ledgerIn(page)} start={startChange}
-          edit={company.writable && setup ? (l) => startChange({ type: 'Ledger', subject: l.name, target: { guid: l.guid, masterId: 0, alterId: l.alterId }, from: page, form: ledgerForm(l, setup), draft: null }) : null} />}
+          edit={setup ? (l) => startChange({ type: 'Ledger', subject: l.name, target: { guid: l.guid, masterId: 0, alterId: l.alterId }, from: page, form: ledgerForm(l, setup), draft: null }) : null} />}
         {company && page === 'change' && (!mine.change ? <div className="empty"><h2>Nothing is being changed</h2><p>Open a voucher or a ledger, and choose Edit.</p></div>
           : !setup ? <p className="empty" role="status">{setupError || 'Loading from Tally…'}</p>
             : <Change key={`${company.guid}${mine.change.type}${mine.change.subject}`} work={mine.change} set={(f) => update(company.guid, (w) => (w.change ? { ...w, change: f(w.change) } : w))} company={company} edition={status.edition}
               offline={!ready} visible={!dialog} ledgers={ledgers} ledgerError={ledgerError} setup={setup} onPosted={refresh} leave={leaveChange} />)}
+        {page === 'reports' && company && <ReportList />}
+        {company && reportIn(page) && <ReportPage key={company.guid + page} company={company} report={reportIn(page)} groups={setup?.groups ?? null} offline={!ready} />}
+        {page === 'inventory' && company && <Inventory key={company.guid} company={company} offline={!ready} />}
+        {company && STOCK_PAGES[page] && <StockForm key={company.guid + page} type={STOCK_PAGES[page]} company={company} offline={!ready} visible={!dialog} onPosted={refresh} back={() => open('inventory')} />}
         {page === 'ledgers' && company && <Ledgers key={company.guid} company={company} offline={!ready} groups={setup?.groups ?? null} />}
         {company && (
           <div hidden={page !== 'write'}>
@@ -223,13 +234,12 @@ function App() {
               ledgers={ledgers} ledgerError={ledgerError} work={mine} update={(f) => update(company.guid, f)} onPosted={refresh} />
           </div>
         )}
-        {company && (page === 'types' || master || typeIn(page)) && (!setup || (typeIn(page) && !closed && !ledgers && company.writable)
+        {company && (page === 'types' || master || typeIn(page)) && (!setup || (typeIn(page) && !closed && !ledgers)
           ? <p className="empty" role="status">{setupError || ledgerError || 'Loading from Tally…'}</p>
-          : !company.writable ? <div className="empty"><h2>{company.name} is view only</h2><p>This app can only post to companies listed in config.json.</p></div>
-            : page === 'types' ? <Types setup={setup} back={() => open('write')} />
+          : page === 'types' ? <Types setup={setup} back={() => open('write')} />
               : typeIn(page) && (!vtype || closed) && !slot?.draft
                 ? <div className="empty"><h2>{vtype ? `${vtype.name} cannot be made here` : `There is no voucher type called ${typeIn(page)}`}</h2><p>{closed}</p><p><a href="#types">See all types</a></p></div> : null)}
-        {company?.writable && setup && master && (
+        {company && setup && master && (
           <Master key={company.guid + master} type={master} company={company} offline={!ready} visible={!dialog} groups={setup.groups}
             form={mine.masters[master].form ?? blankMaster} setForm={(f) => ofMaster(master, (x) => ({ ...x, form: f(x.form ?? blankMaster) }))}
             draft={mine.masters[master].draft} setDraft={(draft) => ofMaster(master, (x) => ({ ...x, draft }))}
@@ -243,7 +253,7 @@ function App() {
               },
             } : { label: `New ${master.toLowerCase()}`, go: () => ofMaster(master, () => emptySlot) }} />
         )}
-        {company?.writable && setup && ledgers && vtype && slot && (!closed || slot.draft) && (
+        {company && setup && ledgers && vtype && slot && (!closed || slot.draft) && (
           <Voucher key={company.guid + vtype.guid} type={vtype} company={company} edition={status.edition} offline={!ready} visible={!dialog} ledgers={ledgers} setup={setup}
             form={slot.form ?? blankVoucher(vtype.base, firstDay)} setForm={(f) => ofVoucher(vtype.name, (x) => ({ ...x, form: f(x.form ?? blankVoucher(vtype.base, firstDay)) }))}
             draft={slot.draft} setDraft={(draft) => ofVoucher(vtype.name, (x) => ({ ...x, draft }))}

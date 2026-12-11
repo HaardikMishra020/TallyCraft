@@ -20,7 +20,7 @@ The owner made these. Ask before changing one.
 - No database. Only an approval log, settings and the encrypted key are kept
 - Internal use on one computer. Cloud AI now, perhaps local AI later
 - Users bring their own AI key. The AI gets only the typed words and today's date
-- Only companies in `config.json` can be written to. Test only on a sample company
+- Every open company can be read and posted to; switching is in the app (F3). Test only in companies the owner says are for testing (on 11 Dec 2026, all of them were)
 - What was learned about Tally is the basis of the app, so a past mistake is never repeated
 - The rupee-note design: lavender for money in, blue for money out, white for the rest
 
@@ -62,6 +62,8 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Edit, duplicate, cancel, delete | `server/changes.ts`, `web/src/Change.tsx` |
 | The approval screen | `web/src/Approval.tsx` |
 | Lists and statements | `web/src/Lists.tsx`, `server/statement.ts` |
+| Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
+| Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
@@ -94,15 +96,15 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 
 ## What is left
 
-**Waiting for the owner's decision:** an "Allow entries" switch on the Companies screen, instead of editing `config.json`. It was offered, not agreed.
+**Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 
-**Next, in the suggested order.** Anything that saves to Tally has to be tried on a sample company first.
+**Then, in the suggested order.** Anything that saves to Tally has to be tried on a sample company first.
 
-1. Money owed: bills receivable and payable, with what is overdue
+1. Money owed, bill by bill, with what is overdue (`Ledger Outstandings` works, see R27; today Receivables and Payables show one total per party)
 2. Smarter voucher forms: list only suitable parties in sales and purchases, use the voucher number as the bill reference, warn when stock would go below zero
 3. A fuller ledger form: address, state, GSTIN, PAN, bank details, and a warning when opening balances do not match
-4. Stock items, units and godowns. Read R15 first: a unit froze Tally
-5. Reports: dashboard, Balance Sheet, Profit & Loss, Trial Balance, cash and bank book, stock summary
+4. Change and delete inventory masters, compound units, and an item page with its stock movements (R28 lists what was not tried)
+5. More reports: a dashboard, and Funds Flow once there are entries to check it against (R27 lists the names Tally answers to)
 6. Later: optional and post-dated vouchers, dispatch details, e-Way Bill, bank reconciliation, print and export
 
 **Not possible, as far as Tally's documents show:** opening or creating a company from the app (R25).
@@ -112,4 +114,4 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 ### Left in the sample company by testing
 
 Vastrado still holds ledgers `ZZ V Cust`, `ZZ V Purch`, `ZZ V Sales`, `ZZ V Supp`, `ZZ API TEST 06F33A Expense` and `ZZ API TEST 06F33A Supplier`, group `ZZ V Grp`,
-stock item `ZZ V Item2` and unit `zvc`. Some are held by failed test imports. In Tally, press Alt+O, open Exceptions and clear those first. Then they can be deleted.
+stock item `ZZ V Item2` and unit `zvc`. Both ZZ test companies also hold exceptions left by refusal tests (R29): in Tally press Alt+O, open Exceptions and remove them. ZZ API Test Co 2 holds test inventory: units `zpc`, `zkg`, `zmt`, group `ZZ Stock Grp`, category `ZZ Cat`, godown `ZZ Godown` and items `ZZ Item B`, `ZZ Item C`, `ZZ Cloth Roll`. Some are held by failed test imports. In Tally, press Alt+O, open Exceptions and clear those first. Then they can be deleted.

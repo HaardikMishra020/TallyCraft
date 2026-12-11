@@ -37,16 +37,16 @@ Tally's keyboard habits are second nature to some users and unknown to others.
 - Saved vouchers can be edited, duplicated, cancelled and deleted, and ledgers edited, each with its own approval. Groups cannot be edited.
 - F3 switches between the companies open in Tally. Opening or creating one is done in Tally, with steps shown here, and the app then moves to it.
 - A ledger opens as a statement: opening balance, its vouchers, running and closing balance.
-- GST is not worked out. Users add each tax ledger and amount themselves. Stock items, units and godowns are made in Tally.
+- GST is not worked out. Users add each tax ledger and amount themselves. Stock items, units, stock groups, categories and godowns can be created here, but not changed or deleted. Compound units and batches are made in Tally.
 - AI work is a suggestion, never final. A person approves every entry.
 - The AI sees only the typed words and today's date. Users bring their own Claude or Groq key. AI may run locally in future.
 - No database. Tally holds the books; the app keeps an approval log file.
-- Only companies listed in `config.json` can be written to.
+- Any company open in Tally can be read and posted to. The approval screen names the company.
 - Use Tally's terms: voucher, ledger, receipt, payment, narration, bill, debit, credit.
 
 ## Brand Commitments
 
-- Name: Tally Web (working name, internal). No logo. Do not copy Tally Solutions' branding.
+- Name: Tally Craft (internal). No logo. Do not copy Tally Solutions' branding.
 - Quality bar named by the user: payment apps such as CRED, PhonePe and Google Pay. Big amounts, confidence, a satisfying finish.
 - The user rejected the first design as plain and generic, with a layout that felt wrong and important things hard to see.
 - The failure they named for the redesign: "Still looks ordinary".

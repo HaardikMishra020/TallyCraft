@@ -43,6 +43,27 @@ export type Voucher = {
 };
 export type Bill = { name: string; party: string; due: number };
 
+/** One line of a report. Debit is negative, as in Tally. `open` says what the line leads to, if anything. */
+export type ReportLine = { name: string; paise: number; lines: ReportLine[]; open: { group: string } | { ledger: string } | { report: 'profit' } | null };
+/** A line of a stock report. Value is negative, like any debit. Quantity is blank when the line mixes units. */
+export type StockLine = { name: string; quantity: string; rate: string; paise: number; open: { stockGroup: string } | { stockCategory: string } | null };
+/** An inventory master. `under` is blank for Tally's Primary. */
+export type StockMaster = { guid: string; name: string; names: string[]; under: string };
+export type Unit = { guid: string; name: string; names: string[]; formalName: string; simple: boolean; decimals: number };
+export type InventoryItem = StockMaster & {
+  category: string; unit: string; batches: boolean;
+  /** Quantities as Tally writes them, such as "12.500 kg". Values are negative, like any debit. Null when unreadable. */
+  opening: { quantity: string; paise: number | null }; closing: { quantity: string; paise: number | null };
+};
+export type Inventory = { groups: StockMaster[]; categories: StockMaster[]; godowns: StockMaster[]; units: Unit[]; items: InventoryItem[] };
+export type Report =
+  | { kind: 'balance'; liabilities: ReportLine[]; assets: ReportLine[] }
+  | { kind: 'profit'; lines: ReportLine[]; profit: number }
+  | { kind: 'balances'; lines: ReportLine[] }
+  | { kind: 'stock'; lines: StockLine[] }
+  | { kind: 'ratios'; figures: { name: string; value: string }[]; ratios: { name: string; value: string }[] };
+export type ReportAsk = { name: catalog.ReportName; from: string; to: string; group: string | null };
+
 export class CompanyUnavailable extends Error {}
 
 const orNull = <T>(f: () => T): T | null => {
@@ -61,7 +82,7 @@ export class TallyClient {
   async companies(): Promise<Company[]> {
     return rows(await this.#t.send(catalog.companies())).map((c) => ({
       guid: text(c.guid), name: text(c.name) || text(c.metadata.name), booksFrom: text(c.booksfrom),
-      masters: int(c.altmstid), vouchers: int(c.altvchid), gst: val(c.isgston) === true,
+      masters: int(c.altmstid), vouchers: c.altvchid === undefined ? 0 : int(c.altvchid) /* R26 */, gst: val(c.isgston) === true,
     }));
   }
 
@@ -77,6 +98,11 @@ export class TallyClient {
   }
 
   // Kept in memory only while Tally's own change counters stay the same.
+  /** Drops everything kept for a company, so the next read comes straight from Tally. For the Refresh button. */
+  forget(guid: string) {
+    for (const id of [...this.#cache.keys()]) if (id.startsWith(`${guid}|`)) this.#cache.delete(id);
+  }
+
   async #cached<T>(c: Company, key: string, load: () => Promise<T>, counters = `${c.masters}|${c.vouchers}`): Promise<T> {
     const id = `${c.guid}|${key}`;
     const hit = this.#cache.get(id);
@@ -183,10 +209,68 @@ export class TallyClient {
     return rows(await this.#t.send(catalog.vouchersChangedSince(c.name, alterId))).map(toVoucher);
   }
 
+  /** Every inventory master, read whole. Units, groups and the rest are few, so one read each is enough. */
+  async inventory(guid: string): Promise<Inventory> {
+    const c = await this.company(guid);
+    return this.#cached(c, 'inventory', async () => {
+      const read = async (r: catalog.TallyRequest) => rows(await this.#t.send(r));
+      const [groups, categories, godowns, units, items] = await Promise.all([
+        read(catalog.stockGroups(c.name)), read(catalog.stockCategories(c.name)), read(catalog.godowns(c.name)), read(catalog.units(c.name)), read(catalog.stockItems(c.name))]);
+      const under = (x: any) => { const p = text(x); return p === 'Primary' || p === 'Not Applicable' ? '' : p; };
+      const master = (x: any): StockMaster => ({ guid: text(x.guid), name: text(x.metadata.name), names: names(x), under: under(x.parent) });
+      const byName = <T extends { name: string }>(a: T[]) => a.sort((x, y) => x.name.localeCompare(y.name));
+      return {
+        groups: byName(groups.map(master)), categories: byName(categories.map(master)), godowns: byName(godowns.map(master)),
+        units: byName(units.map((u): Unit => ({ guid: text(u.guid), name: text(u.metadata.name), names: [text(u.metadata.name)], formalName: text(u.originalname),
+          simple: val(u.issimpleunit) === true, decimals: orNull(() => int(u.decimalplaces)) ?? 0 }))),
+        items: byName(items.map((i): InventoryItem => ({
+          ...master(i), category: under(i.category), unit: text(i.baseunits), batches: val(i.isbatchwiseon) === true,
+          opening: { quantity: text(i.openingbalance), paise: orNull(() => paise(i.openingvalue)) },
+          closing: { quantity: text(i.closingbalance), paise: orNull(() => paise(i.closingvalue)) },
+        }))),
+      };
+    }, String(c.masters) + '|' + c.vouchers);
+  }
+
   /**
    * Bills an entry on this date may settle. Tally shows what was due on that date, so a bill paid later still looks open.
    * The amount is therefore never more than what is due today (R16). `except` is a voucher being changed: it must not count against itself.
    */
+  /** One of Tally's own reports. The caller must have checked that a group exists (R27). */
+  async report(guid: string, ask: ReportAsk): Promise<Report> {
+    const c = await this.company(guid);
+    if (catalog.isStockReport(ask.name)) return this.#stockReport(c, ask);
+    const [groups, ledgers] = await Promise.all([this.groups(guid), this.ledgers(guid)]);
+    if (ask.group !== null && !groups.some((g) => g.name === ask.group)) throw new CompanyUnavailable(`There is no group called ${ask.group} in this company.`);
+    return this.#cached(c, `report|${ask.name}|${ask.group}|${ask.from}|${ask.to}`, async () => {
+      const r = await this.#t.send(catalog.report(c.name, ask.name, ask.from, ask.to, ask.group));
+      if (text(r?.status) !== '1') throw new BadReply(`Tally did not send the ${ask.name}: ${list(r?.error_list).map(text).join(' ') || 'no reason given'}`);
+      const groupNames = new Set(groups.map((g) => g.name));
+      const ledgerGuid = new Map(ledgers.map((l) => [l.name, l.guid]));
+      return readReport(ask.name, r.data ?? {}, (name) => (groupNames.has(name) ? { group: name } : ledgerGuid.has(name) ? { ledger: ledgerGuid.get(name)! } : null));
+    });
+  }
+
+  /** Stock reports. An unknown stock group or category gives an empty report, so it is checked first (R28). */
+  async #stockReport(c: Company, ask: ReportAsk): Promise<Report> {
+    const inv = await this.inventory(c.guid);
+    const groups = new Set(inv.groups.map((g) => g.name));
+    const categories = new Set(inv.categories.map((g) => g.name));
+    if (ask.group !== null && !(ask.name === 'Stock Group Summary' ? groups : categories).has(ask.group)) {
+      throw new CompanyUnavailable(`There is no stock ${ask.name === 'Stock Group Summary' ? 'group' : 'category'} called ${ask.group} in this company.`);
+    }
+    return this.#cached(c, `report|${ask.name}|${ask.group}|${ask.from}|${ask.to}`, async () => {
+      const r = await this.#t.send(catalog.report(c.name, ask.name, ask.from, ask.to, ask.group));
+      if (text(r?.status) !== '1') throw new BadReply(`Tally did not send the ${ask.name}: ${list(r?.error_list).map(text).join(' ') || 'no reason given'}`);
+      return { kind: 'stock', lines: list(r.data?.dspaccbody?.dspaccline).map((x): StockLine => {
+        const name = text(x?.dspaccname?.dspdispname);
+        const s = list(x?.dspstkinfo)[0]?.dspstkcl ?? {};
+        const open = ask.name === 'Godown Summary' ? null : groups.has(name) ? { stockGroup: name } : categories.has(name) ? { stockCategory: name } : null;
+        return { name, quantity: text(s.dspclqty), rate: text(s.dspclrate), paise: paise(s.dspclamta ?? ''), open };
+      }) };
+    });
+  }
+
   async openBills(guid: string, type: catalog.EntryType, date: string, today: string, except: Voucher | null = null): Promise<Bill[]> {
     const then = await this.#billsWithout(guid, type, date, except);
     if (date >= today) return then;
@@ -217,14 +301,33 @@ export class TallyClient {
   }
 
   /** Whether Tally's log shows it refused the date of an entry sent since this time. It logs such a date as blank (R10). */
-  async dateRefusedSince(c: Company, type: string, sentAt: number, today: string): Promise<boolean> {
+  /**
+   * What Tally wrote to its Event Log since a moment, oldest first (R29). The log holds every company's imports since Tally started, without
+   * a company name, to the second. Writes go one at a time, so lines from that second on belong to the last write, unless someone imported in Tally meanwhile.
+   */
+  async logSince(c: Company, sentAt: number, today: string): Promise<string[]> {
     const r = await this.#t.send(catalog.eventLog(c.name, today));
     const since = Math.floor(sentAt / 1000) * 1000;
-    const recent = list(r?.data?.eventloginfo?.eventlogdetails?.eventlogdetails)
-      .filter((e) => logTime(text(e?.eventdatetime)) >= since).map((e) => text(e.eventmessage));
-    return recent.some((m) => m.startsWith('Error Importing: Voucher')) && recent.includes('Date:') && recent.includes(`Voucher Type: ${type}`);
+    return list(r?.data?.eventloginfo?.eventlogdetails?.eventlogdetails)
+      .filter((e) => logTime(text(e?.eventdatetime)) >= since)
+      .sort((a, b) => (Number(text(a?.eventslno)) || 0) - (Number(text(b?.eventslno)) || 0))
+      .map((e) => text(e.eventmessage)).filter(Boolean);
   }
 }
+
+/** A voucher refused for its date: Tally logs it with a blank date (R10). */
+export const dateRefusedIn = (lines: string[], type: string) =>
+  lines.some((m) => m.startsWith('Error Importing: Voucher')) && lines.includes('Date:') && lines.includes(`Voucher Type: ${type}`);
+
+/**
+ * Tally's log, as a person can read it. A refusal comes as "Line 0: Cannot be deleted!", which is Tally's reason.
+ * An exception only names what it could not import, and a blank field shows as "Date:" (R29).
+ */
+export function tallyWords(lines: string[]): string[] {
+  return [...new Set(lines.map((m) => m.replace(/^Error Importing:\s*Voucher\b.*$/, 'Could not import the voucher') // the name after it is not the voucher's
+    .replace(/^Line\s+\d+:\s*/, '').replace(/^Error Importing:\s*/, 'Could not import ').replace(/^(\w[\w ]*):$/, '$1: blank')))].slice(0, 8);
+}
+
 
 /**
  * Education mode reads any day but the 1st, 2nd and 31st as blank, even in a filter, and then returns nothing or everything (R24).
@@ -276,6 +379,37 @@ function extrasOf(v: any): string[] {
   if (list(v.allinventoryentries).some((i) => list(i?.accountingallocations).filter((b) => text(b?.ledgername)).length > 1)) out.add('goods split over several ledgers');
   if (list(v.allinventoryentries).some((i) => text(i?.stockitemname) && text(i.actualqty) !== text(i.billedqty))) out.add('different actual and billed quantities');
   return [...out];
+}
+
+/** Each report has its own layout. A zero amount comes as an empty object or not at all (R27). */
+function readReport(name: catalog.ReportName, d: any, open: (name: string) => ReportLine['open']): Report {
+  const line = (name: string, amount: unknown, lines: ReportLine[] = []): ReportLine => {
+    const n = name.replace(/\s*:$/, '');
+    return { name: n, paise: paise(amount ?? ''), lines, open: open(n) };
+  };
+  const nameOf = (x: any) => text(x?.dspaccname?.dspdispname ?? x?.dspdispname);
+  if (name === 'Balance Sheet') {
+    // The profit line is the result of the profit and loss account, so it leads there rather than to its ledger.
+    const side = (s: any) => list(s?.bsdetail).map((x) => line(nameOf(x.bsname), list(x.bsamt)[0]?.bsmainamt))
+      .map((l) => (l.name === 'Profit & Loss A/c' ? { ...l, open: { report: 'profit' as const } } : l));
+    return { kind: 'balance', liabilities: side(d.bsbody?.bsinfo?.bssources), assets: side(d.bsbody?.bsinfo?.bsapp) };
+  }
+  if (name === 'Profit and Loss') {
+    const amountOf = (x: any) => { const a = list(x?.plamt)[0]; return a?.bsmainamt ?? a?.plsubamt; };
+    // Lines under a line, such as purchases under the cost of sales, sit in objects of their own.
+    const below = (x: any): ReportLine[] => Object.entries(x ?? {}).filter(([k, v]) => k !== 'dspaccname' && k !== 'plamt' && v && typeof v === 'object')
+      .flatMap(([, v]: [string, any]) => (v.dspaccname ? [line(nameOf(v), amountOf(v), below(v))] : below(v)));
+    const lines = Object.values(d.plbody ?? {}).flatMap((s: any) => list(s?.pldetail).map((x) => line(nameOf(x), amountOf(x), below(x))));
+    return { kind: 'profit', lines, profit: lines.reduce((t, l) => t + l.paise, 0) };
+  }
+  if (name === 'Ratio Analysis') {
+    const pairs = (s: any) => list(s?.ratiodetail).map((x) => ({ name: text(x.rationame), value: text(list(x.ratiovalue)[0]) }));
+    return { kind: 'ratios', figures: pairs(d.ratiobody?.ratioinfo?.ratiovertgroups), ratios: pairs(d.ratiobody?.ratioinfo?.ratiovertratios) };
+  }
+  return { kind: 'balances', lines: list(d.dspaccbody?.dspaccline).map((x) => {
+    const info = list(x.dspaccinfo)[0];
+    return { ...line(nameOf(x), ''), paise: paise(info?.dspcldramt?.dspcldramta ?? '') + paise(info?.dspclcramt?.dspclcramta ?? '') };
+  }) };
 }
 
 /** "2-Dec-26" as Tally writes it, or 20261202. Blank when it is neither. */

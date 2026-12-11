@@ -1,5 +1,5 @@
 ---
-name: Tally Web
+name: Tally Craft
 description: Every voucher is a rupee note, with the amount too big to misread
 colors:
   plum: "#5b1450"

@@ -30,7 +30,7 @@ export function Companies({ companies, ready, guid, choose, arrived, back }: {
   const opened = companies.find((c) => c.guid === fresh);
   return (
     <>
-      <div role="status">{opened && <p className="alert good"><span>{opened.name} is now open, and you are working in it.{!opened.writable && ' It is view only here.'}</span><button onClick={() => choose(opened.guid)}>Continue</button></p>}</div>
+      <div role="status">{opened && <p className="alert good"><span>{opened.name} is now open, and you are working in it.</span><button onClick={() => choose(opened.guid)}>Continue</button></p>}</div>
       <div className="types companies">
         <section aria-labelledby="companies-open">
           <h2 id="companies-open">Open in Tally</h2>
@@ -38,11 +38,10 @@ export function Companies({ companies, ready, guid, choose, arrived, back }: {
             <ul ref={list} onKeyDown={move}>{companies.map((c) => (
               <li key={c.guid}><button aria-current={c.guid === guid || undefined} onClick={() => choose(c.guid)}>
                 <b>{c.name}</b><span>Books from {showDate(c.booksFrom)}</span>
-                <span className="marks">{!c.writable && <i className="pill">View only</i>}{c.guid === guid && <i className="pill now">In use</i>}</span>
+                <span className="marks">{c.guid === guid && <i className="pill now">In use</i>}</span>
               </button></li>
             ))}</ul>
           ) : <p className="none">{ready ? 'No company is open in Tally.' : 'Waiting for Tally.'}</p>}
-          {companies.some((c) => !c.writable) && <p className="hint">View only: you can read everything, but entries can only be made in companies listed in config.json.</p>}
         </section>
         <div>
           <section aria-labelledby="companies-other">

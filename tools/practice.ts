@@ -39,7 +39,7 @@ voucher('20260701', 'Payment', 'July rent', line('Office Rent', '-25000.00'), li
 voucher('20260801', 'Contra', 'Cash withdrawn', line('Cash', '-5000.00'), line('City Bank', '5000.00'));
 voucher('20261201', 'Receipt', 'Part of INV-101', line('Sharma Traders', '20000.00', { billallocations: [{ name: 'INV-101', billtype: 'Agst Ref', amount: '20000.00' }] }), line('City Bank', '-20000.00'));
 voucher('20261201', 'Journal', 'Cannot be edited here: it has cost centres', line('Office Rent', '-300.00', { categoryallocations: [{ category: 'Primary', amount: '300' }] }), line('Verma & Sons', '300.00'));
-tally.add('Second Co', 'bbbbbbbb-0000-0000-0000-000000000002'); // view only
+tally.add('Second Co', 'bbbbbbbb-0000-0000-0000-000000000002');
 
 /** Knows only a few names: try the two sentences printed below, or start with "fail". */
 const blank = { kind: 'payment' as const, quote: '', party: null, partyLatin: null, account: null, accountLatin: null, mode: 'unsaid' as const, amount: null, amountQuote: null, date: null, dateQuote: null, reference: null, bills: [], narration: null };
@@ -53,7 +53,7 @@ const reader = {
     return { tasks };
   },
 };
-const appPort = await createApp({ tallyPort, appPort: 4824, writableCompanies: [{ guid: co.guid }] }, {
+const appPort = await createApp({ tallyPort, appPort: 4824 }, {
   webDir, logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
 }).listen();
 

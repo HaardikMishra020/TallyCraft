@@ -53,7 +53,7 @@ export function Assistant({ company, edition, offline, ai, visible, ledgers, led
   const go = (key: string | null) => { setRemoved(null); set({ open: key }); };
 
   // Nothing else on the page wants the keyboard, so typing can start at once.
-  const idle = visible && !card && !busy && !!provider && company.writable;
+  const idle = visible && !card && !busy && !!provider;
   useEffect(() => { if (idle) ask.current?.focus(); }, [idle]);
   useEffect(() => {
     if (!removed) return;
@@ -101,7 +101,6 @@ export function Assistant({ company, edition, offline, ai, visible, ledgers, led
   const [before, beyond] = [cards[at - 1], card && after(card.key)];
   useKeys({ PageUp: card && before && (() => go(before.key)), PageDown: card && beyond && (() => go(beyond.key)) }, visible && !busy);
 
-  if (!company.writable) return <div className="empty"><h2>{company.name} is view only</h2><p>This app can only post to companies listed in config.json.</p></div>;
 
   const roomy = !cards.length && !busy;
   return (

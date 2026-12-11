@@ -1,0 +1,446 @@
+{
+ "StockGroup": [
+  {
+   "metadata": {
+    "type": "Stock Group",
+    "name": "zz stock-grp",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000cf"
+   },
+   "parent": {
+    "type": "String",
+    "value": "\u0004 Primary"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "ZZ Stock Grp"
+     ]
+    }
+   ]
+  }
+ ],
+ "StockCategory": [
+  {
+   "metadata": {
+    "type": "Stock Category",
+    "name": "ZZ Cat",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000d0"
+   },
+   "parent": {
+    "type": "String",
+    "value": "\u0004 Primary"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "ZZ Cat"
+     ],
+     "languageid": {
+      "type": "Number",
+      "value": "0"
+     }
+    }
+   ]
+  }
+ ],
+ "Godown": [
+  {
+   "metadata": {
+    "type": "Godown",
+    "name": "Main Location",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-00000063"
+   },
+   "parent": {
+    "type": "String",
+    "value": "\u0004 Primary"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "Main Location"
+     ],
+     "languageid": {
+      "type": "Number",
+      "value": " 1033"
+     }
+    }
+   ]
+  },
+  {
+   "metadata": {
+    "type": "Godown",
+    "name": "ZZ Godown",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000d1"
+   },
+   "parent": {
+    "type": "String",
+    "value": "\u0004 Primary"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "ZZ Godown"
+     ],
+     "languageid": {
+      "type": "Number",
+      "value": "0"
+     }
+    }
+   ]
+  }
+ ],
+ "Unit": [
+  {
+   "metadata": {
+    "type": "Unit",
+    "name": "zkg",
+    "reservedname": ""
+   },
+   "name": {
+    "type": "String",
+    "value": "zkg"
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000ce"
+   },
+   "originalname": {
+    "type": "String",
+    "value": "ZZ kilograms"
+   },
+   "issimpleunit": {
+    "type": "Logical",
+    "value": true
+   },
+   "decimalplaces": {
+    "type": "Number",
+    "value": " 3"
+   }
+  },
+  {
+   "metadata": {
+    "type": "Unit",
+    "name": "zpc",
+    "reservedname": ""
+   },
+   "name": {
+    "type": "String",
+    "value": "zpc"
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000cd"
+   },
+   "originalname": {
+    "type": "String",
+    "value": "ZZ pieces"
+   },
+   "issimpleunit": {
+    "type": "Logical",
+    "value": true
+   },
+   "decimalplaces": {
+    "type": "Number",
+    "value": "0"
+   }
+  }
+ ],
+ "StockItem": [
+  {
+   "metadata": {
+    "type": "Stock Item",
+    "name": "ZZ Item B",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000d3"
+   },
+   "parent": {
+    "type": "String",
+    "value": "zz stock-grp"
+   },
+   "category": {
+    "type": "String",
+    "value": "ZZ Cat"
+   },
+   "baseunits": {
+    "type": "String",
+    "value": "zkg"
+   },
+   "isbatchwiseon": {
+    "type": "Logical",
+    "value": false
+   },
+   "alterid": {
+    "type": "Number",
+    "value": " 213"
+   },
+   "closingbalance": {
+    "type": "Quantity",
+    "value": " 12.500 zkg"
+   },
+   "openingbalance": {
+    "type": "Quantity",
+    "value": " 12.500 zkg"
+   },
+   "openingvalue": {
+    "type": "Amount",
+    "value": "-1000.00"
+   },
+   "closingvalue": {
+    "type": "Amount",
+    "value": "-1000.00"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "ZZ Item B"
+     ],
+     "languageid": {
+      "type": "Number",
+      "value": "0"
+     }
+    }
+   ]
+  },
+  {
+   "metadata": {
+    "type": "Stock Item",
+    "name": "ZZ Item C",
+    "reservedname": ""
+   },
+   "guid": {
+    "type": "String",
+    "value": "a9102ac3-350f-451e-b954-92535e4e6536-000000d4"
+   },
+   "parent": {
+    "type": "String",
+    "value": "zz stock-grp"
+   },
+   "category": {
+    "type": "String",
+    "value": "\u0004 Not Applicable"
+   },
+   "baseunits": {
+    "type": "String",
+    "value": "zpc"
+   },
+   "isbatchwiseon": {
+    "type": "Logical",
+    "value": false
+   },
+   "alterid": {
+    "type": "Number",
+    "value": " 215"
+   },
+   "closingbalance": {
+    "type": "Quantity",
+    "value": " 2 zpc"
+   },
+   "openingbalance": {
+    "type": "Quantity",
+    "value": " 2 zpc"
+   },
+   "openingvalue": {
+    "type": "Amount",
+    "value": "-15.00"
+   },
+   "closingvalue": {
+    "type": "Amount",
+    "value": "-15.00"
+   },
+   "languagename": [
+    {
+     "name": [
+      {
+       "metadata": true,
+       "type": "String"
+      },
+      "ZZ Item C"
+     ],
+     "languageid": {
+      "type": "Number",
+      "value": "0"
+     }
+    }
+   ]
+  }
+ ],
+ "Stock Summary|": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "zz stock-grp"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclamta": -1015
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Godown Summary|": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "Main Location"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "2 zpc",
+        "dspclrate": "7.50",
+        "dspclamta": -15
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Godown"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "12.500 zkg",
+        "dspclrate": "80.00",
+        "dspclamta": -1000
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Stock Group Summary|zz stock-grp": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Item B"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "12.500 zkg",
+        "dspclrate": "80.00",
+        "dspclamta": -1000
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Item C"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "2 zpc",
+        "dspclrate": "7.50",
+        "dspclamta": -15
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Stock Category Summary|": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Cat"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "12.500 zkg",
+        "dspclrate": "80.00",
+        "dspclamta": -1000
+       }
+      }
+     ]
+    },
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Item C"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "2 zpc",
+        "dspclrate": "7.50",
+        "dspclamta": -15
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "Stock Category Summary|ZZ Cat": {
+  "dspaccbody": {
+   "dspaccline": [
+    {
+     "dspaccname": {
+      "dspdispname": "ZZ Item B"
+     },
+     "dspstkinfo": [
+      {
+       "dspstkcl": {
+        "dspclqty": "12.500 zkg",
+        "dspclrate": "80.00",
+        "dspclamta": -1000
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

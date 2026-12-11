@@ -16,7 +16,7 @@ const G = 'aaaaaaaa-0000-0000-0000-000000000001';
 const OTHER = 'bbbbbbbb-0000-0000-0000-000000000002';
 
 async function startApp() {
-  app = createApp({ tallyPort, appPort: 0, writableCompanies: [{ guid: G }] },
+  app = createApp({ tallyPort, appPort: 0 },
     { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250 });
   base = `http://127.0.0.1:${await app.listen()}`;
 }
@@ -85,6 +85,13 @@ test('R3 two open companies with the same name are refused', async () => {
   const r = await call('GET', `/api/companies/${G}/ledgers`);
   assert.equal(r.code, 409);
   assert.match(r.body.error, /Two companies/);
+});
+
+test('R26 a new company with no vouchers yet does not break the company list', async () => {
+  tally.add('Brand New Co', OTHER);
+  tally.companies.at(-1)!.vouchers = 0;
+  const r = await call('GET', `/api/companies/${G}/ledgers`);
+  assert.equal(r.code, 200);
 });
 
 test('R4 a success status with no created count is not a success', () => {
@@ -201,8 +208,9 @@ test('R7 the saved voucher is found even when someone else is working in Tally',
 });
 
 test('R14 R15 the catalogue holds only what was tried', () => {
-  assert.deepEqual(Object.keys(catalog).sort(), ['BASES', 'changeLedger', 'companies', 'createMaster', 'eventLog', 'godowns', 'groups', 'isFromCatalog', 'ledgers', 'openBills',
-    'partySign', 'removeVoucher', 'rupees', 'stockItems', 'units', 'voucherById', 'voucherTypes', 'vouchersBetween', 'vouchersChangedSince', 'writeEntry', 'writeVoucher']);
+  assert.deepEqual(Object.keys(catalog).sort(), ['BASES', 'REPORTS', 'STOCK_TYPES', 'changeLedger', 'companies', 'createMaster', 'createStock', 'eventLog', 'godowns', 'groups', 'isFromCatalog',
+    'isStockReport', 'ledgers', 'openBills', 'partySign', 'removeVoucher', 'report', 'rupees', 'stockCategories', 'stockGroups', 'stockItems', 'units', 'voucherById', 'voucherTypes',
+    'vouchersBetween', 'vouchersChangedSince', 'writeEntry', 'writeVoucher']);
   const m = { type: 'Payment', date: '20260501', party: 'P', account: 'A', paise: 1, narration: '', neftReference: null, bills: [] } as const;
   const sent = JSON.parse(catalog.writeEntry('C', { ...m, bills: [] }, { remoteId: 'id' }).body).tallymessage[0];
   assert.equal(sent.metadata.action, 'Create');
@@ -376,11 +384,12 @@ test('a duplicate that appears after review stops the approval', async () => {
   assert.equal(tally.writes.length, 1);
 });
 
-test('only companies on the list can be written to', async () => {
-  tally.add('Real Books', OTHER);
-  const r = await call('POST', '/api/entries/prepare', receipt({ companyGuid: OTHER }));
-  assert.equal(r.code, 409);
-  assert.equal(tally.writes.length, 0);
+test('any open company can be written to, and only a company that is open', async () => {
+  assert.equal((await call('POST', '/api/entries/prepare', receipt({ companyGuid: OTHER }))).code, 409);
+  tally.add('Second Books', OTHER);
+  const r = await call('POST', '/api/entries/prepare', receipt({ companyGuid: OTHER, partyGuid: `${OTHER}-4`, accountGuid: `${OTHER}-1` }));
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.equal(r.body.draft.company, 'Second Books');
 });
 
 test('nothing is posted when the approval cannot be logged', async () => {
@@ -442,4 +451,32 @@ test('an entry deleted in Tally before it could be read back can be settled, and
   const s = (await call('GET', '/api/status')).body;
   assert.deepEqual([s.unconfirmed, s.unresolved], [[], []]);
   assert.equal(events().at(-1), 'checked by user');
+});
+
+test('R29 a refused date shows Tally\'s own log lines, read only after the send', async () => {
+  await call('POST', '/api/settings', { edition: 'full' });
+  const r = await approve((await prepare({ date: '20260510' })).draft);
+  assert.deepEqual(r.tallySays, ['Could not import the voucher', 'Date: blank', 'Voucher Type: Receipt']);
+});
+
+test('R29 an exception for another reason shows what Tally logged, and old lines are left out', async () => {
+  tally.log(['Line     0: Something from a minute ago'], 'Import', new Date(Date.now() - 60_000));
+  const { draft } = await prepare();
+  tally.fault = 'exception';
+  const r = await approve(draft);
+  assert.deepEqual(r.tallySays, ['Could not import the voucher', 'Date: 1-May-26', 'Voucher Type: Receipt']);
+});
+
+test('R29 a posted entry does not read the log, and an empty log changes nothing', async () => {
+  const before = tally.posts.filter((p) => p.headers.id === 'Event Log').length;
+  const r = await approve((await prepare()).draft);
+  assert.equal(r.state, 'posted');
+  assert.deepEqual(r.tallySays, []);
+  assert.equal(tally.posts.filter((p) => p.headers.id === 'Event Log').length, before);
+  tally.log = () => {}; // Tally wrote nothing
+  const { draft } = await prepare({ amount: '7' });
+  tally.fault = 'exception';
+  const e = await approve(draft);
+  assert.equal(e.state, 'exception');
+  assert.deepEqual(e.tallySays, []);
 });
