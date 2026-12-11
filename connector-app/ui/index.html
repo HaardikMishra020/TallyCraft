@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'">
+<title>Tally Craft Connector</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Tally Craft Connector</h1>
+  <p>Lets your Tally Craft site reach Tally on this computer.</p>
+</header>
+
+<main>
+  <!-- Not paired yet -->
+  <section id="pair" hidden>
+    <h2>Pair with your site</h2>
+    <ol class="steps">
+      <li>On your Tally Craft site, open <b>Settings</b>, then <b>Your computer</b>, and press <b>Pair a computer</b>.</li>
+      <li>Press <b>Copy</b> there, then <b>Paste pairing key</b> here.</li>
+    </ol>
+    <form id="pair-form">
+      <label for="key">Pairing key</label>
+      <div class="row">
+        <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="TCK1-…">
+        <button type="button" id="paste" class="quiet">Paste pairing key</button>
+      </div>
+      <p class="hint">It holds your site’s address and a secret code. Keep it out of chats and emails.</p>
+      <p id="pair-error" class="alert bad" role="alert" hidden></p>
+      <div class="row">
+        <button type="submit" id="pair-button" class="main">Pair</button>
+        <button type="button" id="cancel-repair" class="link" hidden>Back</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Paired -->
+  <section id="linked" hidden>
+    <div id="state" class="state" role="status">
+      <span class="dot" aria-hidden="true"></span>
+      <div>
+        <p id="state-title" class="state-title"></p>
+        <p id="state-detail" class="state-detail"></p>
+      </div>
+    </div>
+
+    <div class="field" id="site-view">
+      <span class="label">Site</span>
+      <div class="row">
+        <button type="button" id="site" class="link" title="Open the site in your browser"></button>
+        <button type="button" id="site-edit" class="small">Edit</button>
+      </div>
+    </div>
+    <form class="field" id="site-form" hidden>
+      <label for="site-input">Site address</label>
+      <div class="row">
+        <input id="site-input" type="text" spellcheck="false" autocomplete="off">
+        <button type="submit" class="small main">Save</button>
+        <button type="button" id="site-cancel" class="small">Cancel</button>
+      </div>
+      <p class="hint">Change it only if your site moved to a new address. The pairing stays the same.</p>
+      <p id="site-error" class="alert bad" role="alert" hidden></p>
+    </form>
+
+    <div id="refused-actions" class="row" hidden>
+      <button type="button" id="repair" class="main">Pair with a new key</button>
+      <button type="button" id="retry" class="quiet">Try again</button>
+    </div>
+
+    <h2 id="recent">Recent requests</h2>
+    <p class="hint">Only the kind of each request. Names and amounts are never shown or kept here.</p>
+    <ul id="activity" class="activity"></ul>
+    <p id="no-activity" class="empty">None yet. They appear when you use the site.</p>
+
+    <div class="options">
+      <label class="check"><input type="checkbox" id="autostart"> Start with Windows</label>
+      <button type="button" id="unpair" class="quiet">Unpair</button>
+    </div>
+  </section>
+
+  <section id="tally-setup" class="tally-setup">
+    <h2>Tally on this computer</h2>
+    <form id="port-form" class="field">
+      <label for="port">Tally port</label>
+      <div class="row">
+        <input id="port" type="text" inputmode="numeric" maxlength="5" autocomplete="off">
+        <button type="submit" id="port-save" class="small" hidden>Save</button>
+        <button type="button" id="check" class="small">Check Tally</button>
+      </div>
+      <p class="hint">9000 unless you changed it in Tally. It must match the port set in Tally.</p>
+      <p id="port-error" class="alert bad" role="alert" hidden></p>
+    </form>
+    <p id="tally" class="tally-line" role="status"></p>
+    <button type="button" id="guide-open" class="link">How to set up Tally for this</button>
+  </section>
+</main>
+
+
+<dialog id="guide" aria-labelledby="guide-title">
+  <h2 id="guide-title">Set up Tally for Tally Craft</h2>
+  <p>Tally answers on a port on this computer only. Do this once in TallyPrime.</p>
+  <ol class="guide-steps">
+    <li>Open TallyPrime and select your company. Tally answers only while a company is open.</li>
+    <li>Press <kbd>Alt</kbd>+<kbd>Z</kbd> (<b>Exchange</b>) and open <b>Data Synchronisation</b>.
+      <span class="aside">Some releases call it <b>Exchange → Configure → Client/Server Configuration</b>. Older ones have it under <b>F1 (Help) → Settings → Connectivity</b>.</span></li>
+    <li>Set these:
+      <table class="guide-table">
+        <tr><th>TallyPrime acts as</th><td><b>Both</b> (or <b>Server</b>)</td></tr>
+        <tr><th>Enable ODBC</th><td><b>Yes</b></td></tr>
+        <tr><th>Port</th><td><b id="guide-port">9000</b>, the same as <b>Tally port</b> here</td></tr>
+      </table>
+    </li>
+    <li>Save with <kbd>Ctrl</kbd>+<kbd>A</kbd>, then close TallyPrime and open it again.</li>
+    <li>Come back here and press <b>Check Tally</b>. It should say Tally answered.</li>
+  </ol>
+  <p class="aside">To see the port Tally uses: <b>F1 (Help) → About</b>, under Connectivity.
+    If another program already uses the port, pick another one in Tally (for example 9001) and enter the same number here.</p>
+  <p class="aside">Tally.NET and remote access are not needed: only this app, on this computer, talks to Tally.</p>
+  <form method="dialog"><button class="main" autofocus>Done</button></form>
+</dialog>
+
+<footer id="footer"></footer>
+<script src="app.js"></script>
+</body>
+</html>

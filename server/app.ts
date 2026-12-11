@@ -17,6 +17,7 @@ import { isDate, latestAllowed, type Edition } from './entries.ts';
 import { localToday, Posting, Refused, type Settings } from './posting.ts';
 import { CompanyUnavailable, TallyClient, type Company } from './tally/client.ts';
 import { BadReply } from './tally/reply.ts';
+import { makeKey } from '../connector/pairing-key.ts';
 import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
@@ -136,7 +137,7 @@ export function createApp(config: Config, o: Options) {
     return undefined;
   }
 
-  async function api(method: string, url: URL, body: any): Promise<unknown> {
+  async function api(method: string, url: URL, body: any, host = ''): Promise<unknown> {
     const [, , a, b, c] = url.pathname.split('/');
     const day = (k: string) => {
       const v = url.searchParams.get(k) ?? '';
@@ -195,7 +196,11 @@ export function createApp(config: Config, o: Options) {
       status = null;
       return assistant();
     }
-    if (method === 'POST' && a === 'connector' && b === 'pair' && relay) { status = null; return { code: relay.pair() }; }
+    if (method === 'POST' && a === 'connector' && b === 'pair' && relay) {
+      status = null;
+      const code = relay.pair();
+      return { code, key: makeKey(onServer ? `https://${config.publicHost}` : `http://${host}`, code) };
+    }
     if (method === 'POST' && a === 'password' && signIn) {
       const done = await signIn.change(String(body?.current ?? ''), String(body?.password ?? ''), String(body?.again ?? ''));
       if ('problem' in done) throw new Refused(done.problem);
@@ -281,7 +286,7 @@ export function createApp(config: Config, o: Options) {
       if (url.pathname.startsWith('/api/')) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
-        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req) : null);
+        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req) : null, req.headers.host ?? '');
         if (signIn && result && typeof result === 'object' && 'cookie' in result) { // a new password: this device stays signed in
           res.setHeader('set-cookie', signIn.cookie(String(result.cookie)));
           return reply(200, '{}');

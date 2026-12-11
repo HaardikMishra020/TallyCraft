@@ -65,12 +65,19 @@ On the server, in a container (the `Dockerfile` here, Node 26):
    (Or give a hash from `npm run set-password -- --print` as the hidden setting `TALLY_CRAFT_PASSWORD_HASH`.) Change it later in Settings.
 3. AI key: save it in Settings, as on the laptop. It is kept in `/data`, readable only by the app.
 
-On your computer, in this folder, with Tally open:
+On your computer, Tally must answer on its port (9000 unless changed): in TallyPrime, **Exchange (Alt+Z) → Data Synchronisation**,
+set "TallyPrime acts as" to Both or Server, "Enable ODBC" to Yes and the port, then restart Tally. Then run a connector, in one of two ways.
+Both pair with the same one-paste key: in the site's Settings, under **Your computer**, press **Pair a computer**, then **Copy**.
+It is shown once; never paste it in a chat. The site shows "Your computer is offline" whenever no connector runs.
 
-1. In the site's Settings, under **Your computer**, press **Pair a computer**. A pairing code is shown once.
-2. Run `npm run connector -- pair`, give the site's address and paste the code there (never in a chat).
-3. Run `npm run connector` and keep that window open. The site shows "Your computer is offline" whenever it is not running.
-   `npm run connector -- --pretend` uses a pretend Tally instead, to try the site safely.
+**Desktop app** (for everyday use): install **Tally Craft Connector** from `connector-app/` (its README says how to build the installer).
+Press **Paste pairing key**, then **Pair**. It runs in the tray and can start with Windows. Its window has the Tally port with
+**Check Tally**, a pop-up guide for the Tally setup above, the site address (Edit, if the site moves), and the recent requests by kind only.
+
+**From this project folder** (for development, needs Node): `npm run connector -- pair` (paste the key), then `npm run connector`
+and keep the terminal open. `npm run connector -- --pretend` uses a pretend Tally, to try the site safely.
+
+Run only one of them at a time.
 
 Use either the site or the app on this computer for real work, not both: each keeps its own approval log, which editing vouchers needs (R30).
 Restarting the app signs everyone out. After 8 wrong passwords in 15 minutes, sign-in waits 15 minutes.
@@ -84,7 +91,7 @@ The `data` folder is not in git, so back them up yourself.
 | `data/approvals.jsonl` | Who approved what and when, and the result. No parties, amounts or narrations |
 | `data/settings.json` | Tally version and AI provider |
 | `data/ai-key-…` | Your AI key, encrypted. It does not work for another Windows user or computer |
-| `data/connector.json` | Only with the connector: the site's address and the pairing code. Pair again from the site's Settings if it is lost |
+| `data/connector.json` | Only with `npm run connector`: the site's address and the pairing code. Pair again from the site's Settings if it is lost. The desktop app keeps its own, encrypted, in `%APPDATA%\Tally Craft Connector` |
 
 The app answers only on this computer. The AI provider receives only the words you type and today's date, never ledgers, bills or balances.
 

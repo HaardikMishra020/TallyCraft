@@ -1,0 +1,27 @@
+{
+  "name": "tally-craft-connector",
+  "productName": "Tally Craft Connector",
+  "version": "1.0.0",
+  "description": "Lets your Tally Craft site reach Tally on this computer",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "dist": "node build.mjs && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "online.vitragsearch.tallycraft.connector",
+    "productName": "Tally Craft Connector",
+    "directories": { "output": "release" },
+    "files": ["dist/**", "ui/**", "assets/**", "package.json"],
+    "win": { "target": "nsis", "icon": "assets/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "deleteAppDataOnUninstall": false, "artifactName": "Tally-Craft-Connector-Setup-${version}.exe" }
+  }
+}

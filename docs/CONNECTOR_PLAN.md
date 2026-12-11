@@ -3,7 +3,11 @@
 Status, 11 Dec 2026: phases 1 to 3 done. Phase 1: `server/config.ts`, `server/signin.ts`, `ServerKeyFile`, `test/server.test.ts`. Phase 2: live on the dev
 server with the practice app. Phase 3: `server/tally/relay.ts`, `connector/`, `fromRelay` in `catalog.ts`, `test/connector.test.ts`, `npm run test:connector`.
 Changed from the plan: the password and AI key are set on the site (first-time setup code from the log, then Settings), not in files by hand;
-the connector says goodbye on Ctrl+C so the site shows "offline" at once, and a killed one shows within 10 seconds. Phases 4 and 5 not started.
+the connector says goodbye on Ctrl+C so the site shows "offline" at once, and a killed one shows within 10 seconds. Since then: the site's Settings gives one pairing key holding the site's address and the code (`connector/pairing-key.ts`), used by
+`npm run connector -- pair` and by the desktop app `connector-app/` (Electron: tray icon, status, start with Windows, the Tally port with
+Check Tally, a guide for Tally's Data Synchronisation setup, editing the site address). The app bundles only the connector core and stamps
+the catalogue version in at build time (`server/tally/version.ts`). `npm run connector` stays as the terminal version for development.
+Phases 4 and 5 not started.
 
 ## Goal
 

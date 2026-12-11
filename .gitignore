@@ -12,3 +12,9 @@ results/
 
 # Design drafts
 .impeccable/
+
+# Desktop connector: dependencies and build output
+connector-app/node_modules/
+connector-app/dist/
+connector-app/release/
+connector-app/ui/anek-latin.woff2

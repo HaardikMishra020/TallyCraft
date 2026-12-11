@@ -1,10 +1,11 @@
 // Tally Craft Connector, for the computer where Tally runs.
-//   npm run connector -- pair       once: the site's address and the pairing code from the site's Settings (typed here, not shown)
+//   npm run connector -- pair       once: the pairing key from the site's Settings (pasted here, not shown)
 //   npm run connector               keeps the site connected to Tally on this computer; stop it with Ctrl+C
 //   npm run connector -- --pretend  the same, with a pretend Tally instead of the real one, to try the site safely
 import fs from 'node:fs';
 import path from 'node:path';
 import { Connector, StopConnector } from './connector.ts';
+import { readKey } from './pairing-key.ts';
 
 const file = path.resolve(import.meta.dirname, '..', 'data', 'connector.json');
 type Saved = { site: string; code: string; tallyPort?: number };
@@ -31,10 +32,9 @@ function ask(question: string, hidden = false) {
 const say = (line: string) => console.log(`${new Date().toLocaleTimeString('en-IN')}  ${line}`);
 
 if (process.argv.includes('pair')) {
-  let site = await ask('Site address (for example https://tally-craft.example.com): ');
-  if (!/^https?:\/\//.test(site)) site = `https://${site}`;
-  if (!site.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(site)) { console.error('Use the https:// address.'); process.exit(1); }
-  const code = await ask('Pairing code from the site\'s Settings (not shown as you type): ', true);
+  const pasted = readKey(await ask('Pairing key from the site\'s Settings (not shown as you type): ', true));
+  if (!pasted) { console.error('That is not a whole pairing key. Copy it again from the site\'s Settings.'); process.exit(1); }
+  const { site, code } = pasted;
   try {
     await new Connector({ site, code, tallyPort: 9000 }).hello();
   } catch (e) {

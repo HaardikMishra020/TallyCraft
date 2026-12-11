@@ -85,26 +85,30 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
 /** Server mode: the computer where Tally runs connects through Tally Craft Connector. */
 function Computer({ link, disabled, onSaved }: { link: NonNullable<Link>; disabled: boolean; onSaved: () => Promise<void> }) {
   const [code, setCode] = useState('');
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function pair() {
     if (link.paired && !confirm('Pair again? The computer that is paired now stops working until it is paired with the new code.')) return;
     setBusy(true); setError('');
-    try { setCode((await api<{ code: string }>('connector/pair', {})).code); await onSaved(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
+    try { setCode((await api<{ key: string }>('connector/pair', {})).key); setCopied(false); await onSaved(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   }
   return (
     <section className="settings">
       <h2>Your computer</h2>
       <p>Tally runs on your computer. This site reaches it through Tally Craft Connector, which runs there and connects out to this site. Nothing on your computer is opened to the internet.</p>
       <p className={link.online ? 'alert good' : 'alert warn'} role="status">
-        {link.online ? 'Your computer is connected.' : link.paired ? 'Your computer is not connected. Open Tally there, then run npm run connector in the Tally Craft folder.' : 'No computer is paired yet.'}
+        {link.online ? 'Your computer is connected.' : link.paired ? 'Your computer is not connected. Open Tally there, and start Tally Craft Connector.' : 'No computer is paired yet.'}
       </p>
       {code ? (
         <div className="field">
-          <label htmlFor="pair-code">Pairing code. It is shown only now.</label>
-          <input id="pair-code" readOnly value={code} onFocus={(e) => e.target.select()} spellCheck={false} />
-          <p className="hint">On your computer, in the Tally Craft folder, run <code>npm run connector -- pair</code>. Give it this site&rsquo;s address and paste this code there,
-            not in any chat. Then run <code>npm run connector</code> and keep that window open.</p>
+          <label htmlFor="pair-code">Pairing key. It is shown only now.</label>
+          <div className="row">
+            <input id="pair-code" readOnly value={code} onFocus={(e) => e.target.select()} spellCheck={false} />
+            <button type="button" onClick={() => void navigator.clipboard.writeText(code).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <p className="hint">Open Tally Craft Connector on your computer, press <b>Paste pairing key</b>, then <b>Pair</b>. Paste it only there, never in a chat.
+            It holds this site&rsquo;s address, so there is nothing else to type. (From the project folder instead: <code>npm run connector -- pair</code>.)</p>
         </div>
       ) : (
         <div className="row"><button type="button" disabled={disabled || busy} onClick={() => void pair()}>{link.paired ? 'Pair again' : 'Pair a computer'}</button></div>

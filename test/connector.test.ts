@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Connector, StopConnector } from '../connector/connector.ts';
+import { readKey } from '../connector/pairing-key.ts';
 import { createApp } from '../server/app.ts';
 import * as catalog from '../server/tally/catalog.ts';
 import { CATALOG_VERSION } from '../server/tally/relay.ts';
@@ -33,7 +34,11 @@ async function call(method: string, url: string, body?: unknown) {
   const r = await fetch(base + url, { method, headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { code: r.status, body: await r.json() as any };
 }
-const pair = async () => (await call('POST', '/api/connector/pair')).body.code as string;
+const pair = async () => {
+  const { code, key } = (await call('POST', '/api/connector/pair')).body;
+  assert.deepEqual(readKey(key), { site: base, code }, 'the pairing key carries this site and the same code');
+  return code as string;
+};
 const status = async () => { await new Promise((r) => setTimeout(r, 2100)); return (await call('GET', '/api/status')).body; }; // past the status cache
 const receipt = { type: 'Receipt', date: '20260501', partyGuid: WALKIN, accountGuid: CASH, amount: '100', narration: 'n', neftReference: '', bills: [] };
 async function prepared() {
@@ -183,6 +188,7 @@ test('the connector sends a request offered twice only once, and answers a refus
     let text = '';
     for await (const c of req) text += c;
     if (step === 'next') { const o = offers.shift(); res.writeHead(o ? 200 : 204); return res.end(o ? JSON.stringify(o) : ''); }
+    if (step === 'hello') { res.writeHead(200); return res.end('{}'); }
     if (step === 'taken') { taken.push(id); res.writeHead(200); return res.end('{}'); }
     if (step === 'reply') { replies[id] = JSON.parse(text); res.writeHead(200); return res.end('{}'); }
     res.writeHead(404); res.end('{}');

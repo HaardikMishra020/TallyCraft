@@ -29,5 +29,7 @@ turned out wrong, some of which froze Tally.
 - If Tally behaves differently from `test/fake-tally.ts`, fix the fake first, then the code.
 - Server mode reaches Tally only through the connector (`server/tally/relay.ts`, `connector/`). The connector accepts only what `fromRelay` in
   `catalog.ts` recognises, and never sends one request twice. A new request in the catalogue must pass `fromRelay` too: run `npm run test:connector`.
+  The desktop connector (`connector-app/`) bundles only `connector/` and the catalogue check, never the rest of the app. A catalogue change
+  needs a new build of it, since the site refuses an app with an older catalogue stamp.
 
 Run `npm run check` and `npm test` after changes. `npm run build` then `npm start` runs the app. `npm run practice` runs it on a pretend Tally: use that for screens.

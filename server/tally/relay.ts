@@ -7,8 +7,9 @@ import path from 'node:path';
 import { isFromCatalog, type TallyRequest } from './catalog.ts';
 import { NoReply, NotSent, type TallyState } from './transport.ts';
 
+import { CATALOG_VERSION } from './version.ts';
 /** Both halves must have the same catalogue, or the connector would refuse what the server builds. */
-export const CATALOG_VERSION = createHash('sha256').update(fs.readFileSync(path.join(import.meta.dirname, 'catalog.ts'))).digest('hex').slice(0, 16);
+export { CATALOG_VERSION };
 
 const WAIT_MS = 25_000; // how long a poll is held open
 const ONLINE_MS = 10_000; // a connector asks again at once after each answer, so a longer silence means it is gone
