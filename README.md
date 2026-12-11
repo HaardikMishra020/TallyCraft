@@ -52,6 +52,19 @@ Every company open in Tally can be read and posted to. Press F3 to switch. The a
 
 If Tally or the app use other ports, copy `config.example.json` to `config.json` and change them there.
 
+### On a server (experimental)
+
+Server mode puts the app at a public address behind a password. It does not reach a real Tally yet; that needs the laptop connector
+(`docs/CONNECTOR_PLAN.md`, phase 3). Until then it runs on the pretend Tally with `npm run practice`.
+
+1. `config.json`: `{ "mode": "server", "appPort": 4820, "publicHost": "tally-craft.example.com" }` (the address without `https://`).
+   Add `"listenHost"` only if the proxy is on another machine.
+2. On the server itself, run `npm run set-password`. The app does not start in server mode without one.
+3. AI key, if wanted: put it in `data/server-key-groq` (or `server-key-claude`) yourself, then `chmod 600` that file. It is never typed into the page.
+4. Serve it over HTTPS only. The sign-in cookie is marked Secure.
+
+Restarting the app signs everyone out. After 8 wrong passwords in 15 minutes, sign-in waits 15 minutes.
+
 ## What stays on your computer
 
 The `data` folder is not in git, so back them up yourself.

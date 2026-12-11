@@ -30,6 +30,7 @@ The owner made these. Ask before changing one.
 Browser (web/src, React)
    |  /api, with a token made at each start
 server/app.ts          addresses, settings, security checks
+   |-- server/signin.ts    server mode only: password, sessions, the sign-in page (server/config.ts reads the mode)
    |-- server/assistant/   words -> filled-in forms (drafts.ts: receipts, payments; forms.ts: the rest). Cannot post
    |-- server/posting.ts   check, preview, approve, send once, read back
    |       uses entries.ts, vouchers.ts, masters.ts, changes.ts
@@ -99,6 +100,9 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 - **The tab keeps drafts across updates.** After adding a field to `DraftView`, give it a default in `whole()` in `web/src/work.ts`. Forgetting this once left a page blank.
 
 ## What is left
+
+**In progress:** the server version with a connector on the laptop, `docs/CONNECTOR_PLAN.md`. Phase 1 (server mode: public address, sign-in,
+AI key in a server file) is done and tested on the pretend Tally. Next: phase 2, the practice version live on the dev server.
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

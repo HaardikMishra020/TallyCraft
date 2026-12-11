@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createApp, type Config } from './app.ts';
+import { createApp } from './app.ts';
+import { loadConfig } from './config.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
-// Optional: only needed when Tally or this app use other ports.
-const configFile = path.join(root, 'config.json');
-const config: Config = { tallyPort: 9000, appPort: 4820, ...(fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : {}) };
+// Optional config.json: other ports, or server mode (see server/config.ts).
+const config = loadConfig(root, { tallyPort: 9000, appPort: 4820 });
 const webDir = path.join(root, 'web', 'dist');
 if (!fs.existsSync(path.join(webDir, 'index.html'))) {
   console.error('Build the interface first: npm run build');
@@ -15,4 +15,4 @@ const port = await createApp(config, {
   webDir, logFile: path.join(root, 'data', 'approvals.jsonl'), settingsFile: path.join(root, 'data', 'settings.json'),
   keyDir: path.join(root, 'data'),
 }).listen();
-console.log(`Tally Craft is running at http://localhost:${port}`);
+console.log(config.mode === 'server' ? `Tally Craft is running for https://${config.publicHost} (port ${port}, sign-in on)` : `Tally Craft is running at http://localhost:${port}`);

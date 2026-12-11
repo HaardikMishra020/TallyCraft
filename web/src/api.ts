@@ -21,13 +21,19 @@ export const isMaster = (m: Message): m is MasterMessage => m.type === 'Ledger' 
 export const isStock = (m: Message): m is StockMessage => (STOCK_TYPES as readonly string[]).includes(m.type);
 export type EntryDraft = DraftView<EntryMessage>;
 export type OpenCompany = Company;
-export type AiSetup = { provider: ProviderId | null; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
+export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
 export type Status = {
   tally: 'ready' | 'blocked' | 'closed' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
   companies: OpenCompany[]; unconfirmed: DraftView[]; unresolved: LogEntry[];
 };
 
 const token = document.querySelector<HTMLMetaElement>('meta[name=app-token]')!.content;
+
+/** Server mode only. */
+export async function signOut() {
+  await fetch('/auth/sign-out', { method: 'POST', headers: { 'x-app-token': token } }).catch(() => {});
+  location.reload();
+}
 
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;
@@ -41,6 +47,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     throw new Error('The Tally Craft service is not running on this computer.');
   }
   const data = await r.json();
+  if (r.status === 401 && data.signIn) { location.reload(); throw new Error(data.error); } // server mode: the sign-in page
   if (!r.ok) throw new Error(data.error);
   return data;
 }

@@ -1,0 +1,159 @@
+// Server mode: the public address, the sign-in, and AI keys kept in files on the server.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { createApp } from '../server/app.ts';
+import { ServerKeyFile } from '../server/assistant/key.ts';
+import { loadConfig } from '../server/config.ts';
+import { hashPassword, savePassword } from '../server/signin.ts';
+import { FakeTally } from './fake-tally.ts';
+
+const HOST = 'tally-craft.example.test';
+const PASSWORD = 'correct horse battery';
+let tally: FakeTally, dir: string, port: number, app: ReturnType<typeof createApp> | null, clock: number;
+
+beforeEach(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-web-'));
+  fs.mkdirSync(path.join(dir, 'web'));
+  fs.writeFileSync(path.join(dir, 'web', 'index.html'), '<meta name="app-token" content="%APP_TOKEN%">');
+  tally = new FakeTally();
+  clock = Date.now();
+  app = null;
+});
+afterEach(() => { app?.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+async function start(mode: 'local' | 'server', password = true) {
+  if (password) savePassword(path.join(dir, 'sign-in'), await hashPassword(PASSWORD));
+  app = createApp({ tallyPort: await tally.start(), appPort: 0, mode, publicHost: HOST }, {
+    webDir: path.join(dir, 'web'), logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir,
+    signInFile: path.join(dir, 'sign-in'), tallyTimeoutMs: 250, now: () => clock,
+  });
+  port = await app.listen();
+}
+
+type Reply = { code: number; headers: http.IncomingHttpHeaders; body: string };
+function call(method: string, url: string, o: { host?: string; headers?: Record<string, string>; body?: string } = {}) {
+  return new Promise<Reply>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: { host: o.host ?? HOST, ...o.headers } }, (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => resolve({ code: res.statusCode!, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end(o.body);
+  });
+}
+const signIn = (password: string, headers: Record<string, string> = {}) => call('POST', '/auth/sign-in', {
+  headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `https://${HOST}`, ...headers }, body: new URLSearchParams({ password }).toString(),
+});
+const cookieOf = (r: Reply) => String(r.headers['set-cookie']?.[0] ?? '').split(';')[0];
+const tokenOf = (r: Reply) => /content="([0-9a-f]{64})"/.exec(r.body)?.[1] ?? '';
+async function signedIn() {
+  const cookie = cookieOf(await signIn(PASSWORD));
+  const page = await call('GET', '/', { headers: { cookie } });
+  return { cookie, token: tokenOf(page) };
+}
+
+test('without config the app is as before: no sign-in, and only its own address', async () => {
+  await start('local', false);
+  const page = await call('GET', '/', { host: `127.0.0.1:${port}` });
+  const token = tokenOf(page);
+  assert.ok(token);
+  assert.equal((await call('GET', '/api/settings', { host: `127.0.0.1:${port}`, headers: { 'x-app-token': token } })).code !== 401, true);
+  assert.equal((await call('GET', '/', { host: HOST })).code, 403);
+  assert.equal((await call('POST', '/auth/sign-in', { host: `127.0.0.1:${port}` })).code, 405, 'there is no sign-in to use');
+});
+
+test('server mode does not start without a password', async () => {
+  await assert.rejects(start('server', false), /npm run set-password/);
+  assert.throws(() => loadConfig(writeConfig({ mode: 'server' }), { tallyPort: 9000, appPort: 4820 }), /publicHost/);
+  assert.equal(loadConfig(writeConfig({ mode: 'server', publicHost: HOST }), { tallyPort: 9000, appPort: 4820 }).publicHost, HOST);
+});
+function writeConfig(c: object) {
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
+  return dir;
+}
+
+test('before signing in, only the sign-in page is shown, and it holds no page token', async () => {
+  await start('server');
+  const page = await call('GET', '/');
+  assert.equal(page.code, 200);
+  assert.match(page.body, /Sign in to reach your Tally/);
+  assert.equal(tokenOf(page), '');
+  assert.match(String(page.headers['content-security-policy']), /form-action 'self'/);
+  assert.equal((await call('GET', '/assets/app.js')).body.includes('Sign in'), true, 'files are not served either');
+  const api = await call('GET', '/api/status');
+  assert.deepEqual([api.code, JSON.parse(api.body).signIn], [401, true]);
+  assert.equal((await call('GET', '/', { host: 'other.example' })).code, 403);
+});
+
+test('the right password gives a strict, secure session cookie; the app then works as before', async () => {
+  await start('server');
+  const wrong = await signIn('not the password');
+  assert.deepEqual([wrong.code, wrong.headers['set-cookie']], [401, undefined]);
+  assert.match(wrong.body, /not right/);
+  const right = await signIn(PASSWORD);
+  assert.equal(right.code, 303);
+  assert.equal(right.headers.location, '/');
+  assert.match(String(right.headers['set-cookie']), /HttpOnly; Secure; SameSite=Strict/);
+  const { cookie, token } = await signedIn();
+  assert.ok(token);
+  const status = await call('GET', '/api/status', { headers: { cookie, 'x-app-token': token } });
+  assert.equal(status.code, 200, status.body);
+  assert.equal(JSON.parse(status.body).assistant.keysOnServer, true);
+  assert.equal((await call('GET', '/api/status', { headers: { cookie } })).code, 401, 'the page token is still needed');
+  assert.equal((await call('GET', '/api/status', { headers: { cookie: 'tc_session=' + 'a'.repeat(64), 'x-app-token': token } })).code, 401, 'a made-up session is refused');
+});
+
+test('a sign-in form posted from another site is refused', async () => {
+  await start('server');
+  const tries: Record<string, string>[] = [{ origin: 'https://evil.example' }, { origin: 'null' }, { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }];
+  for (const headers of tries) {
+    const r = await signIn(PASSWORD, headers);
+    assert.deepEqual([r.code, r.headers['set-cookie']], [403, undefined], JSON.stringify(headers));
+  }
+  assert.equal((await signIn(PASSWORD, { 'sec-fetch-site': 'same-origin' })).code, 303);
+});
+
+test('after 8 wrong passwords everyone waits 15 minutes, even with the right one', async () => {
+  await start('server');
+  for (let i = 0; i < 8; i++) await signIn(`wrong ${i}`);
+  const locked = await signIn(PASSWORD);
+  assert.deepEqual([locked.code, locked.headers['set-cookie']], [429, undefined]);
+  assert.match(locked.body, /Try again in 15 minutes/);
+  clock += 15 * 60_000 + 1000;
+  assert.equal((await signIn(PASSWORD)).code, 303);
+});
+
+test('a session ends after 7 days, or on signing out', async () => {
+  await start('server');
+  const a = await signedIn();
+  const ok = (s: typeof a) => call('GET', '/api/settings', { headers: { cookie: s.cookie, 'x-app-token': s.token } }).then((r) => r.code !== 401);
+  assert.equal(await ok(a), true);
+  const out = await call('POST', '/auth/sign-out', { headers: { cookie: a.cookie, 'x-app-token': a.token } });
+  assert.match(String(out.headers['set-cookie']), /Max-Age=0/);
+  assert.equal(await ok(a), false);
+  const b = await signedIn();
+  clock += 7 * 864e5 + 1000;
+  assert.equal(await ok(b), false);
+});
+
+test('on the server the AI key is a file put there by hand; the page cannot send or remove one', async () => {
+  await start('server');
+  const { cookie, token } = await signedIn();
+  const send = await call('POST', '/api/assistant/key', { headers: { cookie, 'x-app-token': token }, body: JSON.stringify({ provider: 'groq', key: 'gsk_' + 'x'.repeat(40) }) });
+  assert.equal(send.code, 409);
+  assert.match(JSON.parse(send.body).error, /data\/server-key-groq/);
+  assert.equal(fs.existsSync(path.join(dir, 'server-key-groq')), false);
+  const file = new ServerKeyFile(path.join(dir, 'server-key-groq'));
+  assert.equal(await file.get(), null);
+  fs.writeFileSync(file.file, 'gsk_secret\n', { mode: 0o600 });
+  assert.equal(await file.get(), 'gsk_secret');
+  if (process.platform !== 'win32') {
+    fs.chmodSync(file.file, 0o644);
+    await assert.rejects(file.get(), /chmod 600/);
+  }
+});

@@ -1,10 +1,13 @@
-// The local web service. Reachable only from this computer, and only by pages it served itself.
+// The web service. By default reachable only from this computer, and only by pages it served itself.
+// In server mode (config.json) it is also reachable through one public address, behind a sign-in.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
-import { KeyStore } from './assistant/key.ts';
+import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
+import type { Config } from './config.ts';
+import { SignIn, signInPage } from './signin.ts';
 import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
 import { AiProblem, type Reader } from './assistant/reader.ts';
 import { copyOf, openVoucher, targetOf } from './changes.ts';
@@ -23,8 +26,12 @@ const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(nul
   stock: 'Stock Summary', godowns: 'Godown Summary', 'stock-group': 'Stock Group Summary', categories: 'Stock Category Summary',
 });
 
-export type Config = { tallyPort: number; appPort: number };
-type Options = { webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader> };
+export type { Config };
+type Options = {
+  webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader>;
+  /** Server mode only: the password hash made by `npm run set-password`. */
+  signInFile?: string; now?: () => number;
+};
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
@@ -32,6 +39,8 @@ const TYPES: Record<string, string> = {
 
 export function createApp(config: Config, o: Options) {
   const token = randomBytes(32).toString('hex');
+  const onServer = config.mode === 'server';
+  const signIn = onServer ? new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), o.now) : null;
   const client = new TallyClient(new Transport(config.tallyPort, o.tallyTimeoutMs));
   const log = new ApprovalLog(o.logFile);
   const saved = readSettings(o.settingsFile);
@@ -48,8 +57,8 @@ export function createApp(config: Config, o: Options) {
 
   const ids = Object.keys(PROVIDERS) as ProviderId[];
   const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
-  const keys = Object.fromEntries(ids.map((id) => [id, new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore>;
-  const assistant = () => ({ provider, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved })) });
+  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`)) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
+  const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved })) });
 
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
   async function assist(body: any) {
@@ -169,6 +178,7 @@ export function createApp(config: Config, o: Options) {
     if (method === 'POST' && a === 'assistant' && b === 'key') {
       if (!isProvider(body?.provider)) throw new Refused('Choose an AI provider.');
       const id: ProviderId = body.provider;
+      if (onServer) throw new KeyFileOpen(`On the server, the key goes in the file data/server-key-${id}, put there by you. It is never sent through this page.`);
       if (body.key === null) keys[id].clear();
       else {
         const key = typeof body.key === 'string' ? body.key.trim() : '';
@@ -210,6 +220,39 @@ export function createApp(config: Config, o: Options) {
     try {
       if (!hosts.has(req.headers.host ?? '')) return fail(403, 'Open this app from its own address.');
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (signIn) {
+        const page = (code: number, problem = '', headers: Record<string, string> = {}) => {
+          res.writeHead(code, {
+            // same-origin, not no-referrer: with no-referrer the browser sends "Origin: null" with the form, and the check below refuses it.
+            'content-type': TYPES['.html'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', ...headers,
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          });
+          res.end(signInPage(problem));
+        };
+        if (url.pathname === '/auth/sign-in' && req.method === 'POST') {
+          // A form posted from another site is refused; SameSite cookies and the page token cover everything else.
+          const origin = req.headers.origin;
+          const site = req.headers['sec-fetch-site'];
+          if ((site && site !== 'same-origin') || (origin && origin !== `https://${config.publicHost}` && !hosts.has(origin.replace(/^https?:\/\//, '')))) return fail(403, 'Open this app from its own address.');
+          const password = new URLSearchParams(await readText(req, 4_000)).get('password') ?? '';
+          const wait = signIn.lockedFor;
+          if (wait) return page(429, `Too many wrong passwords. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`);
+          const session = await signIn.attempt(password);
+          if (!session) return page(401, signIn.lockedFor ? 'Too many wrong passwords. Try again in 15 minutes.' : 'That password is not right.');
+          res.writeHead(303, { location: '/', 'set-cookie': signIn.cookie(session), 'cache-control': 'no-store' });
+          return res.end();
+        }
+        if (url.pathname === '/auth/sign-out' && req.method === 'POST') {
+          if (req.headers['x-app-token'] !== token) return fail(401, 'Reload this page.');
+          signIn.signOut(req.headers.cookie);
+          res.writeHead(200, { 'set-cookie': SignIn.cleared, 'content-type': 'application/json', 'cache-control': 'no-store' });
+          return res.end('{}');
+        }
+        if (!signIn.signedIn(req.headers.cookie)) {
+          if (url.pathname.startsWith('/api/')) return reply(401, JSON.stringify({ error: 'Sign in again.', signIn: true }));
+          return req.method === 'GET' ? page(200) : fail(405, 'Not allowed');
+        }
+      }
       if (url.pathname.startsWith('/api/')) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
@@ -225,7 +268,7 @@ export function createApp(config: Config, o: Options) {
       return reply(200, fs.readFileSync(file), type);
     } catch (e) {
       const m = (e as Error).message;
-      if (e instanceof Refused || e instanceof CompanyUnavailable) return fail(409, m);
+      if (e instanceof Refused || e instanceof CompanyUnavailable || e instanceof KeyFileOpen) return fail(409, m);
       if (e instanceof AiProblem) return fail(502, m);
       if (e instanceof NotSent || e instanceof NoReply) return fail(503, m);
       if (e instanceof BadReply) return fail(502, `${m}.`);
@@ -239,9 +282,10 @@ export function createApp(config: Config, o: Options) {
     token,
     listen: () => new Promise<number>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(config.appPort, '127.0.0.1', () => {
+      server.listen(config.appPort, config.listenHost ?? '127.0.0.1', () => {
         const { port } = server.address() as { port: number };
         hosts.add(`localhost:${port}`).add(`127.0.0.1:${port}`);
+        if (onServer) hosts.add(config.publicHost!);
         resolve(port);
       });
     }),
@@ -258,13 +302,17 @@ function readSettings(file: string): { edition: Edition; provider: ProviderId | 
 
 const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
 
-async function readJson(req: http.IncomingMessage) {
+async function readText(req: http.IncomingMessage, limit: number) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 200_000) throw new Refused('The request is too large.');
+    if (size > limit) throw new Refused('The request is too large.');
     chunks.push(c);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJson(req: http.IncomingMessage) {
+  return JSON.parse((await readText(req, 200_000)) || '{}');
 }

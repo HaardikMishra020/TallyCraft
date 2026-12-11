@@ -8,6 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/app.ts';
+import { loadConfig } from '../server/config.ts';
 import { AiProblem } from '../server/assistant/reader.ts';
 import { FakeTally } from '../test/fake-tally.ts';
 
@@ -53,8 +54,11 @@ const reader = {
     return { tasks };
   },
 };
-const appPort = await createApp({ tallyPort, appPort: 4824 }, {
-  webDir, logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
+// A config.json can put the practice app in server mode too (phase 2 of docs/CONNECTOR_PLAN.md). Tally is always the pretend one.
+const root = path.resolve(import.meta.dirname, '..');
+const config = { ...loadConfig(root, { tallyPort, appPort: 4824 }), tallyPort };
+const appPort = await createApp(config, {
+  webDir, signInFile: path.join(root, 'data', 'sign-in'), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
 }).listen();
 
 http.createServer((req, res) => {

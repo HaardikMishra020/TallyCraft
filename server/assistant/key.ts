@@ -39,3 +39,26 @@ export class KeyStore {
     fs.rmSync(this.#file, { force: true });
   }
 }
+
+/**
+ * Server mode: the key is a plain file that the person puts on the server themselves, readable only by the app's user.
+ * The app never writes it, so the key never travels through the browser.
+ */
+export class ServerKeyFile {
+  #file: string;
+  constructor(file: string) { this.#file = file; }
+
+  get saved() { return fs.existsSync(this.#file); }
+  get file() { return this.#file; }
+
+  async get(): Promise<string | null> {
+    if (!this.saved) return null;
+    if (process.platform !== 'win32' && (fs.statSync(this.#file).mode & 0o077)) {
+      throw new KeyFileOpen(`Other users on the server can read ${this.#file}. Run: chmod 600 ${this.#file}`);
+    }
+    return fs.readFileSync(this.#file, 'utf8').trim() || null;
+  }
+  async set(): Promise<void> { throw new KeyFileOpen(`On the server, put the key in ${this.#file} yourself.`); }
+  clear() { throw new KeyFileOpen(`On the server, delete ${this.#file} yourself.`); }
+}
+export class KeyFileOpen extends Error {}

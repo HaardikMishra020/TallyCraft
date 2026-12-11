@@ -10,7 +10,8 @@
     "start": "node server/main.ts",
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
-    "practice": "node tools/practice.ts"
+    "practice": "node tools/practice.ts",
+    "set-password": "node tools/set-password.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

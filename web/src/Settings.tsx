@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useKeys } from './keys.tsx';
-import { api, type AiSetup, type Edition } from './api.ts';
+import { api, signOut, type AiSetup, type Edition } from './api.ts';
 
 const EDITIONS: [Edition, string, string][] = [
   ['education', 'Education mode', 'Entries can be dated the 1st, 2nd or 31st only.'],
@@ -28,6 +28,13 @@ export function Settings({ edition, assistant, disabled, onSaved }: { edition: E
       {error && <p className="alert bad" role="alert">{error}</p>}
     </section>
     <Ai ai={assistant} disabled={disabled} onSaved={onSaved} />
+    {assistant.keysOnServer && (
+      <section className="settings">
+        <h2>Signed in</h2>
+        <p>This app is on a server, so it asks for a password. Signing out here does not sign out other devices; restarting the app does.</p>
+        <div className="row"><button type="button" onClick={() => void signOut()}>Sign out</button></div>
+      </section>
+    )}
   </>);
 }
 
@@ -52,11 +59,15 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
           </label>
         ))}
       </div>
-      {chosen?.saved && (
+      {chosen && ai.keysOnServer && (
+        <p className="hint">{chosen.saved ? `Your ${chosen.name} key is set on the server.` : `No ${chosen.name} key is set yet.`} On the server, the key is a file you put there
+          yourself: <code>data/server-key-{chosen.id}</code>, readable only by the app (<code>chmod 600</code>). It never goes through this page.</p>
+      )}
+      {chosen?.saved && !ai.keysOnServer && (
         <div className="row"><span>Your {chosen.name} key is saved.</span>
           <button type="button" disabled={disabled || busy} onClick={() => void send('assistant/key', { provider: chosen.id, key: null })}>Remove key</button></div>
       )}
-      {chosen && !chosen.saved && (
+      {chosen && !chosen.saved && !ai.keysOnServer && (
         <div className="field">
           <label htmlFor="ai-key">{chosen.name} API key</label>
           <div className="inline">
