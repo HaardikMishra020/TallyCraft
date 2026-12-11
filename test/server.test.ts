@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../server/app.ts';
 import { ServerKeyFile } from '../server/assistant/key.ts';
+import type { Reader } from '../server/assistant/reader.ts';
 import { loadConfig, secretsFrom } from '../server/config.ts';
 import { hashPassword, savePassword } from '../server/signin.ts';
 import { FakeTally } from './fake-tally.ts';
@@ -25,11 +26,14 @@ beforeEach(async () => {
 });
 afterEach(() => { app?.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+const keyCheckOnly = { check: async () => {} } as unknown as Reader;
+
 async function start(mode: 'local' | 'server', password = true, secrets?: ReturnType<typeof secretsFrom>) {
   if (password) savePassword(path.join(dir, 'sign-in'), await hashPassword(PASSWORD));
   app = createApp({ tallyPort: await tally.start(), appPort: 0, mode, publicHost: HOST }, {
     webDir: path.join(dir, 'web'), logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir,
     signInFile: path.join(dir, 'sign-in'), tallyTimeoutMs: 250, now: () => clock, secrets,
+    readers: { claude: keyCheckOnly, groq: keyCheckOnly }, // no AI provider is called in these tests
   });
   port = await app.listen();
 }
@@ -195,9 +199,27 @@ test('on the server the AI key is saved from Settings into a file only the app c
   }
   file.clear();
   assert.equal(await file.get(), 'gsk_from_hidden_setting');
-  assert.throws(() => file.clear(), /hidden setting/);
+  assert.throws(() => file.clear(), /server's settings \(the server settings\), so it cannot be removed here/);
   const removed = await call('POST', '/api/assistant/key', { headers: { cookie, 'x-app-token': token }, body: JSON.stringify({ provider: 'groq', key: null }) });
   assert.equal(removed.code, 200, removed.body);
+});
+
+test('a key from the server settings can be replaced in Settings, but not removed there', async () => {
+  await start('server', true, { passwordHash: undefined, keys: { groq: 'gsk_placeholder_from_the_server' } });
+  const { cookie, token } = await signedIn();
+  const headers = { cookie, 'x-app-token': token };
+  const groq = async () => JSON.parse((await call('GET', '/api/status', { headers })).body).assistant.providers.find((p: any) => p.id === 'groq');
+  assert.deepEqual([(await groq()).saved, (await groq()).fromSetting], [true, 'TALLY_CRAFT_GROQ_KEY']);
+  const remove = () => call('POST', '/api/assistant/key', { headers, body: JSON.stringify({ provider: 'groq', key: null }) });
+  const refused = await remove();
+  assert.equal(refused.code, 409);
+  assert.match(JSON.parse(refused.body).error, /TALLY_CRAFT_GROQ_KEY.*Save a new key here to replace it/);
+  const saved = await call('POST', '/api/assistant/key', { headers, body: JSON.stringify({ provider: 'groq', key: 'gsk_' + 'n'.repeat(40) }) });
+  assert.equal(saved.code, 200, saved.body);
+  assert.deepEqual([(await groq()).saved, (await groq()).fromSetting], [true, undefined], 'the key saved here is the one in use');
+  assert.equal(await new ServerKeyFile(path.join(dir, 'server-key-groq'), 'gsk_placeholder_from_the_server').get(), 'gsk_' + 'n'.repeat(40));
+  assert.equal((await remove()).code, 200, 'the key saved here can be removed');
+  assert.equal((await groq()).fromSetting, 'TALLY_CRAFT_GROQ_KEY', 'then the server setting is used again');
 });
 
 test('in a container, settings and secrets come from environment variables', async () => {

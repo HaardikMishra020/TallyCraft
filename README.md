@@ -63,7 +63,8 @@ On the server, in a container (the `Dockerfile` here, Node 26):
    Give `TALLY_CRAFT_PUBLIC_HOST` (the address without `https://`) when deploying. Serve it over HTTPS only.
 2. Password: on the first start the app's log shows a one-time setup code. Open the site, enter the code and choose the password there.
    (Or give a hash from `npm run set-password -- --print` as the hidden setting `TALLY_CRAFT_PASSWORD_HASH`.) Change it later in Settings.
-3. AI key: save it in Settings, as on the laptop. It is kept in `/data`, readable only by the app.
+3. AI key: save it in Settings, as on the laptop. It is kept in `/data`, readable only by the app. A key given as the server setting
+   `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY` is used until one is saved in Settings (**Replace key**); only the server can remove that setting.
 
 On your computer, Tally must answer on its port (9000 unless changed): in TallyPrime, **Exchange (Alt+Z) → Data Synchronisation**,
 set "TallyPrime acts as" to Both or Server, "Enable ODBC" to Yes and the port, then restart Tally. Then run a connector, in one of two ways.

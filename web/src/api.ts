@@ -21,7 +21,7 @@ export const isMaster = (m: Message): m is MasterMessage => m.type === 'Ledger' 
 export const isStock = (m: Message): m is StockMessage => (STOCK_TYPES as readonly string[]).includes(m.type);
 export type EntryDraft = DraftView<EntryMessage>;
 export type OpenCompany = Company;
-export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
+export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean; /** Server mode: the key in use comes from this server setting. */ fromSetting?: string }[] };
 export type Status = {
   tally: 'ready' | 'blocked' | 'closed' | 'offline' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
   /** Server mode: the connector on the user's computer. */

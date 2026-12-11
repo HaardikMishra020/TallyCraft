@@ -63,8 +63,9 @@ export function createApp(config: Config, o: Options) {
 
   const ids = Object.keys(PROVIDERS) as ProviderId[];
   const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
-  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`), o.secrets?.keys[id]) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
-  const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved })) });
+  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`), o.secrets?.keys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
+  const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved,
+    ...(keys[id] instanceof ServerKeyFile && keys[id].fromSetting ? { fromSetting: keys[id].setting } : {}) })) });
 
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
   async function assist(body: any) {

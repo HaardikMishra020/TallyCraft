@@ -46,10 +46,11 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [replacing, setReplacing] = useState(false);
   const chosen = ai.providers.find((p) => p.id === ai.provider);
   async function send(path: string, body: unknown) {
     setBusy(true); setError('');
-    try { await api(path, body); setKey(''); await onSaved(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
+    try { await api(path, body); setKey(''); setReplacing(false); await onSaved(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   }
   return (
     <form className="settings" onSubmit={(e: FormEvent) => { e.preventDefault(); if (chosen) void send('assistant/key', { provider: chosen.id, key }); }}>
@@ -58,21 +59,26 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
       <div className="choices" role="radiogroup" aria-labelledby="ai">
         {ai.providers.map((p) => (
           <label key={p.id} className="choice">
-            <input type="radio" name="provider" checked={p.id === ai.provider} disabled={disabled || busy} onChange={() => void send('settings', { provider: p.id })} />
+            <input type="radio" name="provider" checked={p.id === ai.provider} disabled={disabled || busy} onChange={() => { setReplacing(false); void send('settings', { provider: p.id }); }} />
             <span>{p.name}<small>{p.about}{p.saved && '. Key saved'}</small></span>
           </label>
         ))}
       </div>
-      {chosen?.saved && (
+      {chosen?.saved && !replacing && (<>
         <div className="row"><span>Your {chosen.name} key is saved.</span>
-          <button type="button" disabled={disabled || busy} onClick={() => void send('assistant/key', { provider: chosen.id, key: null })}>Remove key</button></div>
-      )}
-      {chosen && !chosen.saved && (
+          <button type="button" disabled={disabled || busy} onClick={() => { setError(''); setReplacing(true); }}>Replace key</button>
+          {!chosen.fromSetting && <button type="button" disabled={disabled || busy} onClick={() => void send('assistant/key', { provider: chosen.id, key: null })}>Remove key</button>}
+        </div>
+        {chosen.fromSetting && <p className="hint">This key is set in the server&rsquo;s settings (<code>{chosen.fromSetting}</code>). A key saved here replaces it.
+          To remove it completely, remove that setting on the server.</p>}
+      </>)}
+      {chosen && (!chosen.saved || replacing) && (
         <div className="field">
-          <label htmlFor="ai-key">{chosen.name} API key</label>
+          <label htmlFor="ai-key">{replacing ? `New ${chosen.name} API key` : `${chosen.name} API key`}</label>
           <div className="inline">
-            <input id="ai-key" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} aria-describedby="ai-key-hint" />
-            <button className="primary" disabled={disabled || busy || !key.trim()}>{busy ? 'Checking…' : 'Save key'}</button>
+            <input id="ai-key" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} aria-describedby="ai-key-hint" autoFocus={replacing} />
+            <button className="primary" disabled={disabled || busy || !key.trim()}>{busy ? 'Checking…' : replacing ? 'Save new key' : 'Save key'}</button>
+            {replacing && <button type="button" disabled={busy} onClick={() => { setReplacing(false); setKey(''); setError(''); }}>Cancel</button>}
           </div>
           <p className="hint" id="ai-key-hint">Create one at <a href={`https://${chosen.keyPage}`} target="_blank" rel="noreferrer">{chosen.keyPage}</a>. Its use counts on your {chosen.name} account. {ai.keysOnServer ? 'It is kept on the server, readable only by this app.' : 'Windows encrypts the key on this computer.'}</p>
         </div>

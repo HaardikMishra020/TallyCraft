@@ -47,10 +47,14 @@ export class KeyStore {
 export class ServerKeyFile {
   #file: string;
   #given: string | undefined;
+  /** The name of the server setting `given` came from, for messages. */
+  readonly setting: string;
   /** `given` comes from a hidden container setting, used while no key is saved. */
-  constructor(file: string, given?: string) { this.#file = file; this.#given = given || undefined; }
+  constructor(file: string, given?: string, setting = 'the server settings') { this.#file = file; this.#given = given || undefined; this.setting = setting; }
 
   get saved() { return !!this.#given || fs.existsSync(this.#file); }
+  /** The key in use comes from the server's settings, not from the page: it can be replaced here, but not removed. */
+  get fromSetting() { return !!this.#given && !fs.existsSync(this.#file); }
   get file() { return this.#file; }
 
   async get(): Promise<string | null> {
@@ -67,7 +71,7 @@ export class ServerKeyFile {
     fs.chmodSync(this.#file, 0o600);
   }
   clear() {
-    if (this.#given && !fs.existsSync(this.#file)) throw new KeyFileOpen('This key comes from a hidden setting on the server. Remove it there.');
+    if (this.fromSetting) throw new KeyFileOpen(`This key is set in the server's settings (${this.setting}), so it cannot be removed here. Save a new key here to replace it, or remove that setting on the server.`);
     fs.rmSync(this.#file, { force: true });
   }
 }
