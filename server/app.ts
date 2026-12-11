@@ -7,7 +7,7 @@ import path from 'node:path';
 import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
 import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
 import type { Config, Secrets } from './config.ts';
-import { SignIn, signInPage } from './signin.ts';
+import { SignIn, setupPage, signInPage } from './signin.ts';
 import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
 import { AiProblem, type Reader } from './assistant/reader.ts';
 import { copyOf, openVoucher, targetOf } from './changes.ts';
@@ -17,6 +17,7 @@ import { isDate, latestAllowed, type Edition } from './entries.ts';
 import { localToday, Posting, Refused, type Settings } from './posting.ts';
 import { CompanyUnavailable, TallyClient, type Company } from './tally/client.ts';
 import { BadReply } from './tally/reply.ts';
+import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 
@@ -43,7 +44,9 @@ export function createApp(config: Config, o: Options) {
   const token = randomBytes(32).toString('hex');
   const onServer = config.mode === 'server';
   const signIn = onServer ? new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), o.now, o.secrets?.passwordHash) : null;
-  const client = new TallyClient(new Transport(config.tallyPort, o.tallyTimeoutMs));
+  const relayed = (config.tally ?? (config.mode === 'server' ? 'connector' : 'direct')) === 'connector' || process.env.TALLY_CRAFT_VIA_CONNECTOR === '1';
+  const relay = relayed ? new Relay(path.join(o.keyDir, 'connector-pairing'), o.tallyTimeoutMs, o.now) : null;
+  const client = new TallyClient(relay ?? new Transport(config.tallyPort, o.tallyTimeoutMs));
   const log = new ApprovalLog(o.logFile);
   const saved = readSettings(o.settingsFile);
   const settings: Settings = { edition: saved.edition };
@@ -117,6 +120,7 @@ export function createApp(config: Config, o: Options) {
     try { companies = await client.companies(); } catch (e) { problem = (e as Error).message; }
     return {
       tally: problem ? (client.state === 'ready' ? 'error' : client.state) : 'ready', problem, edition: settings.edition, assistant: assistant(),
+      connector: relay ? { paired: relay.paired, online: relay.online } : null,
       companies,
       unconfirmed: posting.unconfirmed(),
       unresolved: log.unresolved().filter((e) => !posting.has(e.recordId)),
@@ -180,7 +184,6 @@ export function createApp(config: Config, o: Options) {
     if (method === 'POST' && a === 'assistant' && b === 'key') {
       if (!isProvider(body?.provider)) throw new Refused('Choose an AI provider.');
       const id: ProviderId = body.provider;
-      if (onServer) throw new KeyFileOpen(`On the server, the key is set there: the hidden setting TALLY_CRAFT_${id.toUpperCase()}_KEY, or the file data/server-key-${id}. It is never sent through this page.`);
       if (body.key === null) keys[id].clear();
       else {
         const key = typeof body.key === 'string' ? body.key.trim() : '';
@@ -191,6 +194,12 @@ export function createApp(config: Config, o: Options) {
       }
       status = null;
       return assistant();
+    }
+    if (method === 'POST' && a === 'connector' && b === 'pair' && relay) { status = null; return { code: relay.pair() }; }
+    if (method === 'POST' && a === 'password' && signIn) {
+      const done = await signIn.change(String(body?.current ?? ''), String(body?.password ?? ''), String(body?.again ?? ''));
+      if ('problem' in done) throw new Refused(done.problem);
+      return { cookie: done.session };
     }
     if (method === 'POST' && a === 'settings') {
       const { edition = settings.edition, provider: chosen = provider } = body ?? {};
@@ -222,20 +231,34 @@ export function createApp(config: Config, o: Options) {
     try {
       if (!hosts.has(req.headers.host ?? '')) return fail(403, 'Open this app from its own address.');
       const url = new URL(req.url ?? '/', 'http://localhost');
+      // The connector has no sign-in cookie: it proves itself with its pairing code.
+      if (relay && url.pathname.startsWith('/connector/') && await relay.handle(req, res, url.pathname, (n) => readText(req, n))) return;
       if (signIn) {
-        const page = (code: number, problem = '', headers: Record<string, string> = {}) => {
+        const page = (code: number, problem = '', headers: Record<string, string> = {}, html = signIn.needsSetup ? setupPage : signInPage) => {
           res.writeHead(code, {
             // same-origin, not no-referrer: with no-referrer the browser sends "Origin: null" with the form, and the check below refuses it.
             'content-type': TYPES['.html'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', ...headers,
             'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
           });
-          res.end(signInPage(problem));
+          res.end(html(problem));
         };
-        if (url.pathname === '/auth/sign-in' && req.method === 'POST') {
-          // A form posted from another site is refused; SameSite cookies and the page token cover everything else.
+        // A form posted from another site is refused; SameSite cookies and the page token cover everything else.
+        const foreign = () => {
           const origin = req.headers.origin;
           const site = req.headers['sec-fetch-site'];
-          if ((site && site !== 'same-origin') || (origin && origin !== `https://${config.publicHost}` && !hosts.has(origin.replace(/^https?:\/\//, '')))) return fail(403, 'Open this app from its own address.');
+          return (site && site !== 'same-origin') || (origin && origin !== `https://${config.publicHost}` && !hosts.has(origin.replace(/^https?:\/\//, '')));
+        };
+        if (url.pathname === '/auth/setup' && req.method === 'POST') {
+          if (foreign()) return fail(403, 'Open this app from its own address.');
+          const form = new URLSearchParams(await readText(req, 4_000));
+          const done = await signIn.setUp(form.get('code') ?? '', form.get('password') ?? '', form.get('again') ?? '');
+          if ('problem' in done) return page(signIn.needsSetup ? 400 : 409, done.problem);
+          res.writeHead(303, { location: '/', 'set-cookie': signIn.cookie(done.session), 'cache-control': 'no-store' });
+          return res.end();
+        }
+        if (url.pathname === '/auth/sign-in' && req.method === 'POST') {
+          if (foreign()) return fail(403, 'Open this app from its own address.');
+          if (signIn.needsSetup) return page(409, 'Choose a password first.');
           const password = new URLSearchParams(await readText(req, 4_000)).get('password') ?? '';
           const wait = signIn.lockedFor;
           if (wait) return page(429, `Too many wrong passwords. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`);
@@ -259,6 +282,10 @@ export function createApp(config: Config, o: Options) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
         const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req) : null);
+        if (signIn && result && typeof result === 'object' && 'cookie' in result) { // a new password: this device stays signed in
+          res.setHeader('set-cookie', signIn.cookie(String(result.cookie)));
+          return reply(200, '{}');
+        }
         return result === undefined ? fail(404, 'Not found') : reply(200, JSON.stringify(result));
       }
       if (req.method !== 'GET') return fail(405, 'Not allowed');
@@ -280,18 +307,29 @@ export function createApp(config: Config, o: Options) {
     }
   });
 
+  // `npm run test:connector` runs every test with Tally behind a connector in this same process.
+  let testConnector: { stop(): void } | null = null;
   return {
     token,
+    /** Only while no password is set (server mode): print it to the log, for the first-time setup page. */
+    setupCode: signIn?.setupCode ?? null,
     listen: () => new Promise<number>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(config.appPort, config.listenHost ?? '127.0.0.1', () => {
+      server.listen(config.appPort, config.listenHost ?? '127.0.0.1', async () => {
         const { port } = server.address() as { port: number };
         hosts.add(`localhost:${port}`).add(`127.0.0.1:${port}`);
         if (onServer) hosts.add(config.publicHost!);
+        if (relay && process.env.TALLY_CRAFT_VIA_CONNECTOR === '1') {
+          const { Connector } = await import('../connector/connector.ts');
+          const c = new Connector({ site: `http://127.0.0.1:${port}`, code: relay.pair(), tallyPort: config.tallyPort, tallyTimeoutMs: o.tallyTimeoutMs });
+          void c.run().catch((e) => console.error('test connector stopped:', e.message));
+          testConnector = c;
+          while (!relay.online) await new Promise((r) => setTimeout(r, 5));
+        }
         resolve(port);
       });
     }),
-    close: () => { server.closeAllConnections(); server.close(); },
+    close: () => { void testConnector?.stop(); server.closeAllConnections(); server.close(); },
   };
 }
 

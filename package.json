@@ -10,6 +10,8 @@
     "start": "node server/main.ts",
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
+    "test:connector": "node tools/test-connector.ts",
+    "connector": "node connector/main.ts",
     "practice": "node tools/practice.ts",
     "set-password": "node tools/set-password.ts"
   },

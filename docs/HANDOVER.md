@@ -39,6 +39,7 @@ server/app.ts          addresses, settings, security checks
 server/tally/client.ts     replies -> plain records
 server/tally/catalog.ts    the only place that builds requests
 server/tally/transport.ts  one request at a time, stops when Tally freezes
+server/tally/relay.ts      server mode: the same, through the connector on the user's computer (connector/)
    |  JSON over HTTP, port 9000
 TallyPrime
 ```
@@ -101,8 +102,9 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 
 ## What is left
 
-**In progress:** the server version with a connector on the laptop, `docs/CONNECTOR_PLAN.md`. Phase 1 (server mode: public address, sign-in,
-AI key in a server file) is done and tested on the pretend Tally. Next: phase 2, the practice version live on the dev server.
+**In progress:** the server version with a connector on the laptop, `docs/CONNECTOR_PLAN.md`. Phases 1 to 3 are done: server mode with sign-in
+and first-time setup, the practice version live on the dev server, and the relay (`server/tally/relay.ts`) with the connector (`connector/`).
+`npm run test:connector` runs every test with Tally behind the connector. Next: phase 4, the real Tally through the connector, test companies only.
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

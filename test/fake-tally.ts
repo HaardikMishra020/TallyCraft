@@ -112,7 +112,8 @@ export class FakeTally {
   /** The real log shows a refused date as blank (R10). The name after "Voucher -" is not the voucher's. */
   logDateRefusal(type: string, at = new Date()) { this.log(['Error Importing: Voucher - zbgahnd', 'Date:', `Voucher Type: ${type}`], 'Sync', at); }
 
-  start = () => new Promise<number>((r) => this.#server.listen(0, '127.0.0.1', () => r((this.#server.address() as any).port)));
+  port = 0;
+  start = () => new Promise<number>((r) => this.#server.listen(0, '127.0.0.1', () => r(this.port = (this.#server.address() as any).port)));
   stop() { this.#server.closeAllConnections(); this.#server.close(); }
 
   #handle(q: http.IncomingMessage, s: http.ServerResponse) {

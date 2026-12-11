@@ -57,10 +57,12 @@ const reader = {
 // A config.json can put the practice app in server mode too (phase 2 of docs/CONNECTOR_PLAN.md). Tally is always the pretend one.
 const root = path.resolve(import.meta.dirname, '..');
 process.on('uncaughtException', (e) => { console.error(e.message); process.exit(1); });
-const config = { ...loadConfig(root, { tallyPort, appPort: 4824 }), tallyPort };
-const appPort = await createApp(config, {
+const config = { ...loadConfig(root, { tallyPort, appPort: 4824 }), tallyPort, tally: 'direct' as const };
+const practice = createApp(config, {
   webDir, signInFile: path.join(config.dataDir!, 'sign-in'), secrets: secretsFrom(), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
-}).listen();
+});
+const appPort = await practice.listen();
+if (practice.setupCode) console.log(`First-time setup: open the site and enter this code to choose the password: ${practice.setupCode}`);
 
 http.createServer((req, res) => {
   const q = new URL(req.url ?? '/', 'http://localhost').searchParams;

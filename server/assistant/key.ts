@@ -41,27 +41,34 @@ export class KeyStore {
 }
 
 /**
- * Server mode: the key is a plain file that the person puts on the server themselves, readable only by the app's user.
- * The app never writes it, so the key never travels through the browser.
+ * Server mode: the key is a plain file on the server, readable only by the app's user. It is saved from Settings (over HTTPS, after
+ * signing in), or comes from a hidden setting. Windows encryption is not available there.
  */
 export class ServerKeyFile {
   #file: string;
   #given: string | undefined;
-  /** `given` comes from a hidden container setting, and wins over the file. */
+  /** `given` comes from a hidden container setting, used while no key is saved. */
   constructor(file: string, given?: string) { this.#file = file; this.#given = given || undefined; }
 
   get saved() { return !!this.#given || fs.existsSync(this.#file); }
   get file() { return this.#file; }
 
   async get(): Promise<string | null> {
-    if (this.#given) return this.#given;
-    if (!this.saved) return null;
+    if (!fs.existsSync(this.#file)) return this.#given ?? null;
     if (process.platform !== 'win32' && (fs.statSync(this.#file).mode & 0o077)) {
       throw new KeyFileOpen(`Other users on the server can read ${this.#file}. Run: chmod 600 ${this.#file}`);
     }
     return fs.readFileSync(this.#file, 'utf8').trim() || null;
   }
-  async set(): Promise<void> { throw new KeyFileOpen(`On the server, put the key in ${this.#file} yourself.`); }
-  clear() { throw new KeyFileOpen(`On the server, delete ${this.#file} yourself.`); }
+  /** The saved one wins over a hidden setting. */
+  async set(key: string): Promise<void> {
+    fs.mkdirSync(path.dirname(this.#file), { recursive: true });
+    fs.writeFileSync(this.#file, key, { mode: 0o600 });
+    fs.chmodSync(this.#file, 0o600);
+  }
+  clear() {
+    if (this.#given && !fs.existsSync(this.#file)) throw new KeyFileOpen('This key comes from a hidden setting on the server. Remove it there.');
+    fs.rmSync(this.#file, { force: true });
+  }
 }
 export class KeyFileOpen extends Error {}

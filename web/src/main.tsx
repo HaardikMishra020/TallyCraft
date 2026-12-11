@@ -42,7 +42,7 @@ const typeIn = (p: Page) => (p.startsWith('voucher/') ? p.slice(8) : '');
 const ledgerIn = (p: Page) => (p.startsWith('statement/') ? p.slice(10) : '');
 const reportIn = (p: Page) => (p.startsWith('report/') ? p.slice(7) : '');
 const titleOf = (p: Page) => typeIn(p) || (reportIn(p) ? reportTitle(reportIn(p)) : PAGES[p as Named]);
-const STATUS = { ready: 'Connected to Tally', blocked: 'Tally is not replying', closed: 'Tally is closed', error: 'Problem with Tally', app: 'Service stopped' };
+const STATUS = { ready: 'Connected to Tally', blocked: 'Tally is not replying', closed: 'Tally is closed', offline: 'Your computer is offline', error: 'Problem with Tally', app: 'Service stopped' };
 const hashPage = (): Page => {
   const h = location.hash.slice(1);
   try { if (h.startsWith('voucher/')) return `voucher/${decodeURIComponent(h.slice(8))}`; } catch { /* not one of ours */ }
@@ -208,7 +208,7 @@ function App() {
         ))}
 
         {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => cardDraft(c)?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
-        {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} disabled={status.tally === 'app'} onSaved={refresh} />}
+        {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
         {page !== 'activity' && page !== 'settings' && page !== 'companies' && !company && ready && (
           <div className="empty">

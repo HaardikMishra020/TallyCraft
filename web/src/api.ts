@@ -23,7 +23,9 @@ export type EntryDraft = DraftView<EntryMessage>;
 export type OpenCompany = Company;
 export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean }[] };
 export type Status = {
-  tally: 'ready' | 'blocked' | 'closed' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
+  tally: 'ready' | 'blocked' | 'closed' | 'offline' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
+  /** Server mode: the connector on the user's computer. */
+  connector?: { paired: boolean; online: boolean } | null;
   companies: OpenCompany[]; unconfirmed: DraftView[]; unresolved: LogEntry[];
 };
 

@@ -67,11 +67,51 @@ test('without config the app is as before: no sign-in, and only its own address'
   assert.equal((await call('POST', '/auth/sign-in', { host: `127.0.0.1:${port}` })).code, 405, 'there is no sign-in to use');
 });
 
-test('server mode does not start without a password', async () => {
-  await assert.rejects(start('server', false), /npm run set-password/);
+test('settings are checked when the app starts', async () => {
   assert.throws(() => loadConfig(writeConfig({ mode: 'server' }), { tallyPort: 9000, appPort: 4820 }), /publicHost/);
   assert.equal(loadConfig(writeConfig({ mode: 'server', publicHost: HOST }), { tallyPort: 9000, appPort: 4820 }).publicHost, HOST);
 });
+
+test('without a password the app starts in first-time setup: only the setup page works, once, with the code from the log', async () => {
+  await start('server', false);
+  const code = app!.setupCode!;
+  assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  const page = await call('GET', '/');
+  assert.match(page.body, /Choose the password for this site/);
+  assert.equal((await call('GET', '/api/status')).code, 401);
+  assert.equal((await signIn('anything at all here')).code, 409);
+  const setUp = (form: Record<string, string>, headers: Record<string, string> = {}) => call('POST', '/auth/setup', {
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `https://${HOST}`, ...headers }, body: new URLSearchParams(form).toString(),
+  });
+  assert.equal((await setUp({ code, password: PASSWORD, again: PASSWORD }, { origin: 'https://evil.example' })).code, 403);
+  const wrong = await setUp({ code: 'AAAA-BBBB-CCCC', password: PASSWORD, again: PASSWORD });
+  assert.deepEqual([wrong.code, /setup code is not right/.test(wrong.body)], [400, true]);
+  assert.match((await setUp({ code, password: 'short', again: 'short' })).body, /at least 12/);
+  assert.match((await setUp({ code, password: PASSWORD, again: PASSWORD + 'x' })).body, /not the same/);
+  const done = await setUp({ code: code.toLowerCase(), password: PASSWORD, again: PASSWORD });
+  assert.equal(done.code, 303);
+  assert.match(String(done.headers['set-cookie']), /HttpOnly; Secure; SameSite=Strict/);
+  assert.match(fs.readFileSync(path.join(dir, 'sign-in'), 'utf8'), /^scrypt:/);
+  assert.equal((await setUp({ code, password: 'another password 1', again: 'another password 1' })).code, 409, 'the code works once');
+  assert.equal((await signIn(PASSWORD)).code, 303);
+});
+
+test('the password can be changed in Settings; other devices are signed out, and it wins over the hidden setting', async () => {
+  await start('server', false, { passwordHash: await hashPassword(PASSWORD), keys: {} });
+  const phone = await signedIn();
+  const laptop = await signedIn();
+  const change = (s: typeof phone, body: object) => call('POST', '/api/password', { headers: { cookie: s.cookie, 'x-app-token': s.token }, body: JSON.stringify(body) });
+  const bad = await change(laptop, { current: 'not it at all', password: 'a new password 22', again: 'a new password 22' });
+  assert.deepEqual([bad.code, JSON.parse(bad.body).error], [409, 'Your current password is not right.']);
+  const ok = await change(laptop, { current: PASSWORD, password: 'a new password 22', again: 'a new password 22' });
+  assert.equal(ok.code, 200);
+  const cookie = cookieOf(ok);
+  assert.equal((await call('GET', '/api/settings', { headers: { cookie, 'x-app-token': laptop.token } })).code !== 401, true, 'this device stays in');
+  assert.equal((await call('GET', '/api/settings', { headers: { cookie: phone.cookie, 'x-app-token': phone.token } })).code, 401, 'the phone has to sign in again');
+  assert.equal((await signIn(PASSWORD)).code, 401);
+  assert.equal((await signIn('a new password 22')).code, 303);
+});
+
 function writeConfig(c: object) {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
   return dir;
@@ -141,21 +181,23 @@ test('a session ends after 7 days, or on signing out', async () => {
   assert.equal(await ok(b), false);
 });
 
-test('on the server the AI key is a file put there by hand; the page cannot send or remove one', async () => {
+test('on the server the AI key is saved from Settings into a file only the app can read', async () => {
   await start('server');
   const { cookie, token } = await signedIn();
-  const send = await call('POST', '/api/assistant/key', { headers: { cookie, 'x-app-token': token }, body: JSON.stringify({ provider: 'groq', key: 'gsk_' + 'x'.repeat(40) }) });
-  assert.equal(send.code, 409);
-  assert.match(JSON.parse(send.body).error, /data\/server-key-groq/);
-  assert.equal(fs.existsSync(path.join(dir, 'server-key-groq')), false);
-  const file = new ServerKeyFile(path.join(dir, 'server-key-groq'));
-  assert.equal(await file.get(), null);
-  fs.writeFileSync(file.file, 'gsk_secret\n', { mode: 0o600 });
-  assert.equal(await file.get(), 'gsk_secret');
+  const file = new ServerKeyFile(path.join(dir, 'server-key-groq'), 'gsk_from_hidden_setting');
+  assert.equal(await file.get(), 'gsk_from_hidden_setting', 'the hidden setting is used while none is saved');
+  await file.set('gsk_saved');
+  assert.equal(await file.get(), 'gsk_saved');
   if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file.file).mode & 0o777, 0o600);
     fs.chmodSync(file.file, 0o644);
     await assert.rejects(file.get(), /chmod 600/);
   }
+  file.clear();
+  assert.equal(await file.get(), 'gsk_from_hidden_setting');
+  assert.throws(() => file.clear(), /hidden setting/);
+  const removed = await call('POST', '/api/assistant/key', { headers: { cookie, 'x-app-token': token }, body: JSON.stringify({ provider: 'groq', key: null }) });
+  assert.equal(removed.code, 200, removed.body);
 });
 
 test('in a container, settings and secrets come from environment variables', async () => {

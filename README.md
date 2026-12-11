@@ -54,22 +54,25 @@ If Tally or the app use other ports, copy `config.example.json` to `config.json`
 
 ### On a server (experimental)
 
-Server mode puts the app at a public address behind a password. It does not reach a real Tally yet; that needs the laptop connector
-(`docs/CONNECTOR_PLAN.md`, phase 3). Until then it runs on the pretend Tally with `npm run practice`.
+Server mode puts the app at a public address behind a password. Tally stays on your computer: **Tally Craft Connector** runs there,
+connects out to the site, and passes the site's requests to Tally. Nothing on your computer is opened to the internet. See `docs/CONNECTOR_PLAN.md`.
 
-In a container (the `Dockerfile` here, Node 26):
+On the server, in a container (the `Dockerfile` here, Node 26):
 
 1. Settings are environment variables. The Dockerfile sets server mode, port 4820, `0.0.0.0` and `/data` for the data folder.
-   Give `TALLY_CRAFT_PUBLIC_HOST` (the address without `https://`) when deploying.
-2. Password: on your own computer run `npm run set-password -- --print`, and give the printed hash (not the password) as the hidden setting
-   `TALLY_CRAFT_PASSWORD_HASH`. The app does not start in server mode without one.
-3. AI key, if wanted: the hidden setting `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY`. It is never typed into the page.
-   The practice app's AI is a stand-in that knows two sentences; any 20 letters work as its key.
-4. Serve it over HTTPS only. The sign-in cookie is marked Secure.
+   Give `TALLY_CRAFT_PUBLIC_HOST` (the address without `https://`) when deploying. Serve it over HTTPS only.
+2. Password: on the first start the app's log shows a one-time setup code. Open the site, enter the code and choose the password there.
+   (Or give a hash from `npm run set-password -- --print` as the hidden setting `TALLY_CRAFT_PASSWORD_HASH`.) Change it later in Settings.
+3. AI key: save it in Settings, as on the laptop. It is kept in `/data`, readable only by the app.
 
-Without a container: the same settings can go in `config.json` (`mode`, `publicHost`, `listenHost`, `dataDir`), the password via
-`npm run set-password` where the app runs, and the key in `data/server-key-groq` with `chmod 600`.
+On your computer, in this folder, with Tally open:
 
+1. In the site's Settings, under **Your computer**, press **Pair a computer**. A pairing code is shown once.
+2. Run `npm run connector -- pair`, give the site's address and paste the code there (never in a chat).
+3. Run `npm run connector` and keep that window open. The site shows "Your computer is offline" whenever it is not running.
+   `npm run connector -- --pretend` uses a pretend Tally instead, to try the site safely.
+
+Use either the site or the app on this computer for real work, not both: each keeps its own approval log, which editing vouchers needs (R30).
 Restarting the app signs everyone out. After 8 wrong passwords in 15 minutes, sign-in waits 15 minutes.
 
 ## What stays on your computer
@@ -81,6 +84,7 @@ The `data` folder is not in git, so back them up yourself.
 | `data/approvals.jsonl` | Who approved what and when, and the result. No parties, amounts or narrations |
 | `data/settings.json` | Tally version and AI provider |
 | `data/ai-key-…` | Your AI key, encrypted. It does not work for another Windows user or computer |
+| `data/connector.json` | Only with the connector: the site's address and the pairing code. Pair again from the site's Settings if it is lost |
 
 The app answers only on this computer. The AI provider receives only the words you type and today's date, never ledgers, bills or balances.
 

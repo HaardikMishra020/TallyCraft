@@ -12,6 +12,8 @@ export type Config = {
   publicHost?: string;
   /** Where to listen. Keep 127.0.0.1 when a proxy on the same machine serves the site; 0.0.0.0 in a container. */
   listenHost?: string;
+  /** How Tally is reached: on this computer, or through the connector on the user's computer. Default: the connector in server mode. */
+  tally?: 'direct' | 'connector';
   /** Approval log, settings, keys and the sign-in file. Default: the project's data folder. */
   dataDir?: string;
 };

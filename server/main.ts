@@ -13,8 +13,10 @@ if (!fs.existsSync(path.join(webDir, 'index.html'))) {
   console.error('Build the interface first: npm run build');
   process.exit(1);
 }
-const port = await createApp(config, {
+const app = createApp(config, {
   webDir, logFile: path.join(config.dataDir!, 'approvals.jsonl'), settingsFile: path.join(config.dataDir!, 'settings.json'),
   keyDir: config.dataDir!, secrets: secretsFrom(),
-}).listen();
+});
+const port = await app.listen();
+if (app.setupCode) console.log(`First-time setup: open the site and enter this code to choose the password: ${app.setupCode}`);
 console.log(config.mode === 'server' ? `Tally Craft is running for https://${config.publicHost} (port ${port}, sign-in on)` : `Tally Craft is running at http://localhost:${port}`);

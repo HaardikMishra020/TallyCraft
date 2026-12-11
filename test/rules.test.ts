@@ -208,7 +208,7 @@ test('R7 the saved voucher is found even when someone else is working in Tally',
 });
 
 test('R14 R15 the catalogue holds only what was tried', () => {
-  assert.deepEqual(Object.keys(catalog).sort(), ['BASES', 'REPORTS', 'STOCK_TYPES', 'changeLedger', 'companies', 'createMaster', 'createStock', 'eventLog', 'godowns', 'groups', 'isFromCatalog',
+  assert.deepEqual(Object.keys(catalog).sort(), ['BASES', 'REPORTS', 'STOCK_TYPES', 'changeLedger', 'companies', 'createMaster', 'createStock', 'eventLog', 'fromRelay', 'godowns', 'groups', 'isFromCatalog',
     'isStockReport', 'ledgers', 'openBills', 'partySign', 'removeVoucher', 'report', 'rupees', 'stockCategories', 'stockGroups', 'stockItems', 'units', 'voucherById', 'voucherTypes',
     'vouchersBetween', 'vouchersChangedSince', 'writeEntry', 'writeVoucher']);
   const m = { type: 'Payment', date: '20260501', party: 'P', account: 'A', paise: 1, narration: '', neftReference: null, bills: [] } as const;

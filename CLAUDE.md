@@ -27,5 +27,7 @@ turned out wrong, some of which froze Tally.
 - Every open company can be posted to. The approval screen must always name the company. When testing on the real Tally, use only companies the user says are for testing.
 - The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.
 - If Tally behaves differently from `test/fake-tally.ts`, fix the fake first, then the code.
+- Server mode reaches Tally only through the connector (`server/tally/relay.ts`, `connector/`). The connector accepts only what `fromRelay` in
+  `catalog.ts` recognises, and never sends one request twice. A new request in the catalogue must pass `fromRelay` too: run `npm run test:connector`.
 
 Run `npm run check` and `npm test` after changes. `npm run build` then `npm start` runs the app. `npm run practice` runs it on a pretend Tally: use that for screens.

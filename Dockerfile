@@ -14,5 +14,5 @@ ENV NODE_ENV=production \
     TALLY_CRAFT_PORT=4820 \
     TALLY_CRAFT_DATA=/data
 EXPOSE 4820
-# For now the pretend Tally (phase 2 of docs/CONNECTOR_PLAN.md). The real app is `node server/main.ts`, once the connector exists.
-CMD ["node", "tools/practice.ts"]
+# The real app. It reaches Tally through Tally Craft Connector on your computer (npm run connector there). For the pretend Tally use tools/practice.ts.
+CMD ["node", "server/main.ts"]

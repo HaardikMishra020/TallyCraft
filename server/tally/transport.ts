@@ -2,7 +2,10 @@
 import http from 'node:http';
 import { isFromCatalog, type TallyRequest } from './catalog.ts';
 
-export type TallyState = 'ready' | 'blocked' | 'closed';
+/** 'offline' only in server mode: the user's computer, where Tally is, is not connected (relay.ts). */
+export type TallyState = 'ready' | 'blocked' | 'closed' | 'offline';
+/** The way to Tally: straight to it on this computer (Transport), or through the connector (Relay). */
+export type TallyLink = { readonly state: TallyState; send(request: TallyRequest): Promise<any> };
 
 /** Nothing was sent. Safe to try again later. */
 export class NotSent extends Error {}

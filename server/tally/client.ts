@@ -1,7 +1,7 @@
 // Turns Tally's replies into plain records, always for a confirmed company (R3, R9, R12).
 import * as catalog from './catalog.ts';
 import { BadReply, int, list, paise, rows, text, val } from './reply.ts';
-import type { Transport } from './transport.ts';
+import type { TallyLink } from './transport.ts';
 
 export type Company = { guid: string; name: string; booksFrom: string; masters: number; vouchers: number; gst: boolean };
 export type Ledger = {
@@ -71,10 +71,10 @@ const orNull = <T>(f: () => T): T | null => {
 };
 
 export class TallyClient {
-  #t: Transport;
+  #t: TallyLink;
   #cache = new Map<string, { counters: string; value: Promise<any> }>();
 
-  constructor(transport: Transport) { this.#t = transport; }
+  constructor(transport: TallyLink) { this.#t = transport; }
 
   get state() { return this.#t.state; }
   send(r: catalog.TallyRequest) { return this.#t.send(r); }

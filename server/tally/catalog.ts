@@ -304,3 +304,67 @@ export function createStock(company: string, m: StockMessage) {
     tallymessage: [{ metadata: { type: m.type, action: 'Create', name: m.name }, name: m.name, ...fields }],
   });
 }
+
+/**
+ * The laptop connector receives requests from the server as plain JSON. This accepts one only if this catalogue could have built it,
+ * so a server that was taken over still cannot send Tally anything else (docs/CONNECTOR_PLAN.md).
+ * Reads must be exactly what a function above makes. Writes carry the user's entries, so their outline is checked instead: the import,
+ * the variables, one record of a type the app writes, and nothing beside it.
+ */
+export function fromRelay(raw: unknown): TallyRequest | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { kind, headers, body } = raw as Record<string, unknown>;
+  if (typeof body !== 'string' || !headers || typeof headers !== 'object') return null;
+  const h = headers as Record<string, unknown>;
+  if (Object.keys(h).sort().join() !== 'id,tallyrequest,type,version' || h.version !== '1' || typeof h.id !== 'string') return null;
+  let b: any;
+  try { b = JSON.parse(body); } catch { return null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  const vars = Array.isArray(b.static_variables) ? b.static_variables as { name: unknown; value: unknown }[] : [];
+  const v = (name: string) => { const x = vars.find((y) => y?.name === name)?.value; return typeof x === 'string' ? x : null; };
+  const company = v('svCurrentCompany');
+  const same = (r: TallyRequest) => (r.kind === kind && r.body === body && JSON.stringify(r.headers) === JSON.stringify(headers) ? r : null);
+  const attempt = (make: () => TallyRequest) => { try { return same(make()); } catch { return null; } };
+
+  if (h.tallyrequest === 'export' && h.type === 'collection') {
+    const type = /^TallyWeb(\w+)$/.exec(h.id)?.[1];
+    if (type === 'Company') return attempt(companies);
+    const plain: Record<string, (c: string) => TallyRequest> = { Group: groups, Ledger: ledgers, VoucherType: voucherTypes, StockItem: stockItems, Unit: units,
+      StockGroup: stockGroups, StockCategory: stockCategories, Godown: godowns };
+    if (company === null || !type) return null;
+    if (plain[type]) return attempt(() => plain[type](company));
+    if (type !== 'Voucher') return null;
+    const filter = (b.tdlmessage?.[0]?.definitions?.[1]?.value ?? '') as string;
+    const day = (d: string, m: string, y: string) => `${y}${m}${d}`;
+    let m = /^\$Date >= \(\$\$Date:"(\d{2})-(\d{2})-(\d{4})"\) AND \$Date <= \(\$\$Date:"(\d{2})-(\d{2})-(\d{4})"\)$/.exec(filter);
+    if (m) return attempt(() => vouchersBetween(company, day(m![1], m![2], m![3]), day(m![4], m![5], m![6])));
+    if ((m = /^\$AlterID > (\d+)$/.exec(filter))) return attempt(() => vouchersChangedSince(company, Number(m![1])));
+    if ((m = /^\$MasterID = (\d+)$/.exec(filter))) return attempt(() => voucherById(company, Number(m![1])));
+    return null;
+  }
+  if (h.tallyrequest === 'export' && h.type === 'data' && company !== null) {
+    const from = v('svFromDate') ?? '', to = v('svToDate') ?? '';
+    if (h.id === 'Bills Receivable' || h.id === 'Bills Payable') return attempt(() => openBills(company, h.id === 'Bills Receivable' ? 'Receipt' : 'Payment', from, to));
+    if (h.id === 'Event Log') return attempt(() => eventLog(company, from));
+    if ((REPORTS as readonly string[]).includes(h.id)) {
+      const name = h.id as ReportName;
+      return attempt(() => report(company, name, from, to, (GROUP_VARIABLE[name] && v(GROUP_VARIABLE[name]!.name)) || null));
+    }
+    return null;
+  }
+  if (h.tallyrequest === 'import' && h.type === 'data' && kind === 'write' && company !== null) {
+    const shapes: Record<string, { format: string; types: Record<string, string[]> }> = {
+      Vouchers: { format: 'svVchImportFormat', types: { Voucher: ['Create', 'Alter', 'Cancel', 'Delete'] } },
+      'All Masters': { format: 'svMstImportFormat', types: { Ledger: ['Create', 'Alter'], Group: ['Create'], ...Object.fromEntries(STOCK_TYPES.map((t) => [t, ['Create']])) } },
+    };
+    const shape = shapes[h.id];
+    if (!shape || Object.keys(b).sort().join() !== 'static_variables,tallymessage') return null;
+    if (JSON.stringify(b.static_variables) !== JSON.stringify(variables(shape.format, company))) return null;
+    const msg = b.tallymessage;
+    if (!Array.isArray(msg) || msg.length !== 1 || !msg[0] || typeof msg[0] !== 'object') return null;
+    const meta = msg[0].metadata;
+    if (!meta || !shape.types[meta.type]?.includes(meta.action)) return null;
+    return issue('write', { tallyrequest: 'import', type: 'data', id: h.id }, b);
+  }
+  return null;
+}

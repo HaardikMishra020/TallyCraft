@@ -1,6 +1,9 @@
 # Plan: Tally Craft on the dev server, with a connector on the laptop
 
-Status: phase 1 done on 11 Dec 2026 (`server/config.ts`, `server/signin.ts`, `ServerKeyFile`, `test/server.test.ts`). Phases 2 to 5 not started.
+Status, 11 Dec 2026: phases 1 to 3 done. Phase 1: `server/config.ts`, `server/signin.ts`, `ServerKeyFile`, `test/server.test.ts`. Phase 2: live on the dev
+server with the practice app. Phase 3: `server/tally/relay.ts`, `connector/`, `fromRelay` in `catalog.ts`, `test/connector.test.ts`, `npm run test:connector`.
+Changed from the plan: the password and AI key are set on the site (first-time setup code from the log, then Settings), not in files by hand;
+the connector says goodbye on Ctrl+C so the site shows "offline" at once, and a killed one shows within 10 seconds. Phases 4 and 5 not started.
 
 ## Goal
 
