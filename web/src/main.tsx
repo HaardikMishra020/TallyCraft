@@ -23,7 +23,7 @@ import { Settings } from './Settings.tsx';
 import { Inventory, keepStockDraft, STOCK_PAGES, stockPage, StockForm, stockTitle } from './Stock.tsx';
 import { pageOf, TYPE_KEYS, Types } from './Types.tsx';
 import { Voucher } from './Voucher.tsx';
-import { blank, blankMaster, blankVoucher, finished, sameForm, today, useWork, type ChangeWork, type Form, type MasterSlot, type VoucherSlot, type Work } from './work.ts';
+import { blank, blankMaster, blankVoucher, cardDraft, finished, sameForm, today, useWork, type ChangeWork, type Form, type MasterSlot, type VoucherSlot, type Work } from './work.ts';
 import './styles.css';
 
 const PAGES = {
@@ -116,6 +116,8 @@ function App() {
     // It may belong to another company than the one on screen.
     setGuid(d.companyGuid);
     const m = d.message;
+    const card = work(d.companyGuid).cards.find((c) => cardDraft(c)?.id === d.id);
+    if (card) { update(d.companyGuid, (w) => ({ ...w, open: card.key })); open('write'); return; }
     if (d.action !== 'create') {
       const about = { subject: d.subject, target: null, from: isMaster(m) ? 'ledgers' : 'vouchers', draft: d, ...(d.action === 'edit' ? { form: null } : {}) }; // a removal has no form
       update(d.companyGuid, (w) => (w.change?.draft?.id === d.id ? w : { ...w, change: { ...about, type: m.type, ...(m.type === 'Voucher' ? { typeName: m.typeName } : {}) } as ChangeWork }));
@@ -126,8 +128,6 @@ function App() {
     if (isMaster(m)) { ofMaster(m.type, (x) => ({ ...x, draft: { ...d, message: m } }), d.companyGuid); open(m.type === 'Ledger' ? 'ledger' : 'group'); return; }
     if (m.type === 'Voucher') { ofVoucher(m.typeName, (x) => ({ ...x, draft: { ...d, message: m } }), d.companyGuid); open(`voucher/${m.typeName}`); return; }
     if (!('account' in m)) return;
-    const card = work(d.companyGuid).cards.find((c) => c.draft?.id === d.id);
-    if (card) { update(d.companyGuid, (w) => ({ ...w, open: card.key })); open('write'); return; }
     manual(m.type, (x) => ({ ...x, draft: { ...d, message: m } }), d.companyGuid);
     open(m.type === 'Receipt' ? 'receipt' : 'payment');
   };
@@ -142,7 +142,7 @@ function App() {
   const isFrom = (f: Form, d: EntryDraft) => toPaise(f.amount) === d.message.paise && ledgers?.find((l) => l.guid === f.partyGuid)?.name === d.message.party;
   const startChange = (change: ChangeWork) => { update(guid, (w) => ({ ...w, change })); open('change'); };
   const leaveChange = () => { location.hash = mine.change?.from ?? 'vouchers'; update(guid, (w) => ({ ...w, change: null })); };
-  const shownDraft = page === 'change' ? mine.change?.draft?.id : page === 'write' ? mine.cards.find((c) => c.key === mine.open)?.draft?.id : type ? mine.forms[type].draft?.id : master ? mine.masters[master].draft?.id : slot?.draft?.id;
+  const shownDraft = page === 'change' ? mine.change?.draft?.id : page === 'write' ? (() => { const c = mine.cards.find((x) => x.key === mine.open); return c && cardDraft(c)?.id; })() : type ? mine.forms[type].draft?.id : master ? mine.masters[master].draft?.id : slot?.draft?.id;
   const places: Place[] = [
     ...(setup?.types ?? []).filter((t) => !typeProblem(t)).map((t) => ({ name: `New ${nounOf(t.name)}`, kind: 'Voucher', key: t.own ? undefined : TYPE_KEYS[t.base], go: () => { location.hash = pageOf(t); } })),
     { name: 'New ledger', kind: 'Ledgers', key: 'Alt C', go: () => open('ledger') }, { name: 'New group', kind: 'Ledgers', go: () => open('group') },
@@ -207,7 +207,7 @@ function App() {
           </p>
         ))}
 
-        {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => c.draft?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
+        {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => cardDraft(c)?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
         {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} disabled={status.tally === 'app'} onSaved={refresh} />}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
         {page !== 'activity' && page !== 'settings' && page !== 'companies' && !company && ready && (
@@ -231,7 +231,7 @@ function App() {
         {company && (
           <div hidden={page !== 'write'}>
             <Assistant key={company.guid} company={company} edition={status.edition} offline={!ready} ai={status.assistant} visible={page === 'write' && !dialog}
-              ledgers={ledgers} ledgerError={ledgerError} work={mine} update={(f) => update(company.guid, f)} onPosted={refresh} />
+              ledgers={ledgers} ledgerError={ledgerError} setup={setup} setupError={setupError} work={mine} update={(f) => update(company.guid, f)} onPosted={refresh} />
           </div>
         )}
         {company && (page === 'types' || master || typeIn(page)) && (!setup || (typeIn(page) && !closed && !ledgers)

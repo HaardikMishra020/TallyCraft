@@ -193,7 +193,8 @@ export class FakeTally {
     const { metadata, ...m } = body.tallymessage[0];
     if (metadata.type === 'Ledger' || metadata.type === 'Group') return this.#master(c, metadata, m, r, fault) ? done : null;
     if (STOCK.includes(metadata.type)) return this.#stock(c, metadata, m, r, fault) ? done : null;
-    const target = metadata.action === 'Create' ? undefined : c?.saved.find((v) => v.guid === m.guid && v.guid === metadata.remoteid);
+    // R30: a change finds a voucher by the ID it was made with. One made in Tally has its GUID as that ID; one made by import keeps ours, which is never shown.
+    const target = metadata.action === 'Create' ? undefined : c?.saved.find((v) => v.guid === m.guid && (v.remote || v.guid) === metadata.remoteid);
     if (metadata.action === 'Cancel' || metadata.action === 'Delete') return this.#remove(c, metadata.action, target, r, fault) ? done : null;
     const badDay = !this.licensed && ![1, 2, 31].includes(Number(m.date?.slice(6)));
     if (target && badDay) m.date = target.body.date; // R21: the rest is saved, with the old date

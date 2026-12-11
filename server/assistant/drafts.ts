@@ -2,16 +2,20 @@
 // and ledgers and bills are matched here, on this computer. Anything uncertain stays empty for the user to settle.
 import { allowedOn, isDate, latestAllowed, parseAmount, type Edition, type EntryInput } from '../entries.ts';
 import type { EntryType } from '../tally/catalog.ts';
-import type { Bill, Ledger } from '../tally/client.ts';
+import type { Bill, Inventory, Ledger, Setup, Voucher } from '../tally/client.ts';
+import { draftChange, draftMaster, draftVoucher, MASTER_KINDS, type FormTask } from './forms.ts';
 
 export type Field = 'party' | 'account' | 'amount' | 'date' | 'neftReference' | 'bills' | 'narration';
 export type Note = { from: 'words' | 'suggested' | 'missing'; text: string; choices?: { guid: string; name: string }[]; /** Bills the user named. */ said?: string[] };
 export type Task = { quote: string } & (
   | { type: EntryType; values: Omit<EntryInput, 'type' | 'companyGuid'>; notes: Partial<Record<Field, Note>>; remarks: string[] }
+  | FormTask
   | { type: null; reason: string });
 export type Books = {
   edition: Edition; today: string; ledgers: Ledger[];
   openBills: (type: EntryType, date: string) => Promise<Bill[]>;
+  /** Read only when a task needs them. */
+  setup: () => Promise<Setup>; inventory: () => Promise<Inventory>; vouchers: (from: string, to: string) => Promise<Voucher[]>;
 };
 
 export const MAX_TASKS = 10;
@@ -71,19 +75,20 @@ function nearly(a: string, b: string) {
   return x.slice(1) === y.slice(1) || x === y.slice(1) || x.slice(1) === y || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
 
-/** Ledgers that fit a name, best kind of fit only. More than one means the user must choose. */
-export function matchLedgers(name: string, ledgers: Ledger[]): { found: Ledger[]; sure: boolean } {
+/** Records that fit a name, best kind of fit only. More than one means the user must choose. */
+export function matchNames<T extends { name: string; names?: string[] }>(name: string, all: T[], aliases = true): { found: T[]; sure: boolean } {
   const want = tokens(name);
   if (!want.length) return { found: [], sure: false };
-  const fits = (same: (a: string, b: string) => boolean) => ledgers.filter((l) => {
-    const have = tokens(l.name);
+  const fits = (same: (a: string, b: string) => boolean) => all.filter((l) => [l.name, ...(aliases ? l.names ?? [] : [])].some((n) => {
+    const have = tokens(n);
     return want.every((w) => have.some((h) => same(w, h)));
-  });
+  }));
   const whole = fits((w, h) => w === h);
   if (whole.length) return { found: whole, sure: whole.length === 1 };
   const part = fits((w, h) => w === h || (w.length >= 3 && h.startsWith(w)));
   return { found: part.length ? part : fits((w, h) => w === h || nearly(w, h)), sure: false };
 }
+export const matchLedgers = (name: string, ledgers: Ledger[]) => matchNames(name, ledgers, false);
 
 const refParts = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((p) => p.replace(/^0+(?=.)/, ''));
 
@@ -107,8 +112,13 @@ async function draftTask(t: any, words: string, books: Books): Promise<Task> {
   /** What the AI says the user wrote, or nothing if they did not. */
   const said = (x: unknown) => { const s = str(x); return wrote(words, s) ? s : ''; };
   const quote = wrote(words, str(t?.quote, 2000)) ? str(t.quote, 2000) : '';
+  if (MASTER_KINDS[t?.kind]) return { quote, ...await draftMaster(t, words, books, MASTER_KINDS[t.kind]) };
+  if (t?.kind === 'voucher' || t?.kind === 'edit' || t?.kind === 'cancel' || t?.kind === 'delete') {
+    const r = t.kind === 'voucher' ? await draftVoucher(t, words, books) : await draftChange(t, words, books, t.kind === 'edit' ? 'edit' : t.kind === 'cancel' ? 'Cancel' : 'Delete');
+    return 'reason' in r ? { quote, type: null, reason: r.reason } : { quote, ...r };
+  }
   if (t?.kind !== 'receipt' && t?.kind !== 'payment') {
-    return { quote, type: null, reason: t?.kind === 'unclear' ? 'It is not clear whether money came in or went out. Write it again with "received" or "paid".' : 'The assistant can only prepare receipts and payments. Do this one in Tally.' };
+    return { quote, type: null, reason: t?.kind === 'unclear' ? 'It is not clear whether money came in or went out. Write it again with "received" or "paid".' : 'This is not something the app can make or change. Do this one in Tally, or open Reports for figures.' };
   }
   const type: EntryType = t.kind === 'receipt' ? 'Receipt' : 'Payment';
   const values = { date: latestAllowed(books.edition, books.today), partyGuid: '', accountGuid: '', amount: '', narration: '', neftReference: '', bills: [] as EntryInput['bills'] };

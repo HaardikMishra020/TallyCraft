@@ -164,6 +164,19 @@ form .Plain .spoken { margin-top: 0; font-size: 18px; padding-right: 200px; }
 .queue li { display: grid; grid-template-columns: minmax(0, 1fr) 180px 96px; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
 .open-row.open-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 16px; padding: 14px 10px; border: 0; border-radius: 9px; background: none; text-align: left; white-space: normal; font-weight: inherit; justify-items: start; }
 .open-row:hover { background: var(--hover) !important; }
+.task-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.understood { margin-bottom: 16px; padding: 14px 18px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); }
+.understood .said-quote { margin: 0 0 8px; color: var(--soft); }
+.understood ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.understood li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding-left: 10px; border-left: 4px solid var(--good); }
+.understood li.suggested { border-left: 4px dashed var(--guess); }
+.understood li.missing { border-left-color: var(--warn); background: var(--warn-bg); border-radius: 0 6px 6px 0; padding-block: 2px; }
+.understood li.missing span { color: var(--warn); }
+.understood .switch { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.understood .switch span { color: var(--soft); }
+.choose { list-style: none; margin: 12px 0; padding: 0; border-top: 1px solid var(--line); position: relative; }
+.choose li { border-bottom: 1px solid var(--line); }
+@media (max-width: 640px) { .understood li { grid-template-columns: 1fr; gap: 0; } }
 .who b { font-size: 19px; }
 .latest { margin-top: 14px; }
 .latest table { margin-top: 6px; }

@@ -30,7 +30,7 @@ The owner made these. Ask before changing one.
 Browser (web/src, React)
    |  /api, with a token made at each start
 server/app.ts          addresses, settings, security checks
-   |-- server/assistant/   words -> draft form. Cannot post
+   |-- server/assistant/   words -> filled-in forms (drafts.ts: receipts, payments; forms.ts: the rest). Cannot post
    |-- server/posting.ts   check, preview, approve, send once, read back
    |       uses entries.ts, vouchers.ts, masters.ts, changes.ts
    |-- server/statement.ts  adds up a ledger's vouchers
@@ -68,6 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
 | An AI provider | Write a `Reader`, then list it in `server/assistant/providers.ts` |
+| What the AI is asked, and how its answer fills a form | `SCHEMA` and `SYSTEM` in `server/assistant/reader.ts`, `server/assistant/forms.ts`, `web/src/Tasks.tsx` |
 
 Amounts are whole paise everywhere. As in Tally, a debit is negative and a credit is positive. Dates are `YYYYMMDD`.
 
@@ -75,12 +76,13 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 114 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 158 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - The screens have no automated tests. Open them by hand after a change, on a wide screen and at phone width.
 
 **Tried on the real Tally:** creating, editing and deleting every type offered; cancelling a receipt; editing a ledger; statements compared with Tally's balances.
+From the Write page with Groq (11 Dec 2026): a stock item, a contra, editing that contra and deleting it, including the app's own ID for an app-made voucher (R30).
 
 **Not tried on the real Tally:** editing a ledger with opening bills; picking up a company that is opened or created while the app runs; a licensed
 Tally (only Education mode was used); books with thousands of vouchers; vouchers with cost centres, batches or other currencies.
@@ -92,6 +94,8 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 - **Creating a ledger that exists overwrites it.** The name check must stay.
 - **An edit replaces all lines.** Anything the form cannot show would be lost, so such vouchers are refused. Do not loosen this.
 - **Education mode reads most dates as blank**, even in filters.
+- **A voucher this app made is found by Tally only by the app's own ID**, which Tally never reports (R30). The approval log keeps it. Do not delete `data/approvals.jsonl`.
+- **AI answers vary.** Groq once left out the old amount of an edit and once copied the amount into the voucher number. `forms.ts` handles both; try new wording with real answers, not only canned ones.
 - **The tab keeps drafts across updates.** After adding a field to `DraftView`, give it a default in `whole()` in `web/src/work.ts`. Forgetting this once left a page blank.
 
 ## What is left

@@ -14,9 +14,9 @@ export const STOCK_PAGES: Record<string, StockType> = { item: 'StockItem', unit:
 export const stockPage = (t: StockType) => Object.keys(STOCK_PAGES).find((k) => STOCK_PAGES[k] === t)!;
 export const stockTitle = (t: StockType) => { const n = STOCK_NOUN[t]; return n[0].toUpperCase() + n.slice(1); };
 
-type Form = Omit<StockInput, 'type' | 'companyGuid'>;
-const BLANK: Form = { name: '', underGuid: '', formalName: '', decimals: '0', categoryGuid: '', unitGuid: '', godownGuid: '', quantity: '', rate: '' };
-type Slot = { form: Form; draft: DraftView<StockMessage> | null };
+export type Form = Omit<StockInput, 'type' | 'companyGuid'>;
+export const BLANK: Form = { name: '', underGuid: '', formalName: '', decimals: '0', categoryGuid: '', unitGuid: '', godownGuid: '', quantity: '', rate: '' };
+export type Slot = { form: Form; draft: DraftView<StockMessage> | null };
 const storeKey = (guid: string, t: StockType) => `tally-web-stock-${guid}-${t}`;
 /** Puts a draft where its form will find it, for a notice that opens it. */
 export const keepStockDraft = (guid: string, d: DraftView<StockMessage>) => {
@@ -49,15 +49,24 @@ const pathOf = (x: StockMaster, all: StockMaster[]) => {
 };
 
 export function StockForm({ type, company, offline, visible, onPosted, back }: { type: StockType; company: OpenCompany; offline: boolean; visible: boolean; onPosted: () => void; back: () => void }) {
+  const [slot, setSlot] = useSlot(company.guid, type);
+  const fresh = () => setSlot((s) => ({ draft: null, form: { ...BLANK, unitGuid: s.form.unitGuid, underGuid: s.form.underGuid, godownGuid: s.form.godownGuid } }));
+  return <StockFields type={type} company={company} offline={offline} visible={visible} onPosted={onPosted} back={back} slot={slot} setSlot={setSlot}
+    next={{ label: `New ${STOCK_NOUN[type]}`, go: fresh }} />;
+}
+
+/** The form itself, for a page of its own or for a task on the Write page. `next` also runs after a posting. */
+export function StockFields({ type, company, offline, visible, onPosted, back, slot, setSlot, next }: {
+  type: StockType; company: OpenCompany; offline: boolean; visible: boolean; onPosted: () => void; back: () => void;
+  slot: Slot; setSlot: (f: (s: Slot) => Slot) => void; next: { label: string; go: () => void };
+}) {
   const id = useId();
   const noun = STOCK_NOUN[type];
-  const [slot, setSlot] = useSlot(company.guid, type);
   const { form, draft } = slot;
   const setDraft = (d: DraftView<StockMessage> | null) => setSlot((s) => ({ ...s, draft: d }));
   const { data: inv, error: invError } = useData<Stock>(`companies/${company.guid}/inventory`, `${company.masters}|${company.vouchers}`);
   const [issues, setIssues] = useState<Issue[]>([]);
-  const fresh = () => setSlot((s) => ({ draft: null, form: { ...BLANK, unitGuid: s.form.unitGuid, underGuid: s.form.underGuid, godownGuid: s.form.godownGuid } }));
-  const flow = useFlow({ draft, setDraft, noun, onPosted, finish: fresh });
+  const flow = useFlow({ draft, setDraft, noun, onPosted, finish: next.go });
   const { busy, error, setError } = flow;
   const el = useRef<HTMLFormElement>(null);
   const editing = visible && !draft;
@@ -85,7 +94,7 @@ export function StockForm({ type, company, offline, visible, onPosted, back }: {
     const o = m.opening;
     return (
       <Approval draft={draft} name={stockTitle(type)} tone="Plain" flow={flow} offline={offline} visible={visible} edit={() => { setError(''); setDraft(null); }}
-        next={{ label: `New ${noun}`, go: fresh }}
+        next={next}
         facts={<>
           {type === 'StockItem' ? <p><span>Opening stock</span><b>{o ? `${o.quantity} ${m.unit} at ${money(o.rate)} = ${money(o.paise)}` : 'None'}</b></p>
             : type === 'Unit' ? <p><span>Decimal places</span><b>{m.decimals || 'None, whole numbers only'}</b></p> : <p><span>Can hold</span>{type === 'Godown' ? 'Stock, and other godowns' : 'Items, and others like it'}</p>}

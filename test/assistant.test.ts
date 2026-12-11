@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../server/app.ts';
-import { amountsIn, draftTasks, matchBills, matchLedgers, wrote, type Books } from '../server/assistant/drafts.ts';
+import { amountsIn, draftTasks, matchBills, matchLedgers, wrote, type Books, type Task } from '../server/assistant/drafts.ts';
+import type { EntryType } from '../server/tally/catalog.ts';
 import { KeyStore } from '../server/assistant/key.ts';
 import { PROVIDERS, type ProviderId } from '../server/assistant/providers.ts';
 import { AiProblem, type Reader } from '../server/assistant/reader.ts';
@@ -18,16 +19,18 @@ const LEDGERS = [led('Cash', 'cash'), led('Kotak Bank', 'bank'), led('HDFC Bank'
   led('Gupta Steel'), led('Gupta Textiles'), led('Office Rent'), { ...led('Profit & Loss A/c'), group: 'Primary' }];
 const books = (over: Partial<Books> = {}): Books => ({
   edition: 'full', today: '20261210', ledgers: LEDGERS,
-  openBills: async () => [{ name: 'INV/26-27/0117', party: 'Sharma Traders', due: 500000 }, { name: 'S-9', party: 'Sharma Traders', due: 100000 }, { name: '117', party: 'Verma & Sons Pvt Ltd', due: 5 }], ...over,
+  openBills: async () => [{ name: 'INV/26-27/0117', party: 'Sharma Traders', due: 500000 }, { name: 'S-9', party: 'Sharma Traders', due: 100000 }, { name: '117', party: 'Verma & Sons Pvt Ltd', due: 5 }],
+  setup: async () => { throw new Error('not read'); }, inventory: async () => { throw new Error('not read'); }, vouchers: async () => { throw new Error('not read'); }, ...over,
 });
+type EntryTask = Extract<Task, { type: EntryType }>;
 const said = (over = {}) => ({
   kind: 'payment', quote: '', party: null, partyLatin: null, account: null, accountLatin: null, mode: 'unsaid', amount: null, amountQuote: null,
   date: null, dateQuote: null, reference: null, bills: [], narration: null, ...over,
 });
 async function draft(words: string, over: object, b = books()) {
   const [t] = await draftTasks({ tasks: [said(over)] }, words, b);
-  assert.ok(t.type);
-  return t;
+  assert.ok(t.type === 'Receipt' || t.type === 'Payment');
+  return t as EntryTask;
 }
 
 test('a clear sentence fills the whole form', async () => {

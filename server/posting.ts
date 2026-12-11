@@ -264,6 +264,15 @@ export class Posting {
     return false;
   }
 
+  /**
+   * R30: Tally finds a voucher this app made only by the ID it was made with, and reports its GUID instead. Sent with the GUID, a change
+   * makes a second voucher. The approval log on this computer keeps which ID made which voucher.
+   */
+  #ownRef(ref: VoucherRef): VoucherRef {
+    const made = this.#log.entries().findLast((e) => e.voucher === ref.guid && e.action.startsWith('create ') && (e.event === 'posted' || e.event === 'mismatch'));
+    return made ? { ...ref, remoteId: made.recordId } : ref;
+  }
+
   #record(d: Draft, event: LogEvent, voucher?: string) {
     this.#log.add({ company: d.companyGuid, action: `${d.action} ${noun(d)}`, recordId: d.remoteId, event, ...(voucher ? { voucher } : {}) });
   }
@@ -285,8 +294,9 @@ export class Posting {
     let reply: unknown;
     const sentAt = Date.now();
     try {
-      const to = d.ref ?? { remoteId: d.remoteId };
-      reply = await this.#client.send(isRemoval(d.message) ? removeVoucher(before.name, d.message.type, d.ref!)
+      const ref = d.ref && this.#ownRef(d.ref);
+      const to = ref ?? { remoteId: d.remoteId };
+      reply = await this.#client.send(isRemoval(d.message) ? removeVoucher(before.name, d.message.type, ref!)
         : isStock(d.message) ? createStock(before.name, d.message)
         : isMaster(d.message) ? d.was ? changeLedger(before.name, d.was, d.message) : createMaster(before.name, d.message)
           : d.message.type === 'Voucher' ? writeVoucher(before.name, d.message, to) : writeEntry(before.name, d.message, to));
@@ -345,7 +355,7 @@ export class Posting {
   async #changeSent(d: Draft, verdict: ReturnType<typeof masterVerdict>) {
     if (verdict === 'refused') return this.#finish(d, 'refused', `Tally refused this. The ${noun(d)} is as it was.`);
     if (verdict === 'exception') return this.#finish(d, 'exception', `Tally did not do this. It may have kept a copy: press Alt+O in Tally, open Exceptions, and remove it there.`);
-    if (verdict === 'created') return this.#finish(d, 'mismatch', `This ${noun(d)} was deleted in Tally at the same moment, and Tally made it again. Check it in Tally.`);
+    if (verdict === 'created') return this.#finish(d, 'mismatch', `Tally made a new ${noun(d)} instead of changing this one. That happens when it was deleted in Tally at the same moment, or was made by this app on another computer (R30). Look in Tally: delete whichever copy is not wanted.`);
     d.applied = verdict === (d.action === 'delete' ? 'deleted' : 'altered');
     d.state = 'unknown';
     d.note = d.applied ? 'Tally reported this as done, but it has not been confirmed yet.' : 'Tally did not report clearly what it did.';

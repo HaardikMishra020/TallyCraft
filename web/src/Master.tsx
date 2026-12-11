@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { Issue } from '../../server/entries.ts';
-import { DUTY_HEADS, isPartyGroup, type MasterInput, type MasterType } from '../../server/masters.ts';
+import { DUTY_HEADS, isPartyGroup, OWED, type MasterInput, type MasterType } from '../../server/masters.ts';
 import type { Target } from '../../server/changes.ts';
 import { Amount } from './Amount.tsx';
 import { Approval, useFlow } from './Approval.tsx';
@@ -17,8 +17,6 @@ const COMMON: [label: string, builtIn: string][] = [
   ['Equipment', 'Fixed Assets'],
 ];
 
-/** Groups whose balance is normally a credit. */
-const OWED = ['Sundry Creditors', 'Capital Account', 'Reserves & Surplus', 'Current Liabilities', 'Duties & Taxes', 'Provisions', 'Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Bank OD A/c'];
 
 /** Where a group sits, from the nearest one up. */
 export const pathOf = (g: Group, groups: Group[]) => {

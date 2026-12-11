@@ -8,6 +8,8 @@ export type MasterInput = {
   type: MasterType; companyGuid: string; name: string; groupGuid: string;
   billWise: boolean; opening: string; openingSide: 'Dr' | 'Cr'; dutyHead: DutyHead | '';
 };
+/** Groups whose balance is normally a credit. */
+export const OWED = ['Sundry Creditors', 'Capital Account', 'Reserves & Surplus', 'Current Liabilities', 'Duties & Taxes', 'Provisions', 'Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Bank OD A/c'];
 export const DUTY_HEADS: DutyHead[] = ['CGST', 'SGST/UTGST', 'IGST'];
 
 /** Tally treats "A.B. Traders", "AB Traders" and "ab-traders" as one name, and would change the old record (R17). */

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { allowedOn, isDate, latestAllowed, parseAmount, type EntryInput } from '../../server/entries.ts';
 import type { Removal, RemovalMessage, Target } from '../../server/changes.ts';
 import type { MasterInput, MasterType } from '../../server/masters.ts';
+import type { Changes, Found, Remark, StockForm } from '../../server/assistant/forms.ts';
+import type { Ledger, StockMessage, StockType } from './api.ts';
 import { kindOf, type VoucherInput } from '../../server/vouchers.ts';
 import { fromInput, inputDate, type DraftView, type Edition, type EntryDraft, type MasterMessage, type VoucherMessage, type EntryType, type Field, type Note, type Task } from './api.ts';
 
@@ -12,7 +14,18 @@ export type Slot<F, D> = { form: F | null; draft: D | null };
 export type VoucherSlot = Slot<VoucherForm, DraftView<VoucherMessage>>;
 export type MasterSlot = Slot<MasterForm, DraftView<MasterMessage>>;
 /** `auto`: check it with Tally and show it for approval straight away, until the user chooses to edit it. */
-export type Card = { key: string; type: EntryType; quote: string; notes: Partial<Record<Field, Note>>; remarks: string[]; form: Form; draft: EntryDraft | null; auto: boolean };
+export type EntryCard = { key: string; type: EntryType; quote: string; notes: Partial<Record<Field, Note>>; remarks: string[]; form: Form; draft: EntryDraft | null; auto: boolean };
+/** Any other task from the assistant. It opens the usual form, filled in, with what was understood shown above it. */
+export type FormCard = { key: string; quote: string; notes: Remark[] } & (
+  | { type: 'Master'; master: MasterType; form: MasterForm; draft: DraftView<MasterMessage> | null }
+  | { type: 'Stock'; stock: StockType; form: StockForm; draft: DraftView<StockMessage> | null }
+  | { type: 'Voucher'; typeName: string; form: VoucherForm; draft: DraftView<VoucherMessage> | null }
+  /** `work` is set once the record is chosen and read from Tally. */
+  | { type: 'Change'; action: 'edit' | 'Cancel' | 'Delete'; record: 'voucher' | 'ledger'; found: Found[]; ledger: Ledger | null; changes: Changes; work: ChangeWork | null }
+);
+export type Card = EntryCard | FormCard;
+export const isEntryCard = (c: Card): c is EntryCard => c.type === 'Receipt' || c.type === 'Payment';
+export const cardDraft = (c: Card): DraftView | null => (c.type === 'Change' ? c.work?.draft ?? null : c.draft);
 /** A saved record being changed, copied (no target) or removed. `from` is the page to return to. The form is missing only when an unconfirmed draft was opened again. */
 export type ChangeWork = { subject: string; target: Target | null; from: string } & (
   | { type: EntryType; form: Form | null; draft: EntryDraft | null }
@@ -49,11 +62,11 @@ export function blankVoucher(base: string, date: string): VoucherForm {
 }
 export const blankMaster: MasterForm = { name: '', groupGuid: '', billWise: false, opening: '', openingSide: 'Dr', dutyHead: '' };
 
-export const toCard = (t: Extract<Task, { type: EntryType }>): Card =>
+export const toCard = (t: Extract<Task, { type: EntryType }>): EntryCard =>
   ({ key: crypto.randomUUID(), type: t.type, quote: t.quote, notes: t.notes, remarks: t.remarks, form: t.values, draft: null, auto: true });
 
 /** What still has to be filled in, judged by the values themselves and not by what the assistant said about them. */
-export function gaps(form: Form, edition: Edition, notes: Card['notes'] = {}): Field[] {
+export function gaps(form: Form, edition: Edition, notes: EntryCard['notes'] = {}): Field[] {
   const out: Field[] = [];
   if (parseAmount(form.amount) === null) out.push('amount');
   if (!form.partyGuid) out.push('party');
@@ -64,7 +77,7 @@ export function gaps(form: Form, edition: Edition, notes: Card['notes'] = {}): F
 }
 
 export const sameForm = <T>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
-export const finished = (c: Card) => c.draft?.state === 'posted' || c.draft?.state === 'mismatch';
+export const finished = (c: Card) => cardDraft(c)?.state === 'posted' || cardDraft(c)?.state === 'mismatch';
 
 export const STORE = 'tally-web-work-1';
 /** A draft kept from before an update lacks what was added since, and the screens read all of it. */
@@ -75,7 +88,8 @@ function load(): Record<string, Work> {
     const all: Record<string, Partial<Work>> = JSON.parse(sessionStorage.getItem(STORE) ?? '{}');
     return Object.fromEntries(Object.entries(all).map(([guid, kept]) => {
       const w = { ...EMPTY, ...kept };
-      return [guid, { ...w, change: w.change && whole(w.change), cards: w.cards.map(whole), forms: wholeAll(w.forms), vouchers: wholeAll(w.vouchers), masters: wholeAll(w.masters) }];
+      const card = (c: Card): Card => (c.type === 'Change' ? { ...c, work: c.work && whole(c.work) } : whole(c));
+      return [guid, { ...w, change: w.change && whole(w.change), cards: w.cards.map(card), forms: wholeAll(w.forms), vouchers: wholeAll(w.vouchers), masters: wholeAll(w.masters) }];
     }));
   } catch { return {}; }
 }

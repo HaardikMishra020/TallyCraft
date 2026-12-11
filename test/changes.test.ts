@@ -364,3 +364,27 @@ test('R29 a refusal shows the reason Tally logged', async () => {
   assert.equal(d.state, 'refused');
   assert.deepEqual(d.tallySays, ['Cannot be deleted!']);
 });
+
+test('R30 a voucher this app made is changed in place, by the ID it was made with', async () => {
+  await post(receipt());
+  const made = saved();
+  assert.match(made.remote, /^tallyweb-/);
+  const { draft } = await prepare(edited(await open(), { amount: '150' }));
+  assert.equal((await act(draft)).state, 'posted');
+  assert.equal(lastWrite().metadata.remoteid, made.remote);
+  assert.equal(tally.co.saved.length, 1);
+  tally.save(tally.co, { ...made.body }, 'Receipt'); // one made in Tally itself has its GUID as its ID
+  const own = saved();
+  const r = await prepare({ type: 'Delete', target: (await open(own)).target });
+  assert.equal((await act(r.draft)).state, 'posted');
+  assert.equal(lastWrite().metadata.remoteid, own.guid);
+});
+
+test('R30 without its ID in the log, a change that makes a second voucher is reported, not called done', async () => {
+  await post(receipt());
+  fs.writeFileSync(path.join(dir, 'log.jsonl'), ''); // as on another computer
+  const { draft } = await prepare(edited(await open(), { amount: '150' }));
+  const d = await act(draft);
+  assert.equal(d.state, 'mismatch');
+  assert.match(d.note, /made a new receipt instead of changing this one/);
+});

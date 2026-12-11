@@ -55,7 +55,7 @@ export function createApp(config: Config, o: Options) {
   async function assist(body: any) {
     const guid = String(body?.companyGuid ?? '');
     const words = typeof body?.words === 'string' ? body.words.trim() : '';
-    if (!words) throw new Refused('Write what was received or paid.');
+    if (!words) throw new Refused('Write what to make or change.');
     if (words.length > 2000) throw new Refused('Keep the request under 2,000 characters.');
     const ledgers = await client.ledgers(guid); // first, so nothing is sent to the AI when Tally cannot be read
     const chosen = provider;
@@ -64,8 +64,11 @@ export function createApp(config: Config, o: Options) {
     if (body?.provider !== chosen) throw new Refused('The AI provider was changed. Check the new one, then try again.');
     const today = localToday();
     const answer = await reader(chosen).read(key, words, iso(today));
-    const tasks = await draftTasks(answer, words, { edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today) });
-    if (!tasks.length) throw new Refused('No receipt or payment was found in this. Try "Received 5,000 from Sharma in cash".');
+    const tasks = await draftTasks(answer, words, {
+      edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today),
+      setup: () => client.setup(guid), inventory: () => client.inventory(guid), vouchers: (from, to) => client.vouchers(guid, from, to),
+    });
+    if (!tasks.length) throw new Refused('Nothing to make or change was found in this. Try "Received 5,000 from Sharma in cash" or "Make a stock item Blue Shirt in pcs".');
     return { tasks, more: ((answer as any).tasks.length as number) > MAX_TASKS };
   }
 

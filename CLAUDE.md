@@ -15,10 +15,11 @@ turned out wrong, some of which froze Tally.
 - A change to a saved record goes through the same steps with a `target` (`server/changes.ts`). It is refused if the record moved since it was opened,
   or holds details the form cannot show. Never loosen that: Tally replaces lines as a whole, so anything not sent is lost.
 - Never send a period with a ledger list: it hangs Tally (R23). Statements come from `server/statement.ts`.
-- AI features may only produce receipt or payment input for `prepare`. They never approve, and never build requests.
+- AI features may only fill in a form that the app already has (a voucher, a ledger or group, an inventory master, or the change, cancel or delete
+  of a saved voucher or ledger). The person then checks it through the same `prepare` and approval. AI never approves, and never builds requests.
 - The AI sees only the user's typed words and today's date. Do not send it ledgers, bills or balances without asking the user.
-- Never trust an AI answer. `server/assistant/drafts.ts` keeps a value only if the user wrote it, and matches ledgers and bills
-  locally. When unsure, leave the field empty and say why. Only the connectors in
+- Never trust an AI answer. `server/assistant/drafts.ts` (receipts and payments) and `forms.ts` (everything else) keep a value only if the user
+  wrote it, and match ledgers, items, groups, bills and saved vouchers locally. When unsure, leave the field empty and say why. Only the connectors in
   `server/assistant/` (`claude.ts`, `groq.ts`) call an AI.
 - Users bring their own AI key. Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
   To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.

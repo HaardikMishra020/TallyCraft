@@ -33,7 +33,7 @@ Tally's keyboard habits are second nature to some users and unknown to others.
 - Prepared entries are checked one at a time: approve one and the next opens.
 - Keyboard shortcuts match Tally's own. Everything a key does also has a clear, visible button, because that is where Tally falls short.
 - Can create every voucher type that Tally was seen to save correctly (table in `docs/TALLY_RULES.md`) and that is switched on in the company,
-  plus ledgers and groups. Not payroll, attendance, job work, material, physical stock or reversing journals. The AI makes only receipts and payments.
+  plus ledgers and groups. Not payroll, attendance, job work, material, physical stock or reversing journals. The AI can fill in any of these forms, and find a saved voucher or ledger to change, cancel or delete.
 - Saved vouchers can be edited, duplicated, cancelled and deleted, and ledgers edited, each with its own approval. Groups cannot be edited.
 - F3 switches between the companies open in Tally. Opening or creating one is done in Tally, with steps shown here, and the app then moves to it.
 - A ledger opens as a statement: opening balance, its vouchers, running and closing balance.
