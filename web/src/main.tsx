@@ -36,6 +36,9 @@ type Named = keyof typeof PAGES;
 /** "voucher/" is followed by the name of a voucher type. */
 type Page = Named | `voucher/${string}` | `statement/${string}` | `report/${string}`;
 const MENU: Named[] = ['write', 'vouchers', 'bank', 'knowledge', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
+/** The menu: daily work, then the books, then the rest at the foot. "What it learned" sits under Bank import. */
+const DAILY: Named[] = ['write', 'vouchers', 'bank', 'knowledge'];
+const BOOKS: Named[] = ['ledgers', 'inventory', 'reports'];
 const NEW: Page[] = ['voucher/Contra', 'payment', 'receipt', 'voucher/Journal', 'voucher/Sales', 'voucher/Purchase', 'ledger', 'types'];
 const KEYS: Partial<Record<Page, string>> = { ...Object.fromEntries(Object.entries(TYPE_KEYS).map(([t, k]) => [`voucher/${t}`, k])), payment: 'F5', receipt: 'F6', types: 'F10', ledger: 'Alt C', settings: 'F12' }; // the same keys as in Tally
 const FORMS: Partial<Record<Page, EntryType>> = { receipt: 'Receipt', payment: 'Payment' };
@@ -64,6 +67,9 @@ function App() {
   /** A field that asked for a new ledger or group, where to return, and the name once it is made. */
   const [menu, setMenu] = useState(false); // only on small screens
   const menuButton = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const newPanel = useRef<HTMLDivElement>(null);
+  const [newAt, setNewAt] = useState({ top: 0, left: 0 });
   const [asked, setAsked] = useState<{ type: MasterType; field: string; page: Page; guid: string; name: string }[]>([]);
   const [before, setBefore] = useState<Page>('write'); // the page to return to after choosing a company
 
@@ -155,8 +161,8 @@ function App() {
     ...MENU.map((p) => ({ name: PAGES[p], kind: 'Page', key: KEYS[p], go: () => open(p) })),
     ...companies.map((c) => ({ name: c.name, kind: 'Company', go: () => setGuid(c.guid) })),
   ];
-  const link = (p: Page) => (
-    <a key={p} href={`#${hrefOf(p)}`} onClick={() => setMenu(false)} aria-current={page === p || (p === 'ledgers' && ledgerIn(page)) || (p === 'reports' && reportIn(page)) || (p === 'inventory' && !!STOCK_PAGES[page]) || (page === 'change' && mine.change && p === (mine.change.from === 'vouchers' ? 'vouchers' : 'ledgers')) ? 'page' : undefined}>{titleOf(p)}
+  const link = (p: Page, className?: string) => (
+    <a key={p} className={className} href={`#${hrefOf(p)}`} onClick={() => { setMenu(false); newPanel.current?.hidePopover(); }} aria-current={page === p || (p === 'ledgers' && ledgerIn(page)) || (p === 'reports' && reportIn(page)) || (p === 'inventory' && !!STOCK_PAGES[page]) || (page === 'change' && mine.change && p === (mine.change.from === 'vouchers' ? 'vouchers' : 'ledgers')) ? 'page' : undefined}>{titleOf(p)}
       {p === 'write' && waiting > 0 && <span className="count" aria-label={`${waiting} waiting`}>{waiting}</span>}{KEYS[p] && <Key>{KEYS[p]}</Key>}</a>
   );
 
@@ -175,14 +181,31 @@ function App() {
         {menu && <div className="scrim" onClick={() => setMenu(false)} />}
         <div id="menu" className={menu ? 'menu open' : 'menu'}>
         <strong>Tally Craft</strong>
-        <div><p className="narrow">Pages</p>{MENU.map(link)}</div>
-        <div><p>New</p>{NEW.map(link)}</div>
+        <a className="company" href="#companies" onClick={() => setMenu(false)} aria-current={page === 'companies' ? 'page' : undefined}>
+          <b>{company?.name ?? 'Choose a company'}</b><Key>F3</Key>
+          <span className={ready ? 'state' : 'state bad'} role="status">{STATUS[status.tally]}</span>
+        </a>
+        {/* Everything that can be made, in a panel beside the menu, so the menu stays short. Each keeps its Tally key. */}
+        <button ref={newButton} className="make" popoverTarget="new-panel" aria-current={NEW.includes(page) || page === 'group' || !!STOCK_PAGES[page] ? 'page' : undefined}>
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>New
+          <svg className="chev" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
+        </button>
+        <div ref={newPanel} id="new-panel" className="new-panel" popover="auto" aria-label="New" style={newAt}
+          onBeforeToggle={(e) => {
+            if (e.newState !== 'open' || !newButton.current) return;
+            const r = newButton.current.getBoundingClientRect();
+            const edge = newButton.current.closest('nav')?.getBoundingClientRect().right ?? r.right;
+            setNewAt({ top: Math.max(8, Math.min(r.top, innerHeight - 420)), left: edge + 10 });
+          }}>
+          {NEW.slice(0, 6).map((p) => link(p))}
+          <hr />{link('ledger')}{link('group')}
+          <hr />{link('types')}
+        </div>
+        <div className="group">{DAILY.map((p) => link(p, p === 'knowledge' ? 'sub' : undefined))}</div>
+        <div className="group">{BOOKS.map((p) => link(p))}</div>
         <div className="foot-nav">
+          {link('activity')}{link('settings')}
           <div className="pair"><button onClick={() => setDialog('goto')}>Go to <Key>Alt G</Key></button><button onClick={() => setDialog('keys')}>Keys <Key>F1</Key></button></div>
-          <a className="company" href="#companies" onClick={() => setMenu(false)} aria-current={page === 'companies' ? 'page' : undefined}>
-            <span>Company <Key>F3</Key></span><b>{company?.name ?? 'Choose a company'}</b>
-          </a>
-          <span className={ready ? 'link-state' : 'link-state bad'} role="status">{STATUS[status.tally]}</span>
         </div>
         </div>
       </nav>

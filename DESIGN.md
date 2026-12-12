@@ -64,6 +64,10 @@ Flat. Only things that float (dropdown lists, dialogs) have a shadow.
 - **Changes**: an edit shows a table of what changes, now in Tally and after approval. Cancel and delete show the voucher and say they cannot be undone.
 - **Statement**: a table on wide screens. On a phone each voucher is two lines, so the balance is never off screen.
 - **Entry rows**: side, ledger, amount, Remove. The total above them is worked out, never typed.
+- **Menu** (wide screens): the company first, with its line to Tally under the name; then one **New** button whose panel opens beside the menu
+  (each voucher type with its Tally key, then Ledger and Group, then All types); then two groups of pages apart by space alone, daily work
+  (Write, Vouchers, Bank import with What it learned under it) and the books (Ledgers, Inventory, Reports); Activity, Settings, Go to and Keys
+  at the foot. It fits a 768px-high screen without scrolling. A new page joins a group or the foot, never a new section with a label.
 - **Small screens** (900px and below): one slim bar with Menu, the company (or the problem with Tally) and New. Every other link is in the menu, never in the bar.
 - **Rosette**: the fine line pattern on a note. It stays clear of text. When a voucher is posted it becomes the seal, the one authored
   animation in the app.
