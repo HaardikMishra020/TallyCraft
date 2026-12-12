@@ -206,6 +206,13 @@ function App() {
         <div className="foot-nav">
           {link('activity')}{link('settings')}
           <div className="pair"><button onClick={() => setDialog('goto')}>Go to <Key>Alt G</Key></button><button onClick={() => setDialog('keys')}>Keys <Key>F1</Key></button></div>
+          {/* Who is signed in, on the site only (the laptop app has no accounts). Settings holds Sign out. */}
+          {status.account && (
+            <a className="who" href="#settings" onClick={() => setMenu(false)} title="Your account, and Sign out, are in Settings">
+              <span className="initial" aria-hidden="true">{[...status.account.name.trim()][0]?.toUpperCase() ?? '?'}</span>
+              <span><span className="sr">Signed in as </span><b>{status.account.name}</b><small>{status.account.owner ? 'Owner of this site' : 'Signed in'}</small></span>
+            </a>
+          )}
         </div>
         </div>
       </nav>

@@ -73,6 +73,12 @@ nav a[href="#ledgers"] { margin-top: 14px; }
 .foot-nav a, .foot-nav button { min-height: 38px; font-size: 16px; }
 .pair { display: grid; grid-template-columns: 1.25fr 1fr; }
 .pair button { padding: 4px 8px 4px 12px; gap: 4px; }
+/* The person signed in, last in the menu, on the site only */
+nav a.who { gap: 10px; min-height: 52px; margin-top: 8px; padding: 6px 10px; background: rgb(255 255 255 / .08); }
+.who .initial { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--on-plum); color: var(--plum); font-size: 16px; font-weight: 700; }
+.who > span:last-child { display: grid; min-width: 0; line-height: 1.2; }
+.who b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who small { font-size: 14px; color: var(--on-plum); }
 main { width: 100%; max-width: 1280px; padding: 30px 40px 0; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 main > div { min-width: 0; }
 
@@ -446,6 +452,7 @@ dialog[open] { display: grid; gap: 14px; align-content: start; }
   nav button.make, .new-panel { display: none; }
   nav a.company { grid-column: 1 / -1; margin-bottom: 8px; }
   .foot-nav { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 0 12px; margin-top: 10px; padding-top: 8px; }
+  nav a.who { grid-column: 1 / -1; }
   .entry-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
   .entry-row > .field { grid-column: 1 / -1; order: -1; }
   .entry-row > .segments { grid-column: 1 / -1; order: -2; }
