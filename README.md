@@ -60,17 +60,21 @@ If Tally or the app use other ports, copy `config.example.json` to `config.json`
 
 ### On a server (experimental)
 
-Server mode puts the app at a public address behind a password. Tally stays on your computer: **Tally Craft Connector** runs there,
+Server mode puts the app at a public address behind a sign-in. Tally stays on your computer: **Tally Craft Connector** runs there,
 connects out to the site, and passes the site's requests to Tally. Nothing on your computer is opened to the internet. See `docs/CONNECTOR_PLAN.md`.
 
 On the server, in a container (the `Dockerfile` here, Node 26):
 
 1. Settings are environment variables. The Dockerfile sets server mode, port 4820, `0.0.0.0` and `/data` for the data folder.
    Give `TALLY_CRAFT_PUBLIC_HOST` (the address without `https://`) when deploying. Serve it over HTTPS only.
-2. Password: on the first start the app's log shows a one-time setup code. Open the site, enter the code and choose the password there.
-   (Or give a hash from `npm run set-password -- --print` as the hidden setting `TALLY_CRAFT_PASSWORD_HASH`.) Change it later in Settings.
-3. AI key: save it in Settings, as on the laptop. It is kept in `/data`, readable only by the app. A key given as the server setting
-   `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY` is used until one is saved in Settings (**Replace key**); only the server can remove that setting.
+2. Password: on the first start the app's log shows a one-time setup code. Open the site, enter the code and choose the owner's password there.
+   (Or give a hash from `npm run set-password -- --print` as the hidden setting `TALLY_CRAFT_PASSWORD_HASH`.) The owner signs in as **owner**.
+   Change it later in Settings; `npm run set-password` on the server resets it.
+3. Other people: in Settings → **People**, press **Invite someone** and send the link to that one person. It works once, for 7 days. They choose
+   their own sign-in name and password, pair their own computer, and so reach their own Tally, with their own AI key, settings and learned
+   knowledge. The owner can remove them, which deletes all of theirs.
+4. AI key: each person saves their own in Settings, as on the laptop. It is kept in `/data`, readable only by the app. A key given as the server setting
+   `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY` is used for the owner until one is saved in Settings (**Replace key**); only the server can remove that setting.
 
 On your computer, Tally must answer on its port (9000 unless changed): in TallyPrime, **Exchange (Alt+Z) → Data Synchronisation**,
 set "TallyPrime acts as" to Both or Server, "Enable ODBC" to Yes and the port, then restart Tally. Then run a connector, in one of two ways.
@@ -87,7 +91,7 @@ and keep the terminal open. `npm run connector -- --pretend` uses a pretend Tall
 Run only one of them at a time.
 
 Use either the site or the app on this computer for real work, not both: each keeps its own approval log, which editing vouchers needs (R30).
-Restarting the app signs everyone out. After 8 wrong passwords in 15 minutes, sign-in waits 15 minutes.
+Restarting the app signs everyone out. After 8 wrong passwords for a name in 15 minutes, that name waits 15 minutes (after 40 in all, everyone does).
 
 ## What stays on your computer
 

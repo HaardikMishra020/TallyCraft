@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useKeys } from './keys.tsx';
 import { api, signOut, type AiSetup, type Edition } from './api.ts';
 
@@ -9,7 +9,9 @@ const EDITIONS: [Edition, string, string][] = [
 
 type Link = { paired: boolean; online: boolean } | null;
 
-export function Settings({ edition, assistant, connector, disabled, onSaved }: { edition: Edition; assistant: AiSetup; connector: Link; disabled: boolean; onSaved: () => Promise<void> }) {
+type Account = { name: string; owner: boolean } | null;
+
+export function Settings({ edition, assistant, connector, account, disabled, onSaved }: { edition: Edition; assistant: AiSetup; connector: Link; account: Account; disabled: boolean; onSaved: () => Promise<void> }) {
   const [busy, setBusy] = useState<Edition | null>(null);
   useKeys({ Escape: () => { location.hash = 'write'; } });
   const [error, setError] = useState('');
@@ -32,10 +34,12 @@ export function Settings({ edition, assistant, connector, disabled, onSaved }: {
     <Ai ai={assistant} disabled={disabled} onSaved={onSaved} />
     {connector && <Computer link={connector} disabled={disabled} onSaved={onSaved} />}
     {assistant.keysOnServer && <Password />}
+    {account?.owner && <People />}
     {assistant.keysOnServer && (
       <section className="settings">
-        <h2>Signed in</h2>
-        <p>This app is on a server, so it asks for a password. Signing out here does not sign out other devices; changing the password or restarting the app does.</p>
+        <h2>Signed in{account ? ` as ${account.name}` : ''}</h2>
+        <p>This app is on a server, so it asks for a password. Signing out here does not sign out other devices; changing your password or restarting the app does.</p>
+        {account && !account.owner && <p className="hint">Your connector, AI key, Tally version and what the bank import learned are yours alone. The owner of this site can remove your account.</p>}
         <div className="row"><button type="button" onClick={() => void signOut()}>Sign out</button></div>
       </section>
     )}
@@ -152,5 +156,85 @@ function Password() {
       <div className="row"><button className="primary" disabled={busy || !form.current || !form.password}>{busy ? 'Changing…' : 'Change password'}</button></div>
       {note && <p className={note.good ? 'alert good' : 'alert bad'} role={note.good ? 'status' : 'alert'}>{note.text}</p>}
     </form>
+  );
+}
+
+type PeopleList = {
+  people: { id: number; name: string; created: number; lastSeen: number; owner: boolean }[];
+  invites: { id: number; made: number; expires: number }[]; inviteDays: number;
+};
+const shortDay = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+/** The owner's list of accounts: invite someone, cancel an invite, remove a person. */
+function People() {
+  const [list, setList] = useState<PeopleList | null>(null);
+  const [link, setLink] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [removing, setRemoving] = useState<PeopleList['people'][number] | null>(null);
+  useEffect(() => { api<PeopleList>('people').then(setList, (e) => setError((e as Error).message)); }, []);
+  async function send(path: string, body: unknown, after?: (r: PeopleList & { link?: string }) => void) {
+    setBusy(true); setError('');
+    try { const r = await api<PeopleList & { link?: string }>(path, body); setList(r); after?.(r); return true; } catch (x) { setError((x as Error).message); return false; } finally { setBusy(false); }
+  }
+  return (
+    <section className="settings people">
+      <h2>People</h2>
+      <p>Each person signs in with their own name and password, pairs their own computer, and so reaches their own Tally. Their AI key, settings and what the
+        bank import learned are theirs alone. There is no open sign-up: people join only by an invite link from you.</p>
+      {list && (
+        <div className="sheet"><table>
+          <thead><tr><th>Sign-in name</th><th>Joined</th><th>Last signed in</th><th><span className="sr">Remove</span></th></tr></thead>
+          <tbody>{list.people.map((p) => (
+            <tr key={p.id}>
+              <td><b>{p.name}</b>{p.owner && <small>Owner (you)</small>}</td>
+              <td className="nowrap">{shortDay(p.created)}</td>
+              <td className="nowrap">{p.lastSeen ? shortDay(p.lastSeen) : 'Not yet'}</td>
+              <td>{!p.owner && <button type="button" className="quiet" disabled={busy} onClick={() => setRemoving(p)}>Remove</button>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {list && list.invites.length > 0 && (
+        <p className="hint">{list.invites.length === 1 ? 'One invite has' : `${list.invites.length} invites have`} not been used yet.{' '}
+          {list.invites.map((i) => <span key={i.id}>Made {shortDay(i.made)}, works until {shortDay(i.expires)}. <button type="button" className="link" disabled={busy} onClick={() => void send('people/cancel', { id: i.id })}>Cancel it</button> </span>)}
+        </p>
+      )}
+      {link ? (
+        <div className="field">
+          <label htmlFor="invite-link">Invite link. It is shown only now.</label>
+          <div className="row">
+            <input id="invite-link" readOnly value={link} onFocus={(e) => e.target.select()} spellCheck={false} />
+            <button type="button" onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy'}</button>
+            <button type="button" onClick={() => { setLink(''); setCopied(false); }}>Done</button>
+          </div>
+          <p className="hint">Send it to one person, in a message only they see. It works once, for {list?.inviteDays ?? 7} days. Anyone with it can join, so cancel it if it went to the wrong place.</p>
+        </div>
+      ) : (
+        <div className="row"><button type="button" className="primary" disabled={busy || !list} onClick={() => void send('people/invite', {}, (r) => setLink(r.link ?? ''))}>Invite someone</button></div>
+      )}
+      {error && <p className="alert bad" role="alert">{error}</p>}
+      {removing && <ConfirmRemove person={removing} busy={busy} close={() => setRemoving(null)} yes={async (name) => { if (await send('people/remove', { id: removing.id, name })) setRemoving(null); }} />}
+    </section>
+  );
+}
+
+function ConfirmRemove({ person, busy, close, yes }: { person: { name: string }; busy: boolean; close: () => void; yes: (name: string) => Promise<void> }) {
+  const el = useRef<HTMLDialogElement>(null);
+  const [typed, setTyped] = useState('');
+  useEffect(() => { if (!el.current!.open) el.current!.showModal(); }, []);
+  return (
+    <dialog ref={el} aria-label={`Remove ${person.name}`} onClose={close}>
+      <form method="dialog" onSubmit={(e) => { e.preventDefault(); void yes(typed); }}>
+        <h2>Remove {person.name}?</h2>
+        <p>They are signed out everywhere and cannot sign in again. Their connector stops working, and their AI key, settings, activity log and everything the
+          bank import learned for them are deleted. This cannot be undone. Their Tally is not touched.</p>
+        <div className="field"><label htmlFor="remove-name">Type <b>{person.name}</b> to confirm</label>
+          <input id="remove-name" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus /></div>
+        <div className="row"><button type="button" onClick={() => el.current!.close()}>Back</button>
+          <button className="danger" disabled={busy || typed.trim().toLowerCase() !== person.name}>Remove {person.name}</button></div>
+      </form>
+    </dialog>
   );
 }

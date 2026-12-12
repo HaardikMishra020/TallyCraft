@@ -559,3 +559,4 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); }
 .knowledge td.layout dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(17ch, 1fr)); gap: 4px 16px; margin: 0; min-width: 36ch; }
 .knowledge td.layout dt { font-size: 13px; color: var(--soft); }
 .knowledge td.layout dd { margin: 0; text-transform: capitalize; }
+dialog form { display: grid; gap: 14px; }

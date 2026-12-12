@@ -210,7 +210,7 @@ function App() {
         ))}
 
         {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => cardDraft(c)?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
-        {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
+        {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} account={status.account ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
         {page !== 'activity' && page !== 'settings' && page !== 'companies' && !company && ready && (
           <div className="empty">

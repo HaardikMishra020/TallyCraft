@@ -1,7 +1,7 @@
 # Tally Craft
 
 Web interface for TallyPrime. Tally holds the books. The app's only database, `data/tally-craft.db` (SQLite, `server/knowledge/`),
-holds what the bank import learned and its rules, nothing else.
+holds what the bank import learned, its rules, and on a server the accounts (names, password hashes, invite hashes), nothing else.
 
 Read `docs/TALLY_RULES.md` before touching anything that reaches Tally. It records assumptions that
 turned out wrong, some of which froze Tally.
@@ -39,6 +39,8 @@ turned out wrong, some of which froze Tally.
 - Every open company can be posted to. The approval screen must always name the company. When testing on the real Tally, use only companies the user says are for testing.
 - The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.
 - If Tally behaves differently from `test/fake-tally.ts`, fix the fake first, then the code.
+- On a server each person has their own desk in `server/app.ts` (connector, drafts, log, settings, key, knowledge). Never let one person's request reach
+  another's: anything per person goes in `makeDesk`, and the owner alone manages people.
 - Server mode reaches Tally only through the connector (`server/tally/relay.ts`, `connector/`). The connector accepts only what `fromRelay` in
   `catalog.ts` recognises, and never sends one request twice. A new request in the catalogue must pass `fromRelay` too: run `npm run test:connector`.
   The desktop connector (`connector-app/`) bundles only `connector/` and the catalogue check, never the rest of the app. A catalogue change

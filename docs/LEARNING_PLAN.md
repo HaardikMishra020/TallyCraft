@@ -1,7 +1,7 @@
 # Plan: a bank import that learns as it is used
 
-Status, 12 Dec 2026: phases 1 to 3 done (`server/knowledge/`, `server/bank/layouts.ts`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`,
-`test/layouts.test.ts`), tried on the pretend Tally. Not yet tried on the real Tally or a real bank's file. Phases 4 and 5 not started.
+Status, 12 Dec 2026: phases 1 to 4 done (`server/knowledge/`, `server/bank/layouts.ts`, `server/signin.ts`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`,
+`test/layouts.test.ts`, `test/accounts.test.ts`), tried on the pretend Tally. Not yet tried on the real Tally, a real bank's file or the live site. Phase 5 not started.
 Builds on the bank import (`docs/BANK_IMPORT_PLAN.md`).
 
 Built in phase 1, and where it differs from the design below:
@@ -178,7 +178,23 @@ One file: `data/tally-craft.db` on the laptop, `/data/tally-craft.db` on the ser
 
 ## Accounts (server mode)
 
-Today the site has one password and one pairing (`server/signin.ts`, `server/tally/relay.ts`). Per-person knowledge needs real accounts:
+Built in phase 4 (`server/signin.ts`, `server/app.ts`, migration 4), and where it differs:
+- **The connector did not change.** It already sends its pairing code with every request; the site finds whose pairing it is
+  (`Relay.owns`). No new connector build, and `npm run test:connector` passes as before.
+- **A desk per person** in `server/app.ts`: their own connector link (so their own Tally), drafts, approval log, settings, AI key and the
+  bank import's knowledge (`Knowledge.as(user)`). The owner (user 1) keeps the files used before accounts, so an existing site carries on;
+  everyone else's are in `data/people/<id>/`. Server settings for keys (`TALLY_CRAFT_GROQ_KEY`) apply to the owner only.
+- **The owner signs in as "owner"** with the existing password, still kept in `data/sign-in`, so `npm run set-password` on the server can always reset it.
+  Other people's password hashes are in the database.
+- **Invites:** Settings → People → Invite someone gives a link that works once, for 7 days; only its hash is kept. The person chooses a sign-in name
+  (small letters, digits, `.`, `-`, `_`) and a password. Pending invites can be cancelled.
+- **Removing** someone (type their name to confirm) signs them out everywhere, refuses their connector, deletes `data/people/<id>/` and
+  everything the bank import learned for them. Nothing of anyone else's is touched.
+- **Wrong passwords:** 8 for one name in 15 minutes holds that name; 40 in all holds everyone (behind a proxy everyone has one address).
+  A wrong name and a wrong password get the same answer.
+- Not done: changing a sign-in name, the owner handing over ownership, and showing people's activity to the owner (deliberately not).
+
+The design before phase 4:
 
 - People get accounts from the owner (invite link). There is no open sign-up.
 - Each person has their own password, sessions, settings, AI key and **their own connector pairing**, so each reaches their own Tally.
@@ -203,7 +219,7 @@ Each phase ends with tests, the practice app and the samples, then the real Tall
    confidence, ticking. Rules move from `bank-rules.json` into the database. The `CLAUDE.md` rule about databases is changed to say exactly what may be stored.
 2. **Knowledge page and the head start** from Tally's past vouchers. Level 3: correction rates per way of suggesting, and amount and day. (Done.)
 3. **Bank layouts:** fingerprints, bank detection, the AI proposing columns from the heading row, layouts remembered in the database instead of the browser. (Done.)
-4. **Accounts on the server:** invites, per-person sign-in, settings, AI key and connector pairing; knowledge per person + company.
+4. **Accounts on the server:** invites, per-person sign-in, settings, AI key and connector pairing; knowledge per person + company. (Done, without a connector change.)
    The connector and relay change, so `npm run test:connector` and a new connector build are needed.
 5. **Shared knowledge:** promotion of layouts, patterns and merchants after 3 people, owner removal, salted contributor counts.
 

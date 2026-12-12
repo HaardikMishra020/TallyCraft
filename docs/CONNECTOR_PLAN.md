@@ -2,6 +2,8 @@
 
 Status, 11 Dec 2026: phases 1 to 3 done. Phase 1: `server/config.ts`, `server/signin.ts`, `ServerKeyFile`, `test/server.test.ts`. Phase 2: live on the dev
 server with the practice app. Phase 3: `server/tally/relay.ts`, `connector/`, `fromRelay` in `catalog.ts`, `test/connector.test.ts`, `npm run test:connector`.
+Since 12 Dec 2026 the site has accounts (`docs/LEARNING_PLAN.md`, phase 4): each person pairs their own connector, and the site tells whose it is by
+its pairing code, so the connector itself did not change.
 Changed from the plan: the password and AI key are set on the site (first-time setup code from the log, then Settings), not in files by hand;
 the connector says goodbye on Ctrl+C so the site shows "offline" at once, and a killed one shows within 10 seconds. Since then: the site's Settings gives one pairing key holding the site's address and the code (`connector/pairing-key.ts`), used by
 `npm run connector -- pair` and by the desktop app `connector-app/` (Electron: tray icon, status, start with Windows, the Tally port with

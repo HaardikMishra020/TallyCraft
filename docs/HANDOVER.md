@@ -30,7 +30,7 @@ The owner made these. Ask before changing one.
 Browser (web/src, React)
    |  /api, with a token made at each start
 server/app.ts          addresses, settings, security checks
-   |-- server/signin.ts    server mode only: password, sessions, the sign-in page (server/config.ts reads the mode)
+   |-- server/signin.ts    server mode only: accounts, invites, sessions, the sign-in pages (server/config.ts reads the mode)
    |-- server/assistant/   words -> filled-in forms (drafts.ts: receipts, payments; forms.ts: the rest). Cannot post
    |-- server/posting.ts   check, preview, approve, send once, read back
    |       uses entries.ts, vouchers.ts, masters.ts, changes.ts
@@ -81,7 +81,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 208 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 212 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -116,7 +116,8 @@ Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in E
 **Learning bank import, phases 1 to 3 of 5 done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, sure lines come ticked, a head
 start reads Tally's past year, the app holds back ticking when its sure lines keep being changed, and What it learned shows and undoes it all.
 Statement layouts are remembered per person once a file reads cleanly, the bank is detected from the file, and the AI can propose columns from the
-headings alone. Not yet tried on the real Tally or a real bank's file. Next: phase 4, accounts on the server (a connector change).
+headings alone. Phase 4: accounts on the server; the owner invites people, and each has their own connector, Tally, settings, key and knowledge.
+Not yet tried on the real Tally, a real bank's file or the live site. Next: phase 5, knowledge shared once 3 people agree.
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

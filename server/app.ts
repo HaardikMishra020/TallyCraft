@@ -1,5 +1,6 @@
 // The web service. By default reachable only from this computer, and only by pages it served itself.
-// In server mode (config.json) it is also reachable through one public address, behind a sign-in.
+// In server mode (config.json) it is also reachable through one public address, behind a sign-in. Each person signed in there has a desk of
+// their own: their connector (so their own Tally), drafts, approval log, settings, AI key and what the bank import learned. On the laptop there is one.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
 import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
 import type { Config, Secrets } from './config.ts';
-import { SignIn, setupPage, signInPage } from './signin.ts';
+import { INVITE_DAYS, joinPage, nameOf, SignIn, setupPage, signInPage } from './signin.ts';
 import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
 import { AiProblem, type Reader } from './assistant/reader.ts';
 import { copyOf, openVoucher, targetOf } from './changes.ts';
@@ -22,7 +23,7 @@ import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
-import { Knowledge } from './knowledge/db.ts';
+import { Knowledge, OWNER } from './knowledge/db.ts';
 
 /** The reports the interface can ask for, by the short names in its addresses. */
 const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(null), {
@@ -46,29 +47,46 @@ const TYPES: Record<string, string> = {
 export function createApp(config: Config, o: Options) {
   const token = randomBytes(32).toString('hex');
   const onServer = config.mode === 'server';
-  const signIn = onServer ? new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), o.now, o.secrets?.passwordHash) : null;
   const relayed = (config.tally ?? (config.mode === 'server' ? 'connector' : 'direct')) === 'connector' || process.env.TALLY_CRAFT_VIA_CONNECTOR === '1';
-  const relay = relayed ? new Relay(path.join(o.keyDir, 'connector-pairing'), o.tallyTimeoutMs, o.now) : null;
+  const ids = Object.keys(PROVIDERS) as ProviderId[];
+  const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
+  const dataDir = path.dirname(o.settingsFile);
+  const knowledge = new Knowledge(path.join(dataDir, 'tally-craft.db'), { now: o.now, keepBackups: onServer ? 14 : 3, rulesFile: path.join(dataDir, 'bank-rules.json') });
+  knowledge.backupIfDue();
+  let signIn: SignIn | null = null;
+  try { if (onServer) signIn = new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), knowledge, o.now, o.secrets?.passwordHash); }
+  catch (e) { knowledge.close(); throw e; } // a broken password hash stops the app, and the database file is let go
+
+  /** Where a person's files are. The owner keeps the places used before accounts, so an existing site carries on as it was. */
+  const placeOf = (user: number) => {
+    if (user === OWNER) return { logFile: o.logFile, settingsFile: o.settingsFile, keyDir: o.keyDir, secretKeys: o.secrets?.keys ?? {} };
+    const dir = path.join(dataDir, 'people', String(user));
+    return { logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, secretKeys: {} as Secrets['keys'] };
+  };
+  const desks = new Map<number, Desk>();
+  const deskFor = (user: number) => { let d = desks.get(user); if (!d) desks.set(user, d = makeDesk(user)); return d; };
+  type Desk = ReturnType<typeof makeDesk>;
+
+  function makeDesk(user: number) {
+  const place = placeOf(user);
+  const relay = relayed ? new Relay(path.join(place.keyDir, 'connector-pairing'), o.tallyTimeoutMs, o.now) : null;
   const client = new TallyClient(relay ?? new Transport(config.tallyPort, o.tallyTimeoutMs));
-  const log = new ApprovalLog(o.logFile);
-  const saved = readSettings(o.settingsFile);
+  const log = new ApprovalLog(place.logFile);
+  const saved = readSettings(place.settingsFile);
   const settings: Settings = { edition: saved.edition };
   let provider = saved.provider;
   const saveSettings = (edition: Edition, chosen: ProviderId | null) => {
-    fs.mkdirSync(path.dirname(o.settingsFile), { recursive: true });
-    fs.writeFileSync(o.settingsFile, JSON.stringify({ edition, provider: chosen }, null, 2));
+    fs.mkdirSync(path.dirname(place.settingsFile), { recursive: true });
+    fs.writeFileSync(place.settingsFile, JSON.stringify({ edition, provider: chosen }, null, 2));
     settings.edition = edition;
     provider = chosen;
     status = null;
   };
   const posting = new Posting(client, log, settings);
 
-  const ids = Object.keys(PROVIDERS) as ProviderId[];
-  const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
-  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(o.keyDir, `server-key-${id}`), o.secrets?.keys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(o.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
+  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(place.keyDir, `server-key-${id}`), place.secretKeys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(place.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
   const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved,
     ...(keys[id] instanceof ServerKeyFile && keys[id].fromSetting ? { fromSetting: keys[id].setting } : {}) })) });
-
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
   async function assist(body: any) {
     const guid = String(body?.companyGuid ?? '');
@@ -125,6 +143,7 @@ export function createApp(config: Config, o: Options) {
     return {
       tally: problem ? (client.state === 'ready' ? 'error' : client.state) : 'ready', problem, edition: settings.edition, assistant: assistant(),
       connector: relay ? { paired: relay.paired, online: relay.online } : null,
+      account: signIn ? { name: signIn.nameFor(user), owner: user === OWNER } : null,
       companies,
       unconfirmed: posting.unconfirmed(),
       unresolved: log.unresolved().filter((e) => !posting.has(e.recordId)),
@@ -140,11 +159,8 @@ export function createApp(config: Config, o: Options) {
     return undefined;
   }
 
-  const dataDir = path.dirname(o.settingsFile);
-  const knowledge = new Knowledge(path.join(dataDir, 'tally-craft.db'), { now: o.now, keepBackups: onServer ? 14 : 3, rulesFile: path.join(dataDir, 'bank-rules.json') });
-  knowledge.backupIfDue();
   const bank = bankRoutes({
-    client, edition: () => settings.edition, knowledge, draft: (id) => posting.get(id),
+    client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id),
     ai: async (chosen) => {
       const key = provider && await keys[provider].get();
       if (!provider || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
@@ -219,7 +235,7 @@ export function createApp(config: Config, o: Options) {
       return { code, key: makeKey(onServer ? `https://${config.publicHost}` : `http://${host}`, code) };
     }
     if (method === 'POST' && a === 'password' && signIn) {
-      const done = await signIn.change(String(body?.current ?? ''), String(body?.password ?? ''), String(body?.again ?? ''));
+      const done = await signIn.change(user, String(body?.current ?? ''), String(body?.password ?? ''), String(body?.again ?? ''));
       if ('problem' in done) throw new Refused(done.problem);
       return { cookie: done.session };
     }
@@ -240,6 +256,37 @@ export function createApp(config: Config, o: Options) {
     return undefined;
   }
 
+  return { relay, api };
+  }
+
+  /** The owner's page of people: who has an account, and invites not yet used. */
+  const people = () => ({
+    people: knowledge.people().map((p) => ({ id: p.id, name: p.name, created: p.created, lastSeen: p.lastSeen, owner: p.id === OWNER })),
+    invites: knowledge.invites(), inviteDays: INVITE_DAYS,
+  });
+  function accounts(user: number, method: string, b: string | undefined, body: any): unknown {
+    if (!signIn || user !== OWNER) return undefined;
+    if (method === 'GET' && !b) return people();
+    if (method === 'POST' && b === 'invite') return { link: `https://${config.publicHost}/auth/join?code=${signIn.invite()}`, ...people() };
+    if (method === 'POST' && b === 'cancel') { knowledge.cancelInvite(Number(body?.id)); return people(); }
+    if (method === 'POST' && b === 'remove') {
+      const id = Number(body?.id);
+      if (id === OWNER) throw new Refused('The owner cannot be removed.');
+      if (!knowledge.people().some((p) => p.id === id)) throw new Refused('This person was already removed. Reload the page.');
+      if (body?.name !== signIn.nameFor(id)) throw new Refused('Type their sign-in name to remove them.');
+      signIn.remove(id);
+      desks.get(id)?.relay?.close();
+      desks.delete(id);
+      fs.rmSync(placeOf(id).keyDir, { recursive: true, force: true }); // their key, pairing, settings and log
+      return people();
+    }
+    return undefined;
+  }
+
+  /** On a site with several people, the connector's pairing code says whose Tally it is. */
+  const deskOfConnector = (authorization: string | undefined) =>
+    (signIn ? knowledge.people().map((p) => deskFor(p.id)) : [deskFor(OWNER)]).find((d) => d.relay?.owns(authorization)) ?? deskFor(OWNER);
+
   const hosts = new Set<string>();
   const server = http.createServer(async (req, res) => {
     const reply = (code: number, body: string | Buffer, type = 'application/json') => {
@@ -254,7 +301,10 @@ export function createApp(config: Config, o: Options) {
       if (!hosts.has(req.headers.host ?? '')) return fail(403, 'Open this app from its own address.');
       const url = new URL(req.url ?? '/', 'http://localhost');
       // The connector has no sign-in cookie: it proves itself with its pairing code.
-      if (relay && url.pathname.startsWith('/connector/') && await relay.handle(req, res, url.pathname, (n) => readText(req, n))) return;
+      if (relayed && url.pathname.startsWith('/connector/')) {
+        const { relay } = deskOfConnector(req.headers.authorization);
+        if (relay && await relay.handle(req, res, url.pathname, (n) => readText(req, n))) return;
+      }
       if (signIn) {
         const page = (code: number, problem = '', headers: Record<string, string> = {}, html = signIn.needsSetup ? setupPage : signInPage) => {
           res.writeHead(code, {
@@ -281,12 +331,27 @@ export function createApp(config: Config, o: Options) {
         if (url.pathname === '/auth/sign-in' && req.method === 'POST') {
           if (foreign()) return fail(403, 'Open this app from its own address.');
           if (signIn.needsSetup) return page(409, 'Choose a password first.');
-          const password = new URLSearchParams(await readText(req, 4_000)).get('password') ?? '';
-          const wait = signIn.lockedFor;
+          const form = new URLSearchParams(await readText(req, 4_000));
+          const name = nameOf(form.get('name') ?? '');
+          const wait = signIn.lockedFor(name);
           if (wait) return page(429, `Too many wrong passwords. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`);
-          const session = await signIn.attempt(password);
-          if (!session) return page(401, signIn.lockedFor ? 'Too many wrong passwords. Try again in 15 minutes.' : 'That password is not right.');
+          const session = await signIn.attempt(name, form.get('password') ?? '');
+          if (!session) return page(401, signIn.lockedFor(name) ? 'Too many wrong passwords. Try again in 15 minutes.' : 'That sign-in name or password is not right.');
           res.writeHead(303, { location: '/', 'set-cookie': signIn.cookie(session), 'cache-control': 'no-store' });
+          return res.end();
+        }
+        // An invite link. The page is shown to anyone with the link; the account is made only with a valid code, once.
+        if (url.pathname === '/auth/join' && req.method === 'GET') {
+          const code = url.searchParams.get('code') ?? '';
+          return page(signIn.inviteValid(code) ? 200 : 410, '', {}, () => joinPage(code, '', signIn.inviteValid(code)));
+        }
+        if (url.pathname === '/auth/join' && req.method === 'POST') {
+          if (foreign()) return fail(403, 'Open this app from its own address.');
+          const form = new URLSearchParams(await readText(req, 4_000));
+          const code = form.get('code') ?? '';
+          const done = await signIn.join(code, form.get('name') ?? '', form.get('password') ?? '', form.get('again') ?? '');
+          if ('problem' in done) return page(400, done.problem, {}, (p) => joinPage(code, p, signIn.inviteValid(code)));
+          res.writeHead(303, { location: '/', 'set-cookie': signIn.cookie(done.session), 'cache-control': 'no-store' });
           return res.end();
         }
         if (url.pathname === '/auth/sign-out' && req.method === 'POST') {
@@ -295,7 +360,7 @@ export function createApp(config: Config, o: Options) {
           res.writeHead(200, { 'set-cookie': SignIn.cleared, 'content-type': 'application/json', 'cache-control': 'no-store' });
           return res.end('{}');
         }
-        if (!signIn.signedIn(req.headers.cookie)) {
+        if (signIn.userOf(req.headers.cookie) === null) {
           if (url.pathname.startsWith('/api/')) return reply(401, JSON.stringify({ error: 'Sign in again.', signIn: true }));
           return req.method === 'GET' ? page(200) : fail(405, 'Not allowed');
         }
@@ -303,7 +368,10 @@ export function createApp(config: Config, o: Options) {
       if (url.pathname.startsWith('/api/')) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
-        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req, url.pathname === '/api/bank/read' ? 3_000_000 : 200_000) : null, req.headers.host ?? '');
+        const user = signIn?.userOf(req.headers.cookie) ?? OWNER;
+        const body = req.method === 'POST' ? await readJson(req, url.pathname === '/api/bank/read' ? 3_000_000 : 200_000) : null;
+        const [, , a, b] = url.pathname.split('/');
+        const result = a === 'people' ? accounts(user, req.method ?? '', b, body) : await deskFor(user).api(req.method ?? '', url, body, req.headers.host ?? '');
         if (signIn && result && typeof result === 'object' && 'cookie' in result) { // a new password: this device stays signed in
           res.setHeader('set-cookie', signIn.cookie(String(result.cookie)));
           return reply(200, '{}');
@@ -341,6 +409,7 @@ export function createApp(config: Config, o: Options) {
         const { port } = server.address() as { port: number };
         hosts.add(`localhost:${port}`).add(`127.0.0.1:${port}`);
         if (onServer) hosts.add(config.publicHost!);
+        const relay = deskFor(OWNER).relay;
         if (relay && process.env.TALLY_CRAFT_VIA_CONNECTOR === '1') {
           const { Connector } = await import('../connector/connector.ts');
           const c = new Connector({ site: `http://127.0.0.1:${port}`, code: relay.pair(), tallyPort: config.tallyPort, tallyTimeoutMs: o.tallyTimeoutMs });
@@ -351,7 +420,7 @@ export function createApp(config: Config, o: Options) {
         resolve(port);
       });
     }),
-    close: () => { void testConnector?.stop(); server.closeAllConnections(); server.close(); knowledge.close(); },
+    close: () => { void testConnector?.stop(); for (const d of desks.values()) d.relay?.close(); server.closeAllConnections(); server.close(); knowledge.close(); },
   };
 }
 

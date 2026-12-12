@@ -148,7 +148,7 @@ test('the database file: made once, kept per person and company, and never holdi
   const layoutColumns = (raw.prepare('pragma table_info(layouts)').all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(layoutColumns, ['id', 'user_id', 'fingerprint', 'bank', 'columns', 'source', 'times', 'first_used', 'last_used'], 'headings only: no rows of a statement');
   // A file from phase 1 (schema 1) gains the new columns and the layouts table when opened, keeping what it held.
-  raw.exec('drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
+  raw.exec('drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
   raw.close();
   k = new Knowledge(file);
   assert.deepEqual(k.decisions('c1').map((d) => [d.ledgerName, d.entryDate, d.sureEnough]), [['Vehicle', '', false], ['Vehicle', '', false]]);

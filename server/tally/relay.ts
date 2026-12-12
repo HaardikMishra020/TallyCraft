@@ -38,6 +38,18 @@ export class Relay {
   }
 
   get paired() { return !!this.#pairing; }
+  /** Whether a connector request carries this pairing's code: on a site with several people, which person's Tally it is. */
+  owns(authorization: string | undefined) {
+    const code = /^Bearer (tcc_[\w-]{43})$/.exec(String(authorization ?? ''))?.[1];
+    return !!this.#pairing && !!code && timingSafeEqual(hash(code), this.#pairing);
+  }
+  /** The person was removed: let go of a waiting connector, and refuse it from now on. */
+  close() {
+    this.#pairing = null;
+    this.#lastSeen = 0;
+    if (this.#parked) { clearTimeout(this.#parked.timer); send(this.#parked.res, 204); this.#parked = null; }
+    this.#job?.settle(new NotSent('This account was removed.'));
+  }
   get online() { return !!this.#parked || this.#now() - this.#lastSeen < ONLINE_MS; }
   get state(): TallyState { return this.online ? this.#reported : 'offline'; }
 

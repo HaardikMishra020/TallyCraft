@@ -3,7 +3,7 @@
 // After posting, the browser reports which drafts were bank lines; only drafts Tally confirmed are learned from (knowledge/).
 import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
-import type { Knowledge, NewDecision } from '../knowledge/db.ts';
+import type { Mine, NewDecision } from '../knowledge/db.ts';
 import { effective, learned, trustOf } from '../knowledge/learn.ts';
 import { localToday, Refused, type DraftView } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
@@ -13,7 +13,7 @@ import { readLines, type Columns } from './lines.ts';
 import { keyOf, NEAR_DAYS, ruleText, suggest, type BankType } from './suggest.ts';
 
 type Deps = {
-  client: TallyClient; edition: () => Edition; knowledge: Knowledge;
+  client: TallyClient; edition: () => Edition; knowledge: Mine;
   /** A draft from the approval steps, to check that a line really was posted before learning from it. */
   draft: (id: string) => DraftView | null;
   /** The chosen AI provider and its key, or a refusal. */

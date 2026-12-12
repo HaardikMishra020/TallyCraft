@@ -39,7 +39,19 @@ const MIGRATIONS = [
      columns text not null, source text not null check (source in ('person', 'ai', 'built-in')),
      times integer not null default 0, first_used integer not null, last_used integer not null,
      unique (user_id, fingerprint));`,
+  // Accounts on the server. The owner (user 1) keeps the password in the sign-in file, so `npm run set-password` can always reset it;
+  // everyone else's scrypt hash is here. An invite is kept as the hash of its code, and works once.
+  `alter table users add column password text not null default '';
+   alter table users add column last_seen integer not null default 0;
+   create table invites (
+     id integer primary key, code_hash text not null unique, made integer not null, expires integer not null,
+     used_by integer references users(id) on delete set null);`,
 ];
+
+/** One person's knowledge (`Knowledge.as`). */
+export type Mine = ReturnType<Knowledge['as']>;
+export type Person = { id: number; name: string; created: number; lastSeen: number };
+export type Invite = { id: number; made: number; expires: number };
 
 /** The one person of the laptop version, and of the server until it has accounts. */
 export const OWNER = 1;
@@ -157,6 +169,67 @@ export class Knowledge {
     return this.#tx(() => {
       const book = this.book(companyGuid, '', user);
       return ids.reduce((n, id) => n + Number(add.run(this.#now(), id, book).changes), 0);
+    });
+  }
+
+  /** A view of the knowledge of one person: what the bank import gets, so it cannot read or change anyone else's. */
+  as(user: number) {
+    return {
+      book: (companyGuid: string, companyName = '') => this.book(companyGuid, companyName, user),
+      rules: (companyGuid: string) => this.rules(companyGuid, user),
+      saveRule: (companyGuid: string, r: Rule) => this.saveRule(companyGuid, r, user),
+      deleteRule: (companyGuid: string, contains: string) => this.deleteRule(companyGuid, contains, user),
+      record: (companyGuid: string, list: NewDecision[]) => this.record(companyGuid, list, user),
+      decisions: (companyGuid: string) => this.decisions(companyGuid, user),
+      undo: (companyGuid: string, ids: number[]) => this.undo(companyGuid, ids, user),
+      layouts: () => this.layouts(user),
+      useLayout: (l: Pick<Layout, 'fingerprint' | 'bank' | 'columns' | 'source'>) => this.useLayout(l, user),
+      deleteLayout: (fingerprint: string) => this.deleteLayout(fingerprint, user),
+      backupIfDue: () => this.backupIfDue(),
+    };
+  }
+
+  people(): Person[] {
+    return (this.#db.prepare('select id, name, created, last_seen as lastSeen from users order by id').all() as any[])
+      .map((r) => ({ id: Number(r.id), name: String(r.name), created: Number(r.created), lastSeen: Number(r.lastSeen) }));
+  }
+  /** A person by sign-in name, with their password hash. */
+  personNamed(name: string): (Person & { password: string }) | null {
+    const r = this.#db.prepare('select id, name, created, last_seen as lastSeen, password from users where name = ?').get(name) as any;
+    return r ? { id: Number(r.id), name: r.name, created: Number(r.created), lastSeen: Number(r.lastSeen), password: r.password } : null;
+  }
+  setPassword(user: number, hash: string) { this.#db.prepare('update users set password = ? where id = ?').run(hash, user); }
+  seen(user: number) { this.#db.prepare('update users set last_seen = ? where id = ?').run(this.#now(), user); }
+  /** Takes the invite and adds the person in one step, so an invite makes one account only. Null if the invite is not valid any more. */
+  join(codeHash: string, name: string, hash: string): number | null {
+    return this.#tx(() => {
+      const invite = this.#db.prepare('select id from invites where code_hash = ? and used_by is null and expires > ?').get(codeHash, this.#now()) as { id: number } | undefined;
+      if (!invite) return null;
+      const id = Number(this.#db.prepare('insert into users (name, created, password) values (?, ?, ?)').run(name, this.#now(), hash).lastInsertRowid);
+      this.#db.prepare('update invites set used_by = ? where id = ?').run(id, invite.id);
+      return id;
+    });
+  }
+  inviteValid(codeHash: string) { return !!this.#db.prepare('select 1 from invites where code_hash = ? and used_by is null and expires > ?').get(codeHash, this.#now()); }
+  addInvite(codeHash: string, days: number) {
+    this.#db.prepare('insert into invites (code_hash, made, expires) values (?, ?, ?)').run(codeHash, this.#now(), this.#now() + days * DAY);
+  }
+  invites(): Invite[] {
+    return (this.#db.prepare('select id, made, expires from invites where used_by is null and expires > ? order by id').all(this.#now()) as any[])
+      .map((r) => ({ id: Number(r.id), made: Number(r.made), expires: Number(r.expires) }));
+  }
+  cancelInvite(id: number) { this.#db.prepare('delete from invites where id = ? and used_by is null').run(id); }
+  /** Deletes a person and everything they taught the app. Never the owner. */
+  removePerson(user: number) {
+    if (user === OWNER) throw new Error('The owner cannot be removed.');
+    this.#tx(() => {
+      const books = 'select id from books where user_id = ?';
+      this.#db.prepare(`delete from decisions where book_id in (${books})`).run(user);
+      this.#db.prepare(`delete from rules where book_id in (${books})`).run(user);
+      this.#db.prepare('delete from books where user_id = ?').run(user);
+      this.#db.prepare('delete from layouts where user_id = ?').run(user);
+      this.#db.prepare('update invites set used_by = null, expires = 0 where used_by = ?').run(user);
+      this.#db.prepare('delete from users where id = ?').run(user);
     });
   }
 

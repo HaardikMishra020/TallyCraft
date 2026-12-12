@@ -50,8 +50,8 @@ function call(method: string, url: string, o: { host?: string; headers?: Record<
     req.end(o.body);
   });
 }
-const signIn = (password: string, headers: Record<string, string> = {}) => call('POST', '/auth/sign-in', {
-  headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `https://${HOST}`, ...headers }, body: new URLSearchParams({ password }).toString(),
+const signIn = (password: string, headers: Record<string, string> = {}, name = 'owner') => call('POST', '/auth/sign-in', {
+  headers: { 'content-type': 'application/x-www-form-urlencoded', origin: `https://${HOST}`, ...headers }, body: new URLSearchParams({ name, password }).toString(),
 });
 const cookieOf = (r: Reply) => String(r.headers['set-cookie']?.[0] ?? '').split(';')[0];
 const tokenOf = (r: Reply) => /content="([0-9a-f]{64})"/.exec(r.body)?.[1] ?? '';
@@ -81,7 +81,7 @@ test('without a password the app starts in first-time setup: only the setup page
   const code = app!.setupCode!;
   assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   const page = await call('GET', '/');
-  assert.match(page.body, /Choose the password for this site/);
+  assert.match(page.body, /Choose the owner's password for this site/);
   assert.equal((await call('GET', '/api/status')).code, 401);
   assert.equal((await signIn('anything at all here')).code, 409);
   const setUp = (form: Record<string, string>, headers: Record<string, string> = {}) => call('POST', '/auth/setup', {
@@ -162,14 +162,18 @@ test('a sign-in form posted from another site is refused', async () => {
   assert.equal((await signIn(PASSWORD, { 'sec-fetch-site': 'same-origin' })).code, 303);
 });
 
-test('after 8 wrong passwords everyone waits 15 minutes, even with the right one', async () => {
+test('after 8 wrong passwords for a name it waits 15 minutes, even with the right one; after 40 in all, everyone waits', async () => {
   await start('server');
   for (let i = 0; i < 8; i++) await signIn(`wrong ${i}`);
   const locked = await signIn(PASSWORD);
   assert.deepEqual([locked.code, locked.headers['set-cookie']], [429, undefined]);
   assert.match(locked.body, /Try again in 15 minutes/);
+  assert.equal((await signIn(PASSWORD, {}, 'OWNER ')).code, 429, 'names are matched in small letters, without spaces');
+  assert.equal((await signIn('anything', {}, 'someone')).code, 401, 'another name is not held up');
   clock += 15 * 60_000 + 1000;
   assert.equal((await signIn(PASSWORD)).code, 303);
+  for (let i = 0; i < 40; i++) await signIn(`wrong ${i}`, {}, `name${i}`);
+  assert.equal((await signIn(PASSWORD)).code, 429);
 });
 
 test('a session ends after 7 days, or on signing out', async () => {

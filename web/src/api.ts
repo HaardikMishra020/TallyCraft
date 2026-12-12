@@ -26,6 +26,8 @@ export type Status = {
   tally: 'ready' | 'blocked' | 'closed' | 'offline' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
   /** Server mode: the connector on the user's computer. */
   connector?: { paired: boolean; online: boolean } | null;
+  /** Server mode: who is signed in. */
+  account?: { name: string; owner: boolean } | null;
   companies: OpenCompany[]; unconfirmed: DraftView[]; unresolved: LogEntry[];
 };
 
