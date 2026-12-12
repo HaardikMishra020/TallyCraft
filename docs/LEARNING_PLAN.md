@@ -1,7 +1,7 @@
 # Plan: a bank import that learns as it is used
 
-Status, 12 Dec 2026: phases 1 and 2 done (`server/knowledge/`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`), tried on the pretend Tally.
-Not yet tried on the real Tally. Phases 3 to 5 not started.
+Status, 12 Dec 2026: phases 1 to 3 done (`server/knowledge/`, `server/bank/layouts.ts`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`,
+`test/layouts.test.ts`), tried on the pretend Tally. Not yet tried on the real Tally or a real bank's file. Phases 4 and 5 not started.
 Builds on the bank import (`docs/BANK_IMPORT_PLAN.md`).
 
 Built in phase 1, and where it differs from the design below:
@@ -30,6 +30,20 @@ Built in phase 2:
 - **What it learned** page: head start, how each way of suggesting fared, the payees it knows with how sure and what happens next time,
   rules, recent learning with Undo and Restore, Forget for one payee, and Start fresh (with a confirmation). Forgetting is only undo decisions,
   so everything can be put back. Pinning and switching off a match are done with a rule or Forget.
+
+Built in phase 3:
+- **Layouts** (`server/bank/layouts.ts`, migration 3 adds `layouts`): the heading row's words, in order, are the fingerprint. A layout is saved
+  for the person (not per company) only when a statement read with it had no unreadable rows and its balance added up, so a wrong mapping is
+  not kept. Each clean read counts once; a second read of the same file after posting does not.
+- **Starting layouts** for the five sample banks (HDFC, SBI, ICICI, Axis, Kotak) live in code, not the database. A file matching one says
+  "This looks like a … download"; once it reads cleanly it becomes the person's, marked as started from the app's.
+- **Which bank:** the person's own layout's bank, else one bank named in the rows above the headings (by name or IFSC code), else the bank in the
+  Tally ledger's name. Shown with where it came from, and the person can change it; the choice is kept with the layout. Twenty Indian banks are known.
+- **The AI proposing columns** (`POST /api/bank/columns`, a button for a layout the app does not know): only the heading row is sent. Its answer is
+  kept only for columns of that heading, each used once, and the person checks the columns against the rows before reading.
+- A file with the person's own layout skips the column step ("Change the columns" opens it). Columns are no longer kept in the browser.
+- What it learned lists the layouts with their columns and how many statements read cleanly, with Delete.
+- Not done: date order and sign style per layout (the reader still works them out from the rows), and sharing layouts (phase 5).
 
 ## Goal
 
@@ -188,7 +202,7 @@ Each phase ends with tests, the practice app and the samples, then the real Tall
 1. **(Done.) Database and the learning core, on the laptop.** `node:sqlite`, migrations, backups. Decisions from posted and corrected lines, matches,
    confidence, ticking. Rules move from `bank-rules.json` into the database. The `CLAUDE.md` rule about databases is changed to say exactly what may be stored.
 2. **Knowledge page and the head start** from Tally's past vouchers. Level 3: correction rates per way of suggesting, and amount and day. (Done.)
-3. **Bank layouts:** fingerprints, bank detection, the AI proposing columns from the heading row, layouts remembered in the database instead of the browser.
+3. **Bank layouts:** fingerprints, bank detection, the AI proposing columns from the heading row, layouts remembered in the database instead of the browser. (Done.)
 4. **Accounts on the server:** invites, per-person sign-in, settings, AI key and connector pairing; knowledge per person + company.
    The connector and relay change, so `npm run test:connector` and a new connector build are needed.
 5. **Shared knowledge:** promotion of layouts, patterns and merchants after 3 people, owner removal, salted contributor counts.

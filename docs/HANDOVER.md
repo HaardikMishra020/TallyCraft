@@ -68,7 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
-| What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `docs/LEARNING_PLAN.md` |
+| What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `server/bank/layouts.ts` (statement layouts and which bank), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
@@ -81,7 +81,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 203 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 208 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -113,9 +113,10 @@ and first-time setup, the practice version live on the dev server, and the relay
 **Bank import, phase 1 done** on the pretend Tally: Excel and CSV statements become reviewed Receipts, Payments and Contras (`docs/BANK_IMPORT_PLAN.md`).
 Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in Education mode), a real bank's file, and statements of thousands of lines. Next: PDF, then bank reconciliation.
 
-**Learning bank import, phases 1 and 2 of 5 done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, sure lines come ticked, a head
+**Learning bank import, phases 1 to 3 of 5 done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, sure lines come ticked, a head
 start reads Tally's past year, the app holds back ticking when its sure lines keep being changed, and What it learned shows and undoes it all.
-Not yet tried on the real Tally. Next: phase 3, bank layouts kept in the database and the bank detected from the file.
+Statement layouts are remembered per person once a file reads cleanly, the bank is detected from the file, and the AI can propose columns from the
+headings alone. Not yet tried on the real Tally or a real bank's file. Next: phase 4, accounts on the server (a connector change).
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

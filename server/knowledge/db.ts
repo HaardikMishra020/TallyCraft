@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Layout, LayoutSource } from '../bank/layouts.ts';
+import type { Columns } from '../bank/lines.ts';
 import type { BankType, Rule } from '../bank/suggest.ts';
 import type { Decision, Source } from './learn.ts';
 
@@ -30,6 +32,13 @@ const MIGRATIONS = [
   // app was sure enough to tick the line, so that it can count how often its sure lines were changed.
   `alter table decisions add column entry_date text not null default '';
    alter table decisions add column sure_enough integer not null default 0;`,
+  // Statement layouts each person confirmed by reading a file cleanly with them: the heading row's fingerprint and the columns.
+  // They belong to the person, not a company: a bank's download looks the same in every company.
+  `create table layouts (
+     id integer primary key, user_id integer not null references users(id), fingerprint text not null, bank text not null default '',
+     columns text not null, source text not null check (source in ('person', 'ai', 'built-in')),
+     times integer not null default 0, first_used integer not null, last_used integer not null,
+     unique (user_id, fingerprint));`,
 ];
 
 /** The one person of the laptop version, and of the server until it has accounts. */
@@ -150,6 +159,20 @@ export class Knowledge {
       return ids.reduce((n, id) => n + Number(add.run(this.#now(), id, book).changes), 0);
     });
   }
+
+  /** The person's layouts, most used first. */
+  layouts(user = OWNER): Layout[] {
+    const rows = this.#db.prepare(`select fingerprint, bank, columns, source, times, last_used as lastUsed from layouts where user_id = ? order by times desc, last_used desc`).all(user) as any[];
+    return rows.map((r) => ({ fingerprint: r.fingerprint, bank: r.bank, columns: JSON.parse(r.columns) as Columns, source: r.source as LayoutSource, times: Number(r.times), lastUsed: Number(r.lastUsed) }));
+  }
+  /** Counts one more statement read cleanly with this layout. The first save decides its source; later ones may change the bank and columns. */
+  useLayout(l: Pick<Layout, 'fingerprint' | 'bank' | 'columns' | 'source'>, user = OWNER) {
+    const now = this.#now();
+    this.#db.prepare(`insert into layouts (user_id, fingerprint, bank, columns, source, times, first_used, last_used) values (?, ?, ?, ?, ?, 1, ?, ?)
+      on conflict (user_id, fingerprint) do update set bank = excluded.bank, columns = excluded.columns, times = times + 1, last_used = excluded.last_used`)
+      .run(user, l.fingerprint, l.bank, JSON.stringify(l.columns), l.source, now, now);
+  }
+  deleteLayout(fingerprint: string, user = OWNER) { this.#db.prepare('delete from layouts where user_id = ? and fingerprint = ?').run(user, fingerprint); }
 
   /** A copy of the whole file once a day, in backups/ next to it, keeping the latest few. */
   backupIfDue() {

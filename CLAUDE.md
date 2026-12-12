@@ -18,8 +18,9 @@ turned out wrong, some of which froze Tally.
 - Never send a period with a ledger list: it hangs Tally (R23). Statements come from `server/statement.ts`.
 - AI features may only fill in a form that the app already has (a voucher, a ledger or group, an inventory master, or the change, cancel or delete
   of a saved voucher or ledger). The person then checks it through the same `prepare` and approval. AI never approves, and never builds requests.
-- The AI sees only the user's typed words and today's date. Do not send it ledgers, bills or balances without asking the user. The one other thing it
-  may see, agreed with the user: bank narrations the app could not place, when the person presses Ask, with long numbers hidden (`server/bank/ask.ts`).
+- The AI sees only the user's typed words and today's date. Do not send it ledgers, bills or balances without asking the user. The other things it
+  may see, agreed with the user, only when the person presses Ask (`server/bank/ask.ts`): bank narrations the app could not place, with long numbers
+  hidden, and a statement's heading row.
 - Never trust an AI answer. `server/assistant/drafts.ts` (receipts and payments) and `forms.ts` (everything else) keep a value only if the user
   wrote it, and match ledgers, items, groups, bills and saved vouchers locally. When unsure, leave the field empty and say why. Only the connectors in
   `server/assistant/` (`claude.ts`, `groq.ts`) call an AI.
@@ -29,7 +30,8 @@ turned out wrong, some of which froze Tally.
   stopping at the first that is not confirmed. Never post a line the person did not tick, never split a line into a guessed tax, and keep the statement in memory only.
   Statements in tests are made up (`tools/bank-samples.ts`): never commit a real one.
 - The bank import learns only from lines Tally confirmed: `/api/bank/learn` takes what was posted from the draft, never from the browser.
-  The database keeps payee words, the chosen ledger, amount and day; never statements, full narrations, references, balances, account
+  The database keeps payee words, the chosen ledger, amount and day, and statement column headings;
+  never statements, full narrations, references, balances, account
   numbers or keys. Decisions are only added (an undo is a new one), and knowledge is worked out from them (`learn.ts`). A schema change is a new
   step at the end of `MIGRATIONS` in `server/knowledge/db.ts`; never edit a released one. Only the person's own decisions or rules may tick a line,
   and only while their record of being kept is good (`trustOf`). The head start from past vouchers only reads Tally.

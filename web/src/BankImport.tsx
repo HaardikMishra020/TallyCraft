@@ -3,6 +3,7 @@
 // then reported to the server, which learns from them; lines the app is sure of come ticked next time.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Answer } from '../../server/bank/ask.ts';
+import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } from '../../server/bank/layouts.ts';
 import { COLUMN_NAMES, findHeader, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
 import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
 import { api, money, showDate, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
@@ -43,6 +44,16 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const [ruleFor, setRuleFor] = useState<{ row: number; contains: string } | null>(null);
   const [aiNote, setAiNote] = useState('');
   const [learnNote, setLearnNote] = useState('');
+  /** Layouts the person confirmed, then the ones the app starts with; and the banks it knows. */
+  const [layouts, setLayouts] = useState<{ mine: Layout[]; builtIn: Layout[]; banks: { code: string; name: string }[] }>({ mine: [], builtIn: [], banks: [] });
+  const loadLayouts = () => api<typeof layouts>('bank/layouts').then(setLayouts, () => {});
+  useEffect(() => { void loadLayouts(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The layout this file's heading row matched, if any. */
+  const [known, setKnown] = useState<Layout | null>(null);
+  const [bankPick, setBankPick] = useState<string | null>(null);
+  const [proposedBy, setProposedBy] = useState<'ai' | null>(null);
+  const [showColumns, setShowColumns] = useState(true);
+  const [columnsNote, setColumnsNote] = useState('');
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (bankGuid) keep(`bank-ledger:${company.guid}`, bankGuid); }, [bankGuid, company.guid]);
@@ -70,21 +81,29 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
     try {
       const { rowsOf } = await import('../../server/bank/file.ts'); // the spreadsheet reader loads only when needed
       const all = rowsOf(new Uint8Array(await f.arrayBuffer()));
-      const header = findHeader(all);
+      // A heading row the person confirmed before (or one the app starts with) gives the columns; otherwise they are guessed.
+      const match = findLayout(all, [...layouts.mine, ...layouts.builtIn]);
+      const header = match?.at ?? findHeader(all);
       const at = header >= 0 ? header : 0;
       setFile({ name: f.name, rows: all, header: at });
-      setColumns(remembered(`bank-columns:${all[at]?.join('|')}`) ?? guessColumns(all[at] ?? []));
+      setKnown(match?.layout ?? null); setBankPick(null); setProposedBy(null); setColumnsNote('');
+      setColumns(match?.layout.columns ?? guessColumns(all[at] ?? []));
+      setShowColumns(!match || !layouts.mine.includes(match.layout));
       if (header < 0) setError('The column headings were not found. Choose the heading row and the columns below.');
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
 
-  const readAgain = () => api<Result>('bank/read', { companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2 });
+  /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
+  const readAgain = (confirm = false) => api<Result>('bank/read', {
+    companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2,
+    ...(confirm ? { header: file!.rows[file!.header] ?? [], bank: bankCode, proposedBy } : {}),
+  });
   async function readStatement() {
     if (!file || !bank) return;
     setError(''); setLearnNote(''); setBusy('Reading the lines and checking Tally…');
-    keep(`bank-columns:${file.rows[file.header]?.join('|')}`, columns);
     try {
-      const r = await readAgain();
+      const r = await readAgain(true);
+      void loadLayouts();
       setResult(r);
       setRows(r.lines.map(rowOf));
       setFilter('all');
@@ -208,6 +227,26 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
     }
   }
 
+  /** The heading row is one of the person's own layouts: it read cleanly before. */
+  const own = !!known && layouts.mine.some((l) => l.fingerprint === known.fingerprint);
+  const detected = file ? detectBank(file.rows.slice(0, file.header), bank?.name ?? '', known, own) : null;
+  const bankCode = bankPick ?? detected?.code ?? '';
+  const pickRow = (h: number) => {
+    const row = file!.rows[h] ?? [];
+    const k = [...layouts.mine, ...layouts.builtIn].find((l) => l.fingerprint && l.fingerprint === fingerprintOf(row)) ?? null;
+    setFile({ ...file!, header: h }); setKnown(k); setProposedBy(null); setColumnsNote('');
+    setColumns(k?.columns ?? guessColumns(row));
+  };
+  async function askColumns() {
+    if (!provider || !file) return;
+    setBusy(`Asking ${provider.name} which column is which…`); setError(''); setColumnsNote('');
+    try {
+      const c = await api<Columns>('bank/columns', { provider: provider.id, header: file.rows[file.header] ?? [] });
+      setColumns(c); setProposedBy('ai'); setShowColumns(true);
+      setColumnsNote(`${provider.name} proposed these from the headings alone.${enough(c) ? '' : ' It could not tell some of them: choose those yourself.'} Check each column against the rows below, then read the statement.`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+
   const totals = (list: Row[]) => list.reduce((t, r) => (r.direction === 'in' ? { ...t, in: t.in + r.paise } : { ...t, out: t.out + r.paise }), { in: 0, out: 0 });
   const header = file?.rows[file.header] ?? [];
   const preview = useMemo(() => file?.rows.slice(file.header + 1, file.header + 6) ?? [], [file]);
@@ -235,9 +274,25 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
       {file && !result && (
         <section className="columns-step">
           <h2>Columns in {file.name}</h2>
-          <p>Check which column holds what. The app remembers this for the next statement of the same layout.</p>
-          <div className="field"><label htmlFor="bank-header">Heading row</label>
-            <select id="bank-header" value={file.header} onChange={(e) => { const h = Number(e.target.value); setFile({ ...file, header: h }); setColumns(guessColumns(file.rows[h] ?? [])); }}>
+          {own
+            ? <p>Your layout{known.bank ? ` for ${bankName(known.bank)}` : ''}, read cleanly {known.times === 1 ? 'once' : `${known.times} times`} before. The columns are as you had them.</p>
+            : known ? <p>This looks like a {bankName(known.bank)} download. Check which column holds what: once a statement reads cleanly, the layout is yours and remembered.</p>
+            : <p>A layout the app has not seen. Check which column holds what: once a statement reads cleanly, the layout is remembered for next time.</p>}
+          <div className="tools">
+            <div className="field"><label htmlFor="bank-bank">Bank</label>
+              <select id="bank-bank" value={bankCode} onChange={(e) => setBankPick(e.target.value)}>
+                <option value="">Not known</option>{layouts.banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+              </select>
+              <small className="hint">{bankPick !== null ? 'Chosen by you.' : detected?.why === 'layout' ? 'From the layout.' : detected?.why === 'title' ? 'Named at the top of the file.' : detected?.why === 'ledger' ? `From the ledger name ${bank?.name}.` : 'Choose it, so the layout is kept with its bank.'}</small></div>
+            {!showColumns && <button onClick={() => setShowColumns(true)}>Change the columns</button>}
+            {showColumns && !known && (
+              <button disabled={!provider || working || offline} onClick={() => void askColumns()} title={provider ? '' : 'Choose an AI provider and save its key in Settings first.'}>Ask {provider?.name ?? 'the AI'} which column is which</button>
+            )}
+          </div>
+          {showColumns && !known && <p className="hint">Only the heading row is sent to the AI, never the statement's lines.</p>}
+          {columnsNote && <p className="alert plain" role="status">{columnsNote}</p>}
+          {showColumns && <><div className="field"><label htmlFor="bank-header">Heading row</label>
+            <select id="bank-header" value={file.header} onChange={(e) => pickRow(Number(e.target.value))}>
               {file.rows.slice(0, 60).map((r, i) => <option key={i} value={i}>Row {i + 1}: {r.filter(Boolean).join(' · ').slice(0, 80) || '(empty)'}</option>)}
             </select></div>
           <div className="columns">
@@ -247,13 +302,13 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
                   <option value={-1}>None</option>{header.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}
                 </select></div>
             ))}
-          </div>
+          </div></>}
           <div className="sheet"><table>
             <thead><tr>{header.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
             <tbody>{preview.map((r, i) => <tr key={i}>{header.map((_, j) => <td key={j}>{r[j]}</td>)}</tr>)}</tbody>
           </table></div>
           <div className="row"><span>{bank ? `Into ${bank.name}` : 'Choose the bank ledger above.'}</span>
-            <button className="primary" disabled={!bank || working || offline} onClick={() => void readStatement()}>Read the statement</button></div>
+            <button className="primary" disabled={!bank || working || offline || !enough(columns)} onClick={() => void readStatement()}>Read the statement</button></div>
         </section>
       )}
 

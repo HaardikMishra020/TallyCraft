@@ -1,6 +1,8 @@
 // What the bank import has learned in one company: from lines the person posted, and from Tally's past vouchers if they asked.
 // Everything here can be explained and undone. It changes only suggestions: nothing on this page reaches Tally.
 import { useEffect, useRef, useState } from 'react';
+import { bankName, type Layout } from '../../server/bank/layouts.ts';
+import { COLUMN_NAMES, type Columns } from '../../server/bank/lines.ts';
 import type { Rule } from '../../server/bank/suggest.ts';
 import { clear, LEARN, type Decision, type Match, type Trust } from '../../server/knowledge/learn.ts';
 import { api, money, showDate, type Ledger, type OpenCompany } from './api.ts';
@@ -38,7 +40,15 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
   const [bankGuid, setBankGuid] = useState(() => { try { return JSON.parse(localStorage.getItem(`bank-ledger:${company.guid}`) ?? '""'); } catch { return ''; } });
   const nameOf = (g: string) => (ledgers ?? []).find((l) => l.guid === g)?.name ?? '';
 
-  const load = () => api<Learned>(`bank/knowledge?company=${encodeURIComponent(company.guid)}`).then((d) => { setData(d); setError(''); }, (e) => setError((e as Error).message));
+  const [layouts, setLayouts] = useState<Layout[]>([]);
+  const load = () => Promise.all([
+    api<Learned>(`bank/knowledge?company=${encodeURIComponent(company.guid)}`).then((d) => { setData(d); setError(''); }, (e) => setError((e as Error).message)),
+    api<{ mine: Layout[] }>('bank/layouts').then((l) => setLayouts(l.mine), () => {}),
+  ]);
+  const deleteLayout = (l: Layout) => act('Deleting the layout…', async () => {
+    await api('bank/layouts', { fingerprint: l.fingerprint, delete: true });
+    return `Deleted the layout${l.bank ? ` for ${bankName(l.bank)}` : ''}. The next statement like it is guessed again.`;
+  });
   useEffect(() => { if (visible) void load(); }, [visible, company.guid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(what: string, f: () => Promise<string>) {
@@ -74,7 +84,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
 
   const shown = (data?.matches ?? []).filter((m) => !find || m.key.includes(find.toUpperCase()) || m.candidates.some((c) => c.ledgerName.toUpperCase().includes(find.toUpperCase())));
   const poor = data && (['learned', 'rule'] as const).filter((w) => data.trust[w].level === 'poor');
-  const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length;
+  const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length && !layouts.length;
 
   return (
     <div className="knowledge">
@@ -149,9 +159,32 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
             </section>
           )}
 
+          {layouts.length > 0 && (
+            <section>
+              <h2>Statement layouts ({layouts.length})</h2>
+              <p className="hint">Kept for you in every company: a bank's download looks the same everywhere. Only the column headings are kept, never a statement.</p>
+              <div className="sheet"><table>
+                <thead><tr><th>Bank</th><th>Columns</th><th className="num">Statements read</th><th>Last</th><th><span className="sr">Delete</span></th></tr></thead>
+                <tbody>{layouts.map((l) => {
+                  const heads = l.fingerprint.split('|');
+                  return (
+                    <tr key={l.fingerprint}>
+                      <td className="payee">{bankName(l.bank) || 'Not known'}<small>{l.source === 'ai' ? 'Columns proposed by the AI, checked by you' : l.source === 'built-in' ? 'Started from a layout the app knows' : 'Columns set by you'}</small></td>
+                      <td className="layout"><dl>{(Object.keys(COLUMN_NAMES) as (keyof Columns)[]).filter((k) => l.columns[k] >= 0).map((k) => (
+                        <div key={k}><dt>{COLUMN_NAMES[k].replace(/ \(.*\)$/, '')}</dt><dd>{heads[l.columns[k]] || `column ${l.columns[k] + 1}`}</dd></div>))}</dl></td>
+                      <td className="num">{l.times}</td>
+                      <td className="nowrap">{day(l.lastUsed)}</td>
+                      <td><button className="quiet" disabled={!!busy} onClick={() => void deleteLayout(l)}>Delete</button></td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+            </section>
+          )}
+
           <section>
             <h2>Recent learning</h2>
-            <div className="sheet"><table>
+            {!data.recent.length ? <p className="hint">Nothing learned in {company.name} yet: post statement lines, or learn from past entries above.</p> : <div className="sheet"><table>
               <thead><tr><th>When</th><th>From</th><th>Words</th><th>Ledger</th><th className="num">Amount</th><th><span className="sr">Undo</span></th></tr></thead>
               <tbody>{data.recent.map((d) => (
                 <tr key={d.id} className={d.undone ? 'undone' : ''}>
@@ -165,7 +198,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                     : <button className="quiet" disabled={!!busy} onClick={() => void undo(d)}>{d.source === 'undo' && !d.restores ? 'Restore' : 'Undo'}</button>}</td>
                 </tr>
               ))}</tbody>
-            </table></div>
+            </table></div>}
           </section>
 
           <section>

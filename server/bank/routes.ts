@@ -7,7 +7,8 @@ import type { Knowledge, NewDecision } from '../knowledge/db.ts';
 import { effective, learned, trustOf } from '../knowledge/learn.ts';
 import { localToday, Refused, type DraftView } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
-import { job, MAX_ASK, placeAnswer } from './ask.ts';
+import { columnsJob, job, MAX_ASK, placeAnswer } from './ask.ts';
+import { BANKS, BUILT_IN, checkColumns, fingerprintOf, type LayoutSource } from './layouts.ts';
 import { readLines, type Columns } from './lines.ts';
 import { keyOf, NEAR_DAYS, ruleText, suggest, type BankType } from './suggest.ts';
 
@@ -48,6 +49,14 @@ export function bankRoutes(d: Deps) {
     const company = await d.client.company(guid);
     const setup = await d.client.setup(guid);
     const read = readLines(rows, columns, first);
+    // A statement that read cleanly confirms its layout: the person's own from then on. A second read of the same file sends no heading.
+    const header = Array.isArray(body?.header) && body.header.length <= 60 && body.header.every((h: unknown) => typeof h === 'string' && h.length <= 200) ? body.header as string[] : null;
+    const fingerprint = header ? fingerprintOf(header) : '';
+    if (fingerprint && read.lines.length && !read.problems.length && read.balance?.brokenAt == null) {
+      const known = d.knowledge.layouts().find((l) => l.fingerprint === fingerprint) ?? BUILT_IN.find((l) => l.fingerprint === fingerprint);
+      const source: LayoutSource = known?.source ?? (body?.proposedBy === 'ai' ? 'ai' : 'person');
+      d.knowledge.useLayout({ fingerprint, bank: BANKS.some((b) => b.code === body?.bank) ? body.bank : '', columns: checkColumns(columns, header!.length), source });
+    }
     if (!read.lines.length) return { ...read, lines: [], contraGuid: null };
     const today = localToday();
     const from = shift(read.lines[0].date, -NEAR_DAYS), to = shift(read.lines[read.lines.length - 1].date, NEAR_DAYS);
@@ -171,6 +180,17 @@ export function bankRoutes(d: Deps) {
     return { vouchers: mine, learned: added, noWords, already: before + list.length - added };
   }
 
+  /** The AI's proposal of which column is which, from the heading row alone. The person checks it before anything is read. */
+  async function columns(body: any) {
+    const header = body?.header;
+    if (!Array.isArray(header) || header.length < 2 || header.length > 60 || !header.every((h: unknown) => typeof h === 'string' && h.length <= 200)) {
+      throw new Refused('Choose the heading row first.');
+    }
+    const { reader, key } = await d.ai(body?.provider);
+    const raw = await reader.ask(key, columnsJob(header)) as Record<string, unknown>;
+    return checkColumns(raw ?? {}, header.length);
+  }
+
   /** Everything learned for this company, for the Knowledge page. Reads no Tally. */
   function knowledge(guid: string) {
     const all = d.knowledge.decisions(guid);
@@ -207,6 +227,13 @@ export function bankRoutes(d: Deps) {
     if (method === 'POST' && what === 'history') return history(body);
     if (method === 'GET' && what === 'knowledge') return knowledge(url.searchParams.get('company') ?? '');
     if (method === 'POST' && what === 'forget') return forget(body);
+    if (method === 'GET' && what === 'layouts') return { mine: d.knowledge.layouts(), builtIn: BUILT_IN, banks: BANKS.map((b) => ({ code: b.code, name: b.name })) };
+    if (method === 'POST' && what === 'layouts') {
+      if (typeof body?.fingerprint !== 'string' || body?.delete !== true) throw new Refused('Choose a layout to delete.');
+      d.knowledge.deleteLayout(body.fingerprint);
+      return { mine: d.knowledge.layouts() };
+    }
+    if (method === 'POST' && what === 'columns') return columns(body);
     if (method === 'POST' && what === 'undo') {
       const guid = String(body?.companyGuid ?? '');
       const all = d.knowledge.decisions(guid);

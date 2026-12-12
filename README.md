@@ -18,6 +18,8 @@ Tally holds the books. The one database file keeps only what the bank import lea
   lines already in Tally are found, and the balance is checked. You tick and approve; each line is then posted and read back like a typed entry.
   It learns from what you post: after the same choice three times in a row, such lines come ticked. A correction makes it ask again.
   It can start from your past year of entries in Tally, and **What it learned** shows everything it knows, with Undo.
+  It recognises the bank from the file and remembers each bank's columns once a statement reads cleanly. For a new layout the AI can propose
+  the columns from the headings alone.
 - **AI box:** turns sentences into filled-in forms for anything the app can do: vouchers of every type offered, ledgers and groups, inventory masters, and edits, cancels or deletes of saved vouchers and ledgers. It shows what it understood and what is missing. It can never approve or post. You bring your own Claude or Groq key.
 - **Tally's own keys:** F4 to F9, Ctrl A, Alt C, F2, F3 and more. Press F1 in the app for the list. Every key also has a button.
 
@@ -95,7 +97,7 @@ The `data` folder is not in git, so back them up yourself.
 | --- | --- |
 | `data/approvals.jsonl` | Who approved what and when, and the result. No parties, amounts or narrations |
 | `data/settings.json` | Tally version and AI provider |
-| `data/tally-craft.db` | What the bank import learned from lines you posted (payee words, the ledger, amount and day) and your rules. No statements or full narrations. A copy is made in `data/backups/` once a day, keeping 3 (14 on the server) |
+| `data/tally-craft.db` | What the bank import learned from lines you posted (payee words, the ledger, amount and day), your rules, and the column headings of statement layouts. No statements or full narrations. A copy is made in `data/backups/` once a day, keeping 3 (14 on the server) |
 | `data/ai-key-…` | Your AI key, encrypted. It does not work for another Windows user or computer |
 | `data/connector.json` | Only with `npm run connector`: the site's address and the pairing code. Pair again from the site's Settings if it is lost. The desktop app keeps its own, encrypted, in `%APPDATA%\Tally Craft Connector` |
 
