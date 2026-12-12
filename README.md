@@ -14,7 +14,7 @@ Tally holds the books. The one database file keeps only what the bank import lea
 - **Inventory:** create stock items (with opening stock in a godown), units, stock groups, categories and godowns, and see every item with its stock.
 - **Reports:** Balance Sheet, Profit & Loss, Trial Balance, Ratio Analysis, cash and bank, receivables, payables, and stock by group, category and godown, for any period.
   The figures are Tally's own. Click a group to open its parts, and a ledger to open its statement.
-- **Bank import:** read a statement downloaded from the bank as Excel or CSV. Each line becomes a suggested receipt, payment or contra with its ledger,
+- **Bank import:** read a statement downloaded from the bank as Excel, CSV or a text PDF. Each line becomes a suggested receipt, payment or contra with its ledger,
   lines already in Tally are found, and the balance is checked. You tick and approve; each line is then posted and read back like a typed entry.
   It learns from what you post: after the same choice three times in a row, such lines come ticked. A correction makes it ask again.
   It can start from your past year of entries in Tally, and **What it learned** shows everything it knows, with Undo.

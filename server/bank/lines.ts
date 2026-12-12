@@ -183,8 +183,11 @@ export function summaryFigures(rows: string[][]): Figures {
 }
 
 /** Reads the rows after the header. `first` is the file row number of rows[0], counted from 1.
- * `period` is the one the title rows above the header give (`findPeriod`), when they give one. */
-export function readLines(rows: string[][], c: Columns, first: number, period: { from: string; to: string } | null = null): Read {
+ * `period` is the one the title rows above the header give (`findPeriod`), when they give one.
+ * `places` names where each of `rows` is in a PDF ("Page 2, line 14"), where a row number would mean nothing. */
+export function readLines(rows: string[][], c: Columns, first: number, period: { from: string; to: string } | null = null, places: string[] | null = null): Read {
+  const where = (at: number) => places?.[at - first] ?? `Row ${at}`;
+  const whereIn = (at: number) => (places?.[at - first] ? `on ${places[at - first].replace(/^P/, 'p')}` : `at row ${at}`);
   if (!enough(c)) return { lines: [], skipped: 0, problems: ['Choose the date, narration and amount columns.'], reversed: false, balance: null, leftOut: [], summary: null, period: null };
   const lines: Line[] = [];
   const problems: string[] = [];
@@ -228,7 +231,7 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
         const bal = c.balance >= 0 ? readMoney(cell(row, c.balance)) : null, last = lines[lines.length - 1];
         const s = signedOf(out ? 'out' : 'in', out || inn);
         const carriesOn = bal !== null && last?.balance != null && (bal === last.balance + s || last.balance === bal + signedOf(last.direction, last.paise));
-        if (!carriesOn) { problems.push(`Row ${at}: it looks like a transaction, but it comes after ${ended.why} at row ${ended.at}. Check the file, or download it again.`); return; }
+        if (!carriesOn) { problems.push(`${where(at)}: it looks like a transaction, but it comes after ${ended.why} ${whereIn(ended.at)}. Check the file, or download it again.`); return; }
         ended = null;
       } else { after.push(row); leave(at, row, filled.length === 1 && !figureOf(filled[0]) && !SUMMARY_TITLE.test(filled[0]) ? 'a note' : `part of ${ended.why}`); return; }
     }
@@ -241,24 +244,24 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
       // A row without a date is a title, a total or a note, unless it holds an amount and something that looks like a date.
       // An amount or a rate there ("4,75,399.62 CR", "7.5%") is never a date. The balance check still catches a real line left out.
       const raw = cell(row, c.date);
-      if (hasAmount && dateLike(raw) && !SUMMARY.test(row.join(' '))) problems.push(`Row ${at}: the date "${raw}" could not be read.`);
+      if (hasAmount && dateLike(raw) && !SUMMARY.test(row.join(' '))) problems.push(`${where(at)}: the date "${raw}" could not be read.`);
       else leave(at, row, filled.length === 1 ? 'a note' : hasAmount ? 'a total or balance' : 'no date');
       return;
     }
     const narration = cell(row, c.narration);
     if (SUMMARY_START.test(narration)) { leave(at, row, 'an opening, closing or total row'); return; }
-    if (bad || (out > 0 && inn > 0)) { problems.push(`Row ${at}: it is not clear whether money came in or went out.`); return; }
+    if (bad || (out > 0 && inn > 0)) { problems.push(`${where(at)}: it is not clear whether money came in or went out.`); return; }
     if (!hasAmount) { leave(at, row, 'no amount'); return; }
     const balance = c.balance >= 0 ? readMoney(cell(row, c.balance)) : null;
-    if (c.balance >= 0 && balance === null) { problems.push(`Row ${at}: the balance "${cell(row, c.balance)}" could not be read.`); return; }
-    if (!narration) { problems.push(`Row ${at}: the narration is empty.`); return; }
+    if (c.balance >= 0 && balance === null) { problems.push(`${where(at)}: the balance "${cell(row, c.balance)}" could not be read.`); return; }
+    if (!narration) { problems.push(`${where(at)}: the narration is empty.`); return; }
     lines.push({ row: at, date, narration, reference: cell(row, c.reference).replace(/^0+$/, ''), paise: out || inn, direction: out ? 'out' : 'in', balance });
   });
   if (lines.length > MAX_LINES) return { lines: [], skipped, problems: [`This statement has ${lines.length} lines. Import at most ${MAX_LINES} at a time: download a shorter period.`], reversed: false, balance: null, leftOut: [], summary: null, period: null };
   const reversed = lines.length > 1 && lines[0].date > lines[lines.length - 1].date;
   if (reversed) lines.reverse();
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i].date < lines[i - 1].date) { problems.push(`Row ${lines[i].row}: the dates are not in order. Check that the file is one statement.`); break; }
+    if (lines[i].date < lines[i - 1].date) { problems.push(`${where(lines[i].row)}: the dates are not in order. Check that the file is one statement.`); break; }
   }
   let balance: Read['balance'] = null;
   if (c.balance >= 0 && lines.length) {
@@ -273,7 +276,7 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
   const within = period ?? findPeriod(after);
   if (within) {
     const outside = lines.filter((l) => l.date < within.from || l.date > within.to);
-    for (const l of outside.slice(0, 5)) problems.push(`Row ${l.row}: it is dated ${showDay(l.date)}, outside the statement's period ${showDay(within.from)} to ${showDay(within.to)}.`);
+    for (const l of outside.slice(0, 5)) problems.push(`${where(l.row)}: it is dated ${showDay(l.date)}, outside the statement's period ${showDay(within.from)} to ${showDay(within.to)}.`);
     if (outside.length > 5) problems.push(`And ${outside.length - 5} more lines outside the statement's period.`);
   }
 

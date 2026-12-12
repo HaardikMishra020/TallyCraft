@@ -36,7 +36,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
   const [bankGuid, setBankGuid] = useState<string>(() => remembered(`bank-ledger:${company.guid}`) ?? '');
   const bank = banks.find((l) => l.guid === bankGuid);
-  const [file, setFile] = useState<{ name: string; rows: string[][]; header: number } | null>(null);
+  const [file, setFile] = useState<{ name: string; rows: string[][]; header: number; places: string[] | null } | null>(null);
+  /** Where a row is: "Row 44", or in a PDF "Page 2, line 14". */
+  const placeOf = (row: number) => file?.places?.[row - 1] ?? `Row ${row}`;
   const [columns, setColumns] = useState<Columns>(NO_COLUMNS);
   const [result, setResult] = useState<Result | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -85,13 +87,13 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
     setError(''); setResult(null); setRows([]); setFile(null); setDoneNote('');
     setBusy('Reading the file…');
     try {
-      const { rowsOf } = await import('../../server/bank/file.ts'); // the spreadsheet reader loads only when needed
-      const all = rowsOf(new Uint8Array(await f.arrayBuffer()));
+      const { statementRows } = await import('../../server/bank/file.ts'); // the file readers load only when needed
+      const { rows: all, places } = await statementRows(new Uint8Array(await f.arrayBuffer()));
       // A heading row the person confirmed before (or one the app starts with) gives the columns; otherwise they are guessed.
       const match = findLayout(all, [...layouts.mine, ...layouts.shared, ...layouts.builtIn]);
       const header = match?.at ?? findHeader(all);
       const at = header >= 0 ? header : 0;
-      setFile({ name: f.name, rows: all, header: at });
+      setFile({ name: f.name, rows: all, header: at, places });
       setKnown(match?.layout ?? null); setBankPick(null); setProposedBy(null); setColumnsNote('');
       setColumns(match?.layout.columns ?? guessColumns(all[at] ?? []));
       setShowColumns(!match || !layouts.mine.includes(match.layout));
@@ -102,6 +104,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
   const readAgain = (confirm = false) => api<Result>('bank/read', {
     companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2,
+    places: file!.places?.slice(file!.header + 1) ?? null,
     // Only the period the title rows give, never the rows themselves: they hold the account's details.
     period: findPeriod(file!.rows.slice(0, file!.header)),
     ...(confirm ? { header: file!.rows[file!.header] ?? [], bank: bankCode, proposedBy } : {}),
@@ -274,14 +277,14 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
 
   return (
     <div className="bank">
-      <p className="lede">Bring in a statement downloaded from your bank as Excel or CSV. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>
+      <p className="lede">Bring in a statement downloaded from your bank as Excel, CSV or PDF. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>
       <div className="tools">
         <div className="field"><label htmlFor="bank-ledger">Bank ledger in {company.name}</label>
           <select id="bank-ledger" value={bankGuid} onChange={(e) => { setBankGuid(e.target.value); setResult(null); setRows([]); }} disabled={working}>
             <option value="">Choose…</option>{banks.map((l) => <option key={l.guid} value={l.guid}>{l.name}</option>)}
           </select></div>
         <div className="field"><label htmlFor="bank-file">Statement file</label>
-          <input id="bank-file" ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
+          <input id="bank-file" ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt,.pdf" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
       </div>
       {ledgers && !banks.length && <p className="alert warn">This company has no ledger under Bank Accounts. Make one first.</p>}
       {learnedSome === false && bank && (
@@ -316,7 +319,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           {columnsNote && <p className="alert plain" role="status">{columnsNote}</p>}
           {showColumns && <><div className="field"><label htmlFor="bank-header">Heading row</label>
             <select id="bank-header" value={file.header} onChange={(e) => pickRow(Number(e.target.value))}>
-              {file.rows.slice(0, 60).map((r, i) => <option key={i} value={i}>Row {i + 1}: {r.filter(Boolean).join(' · ').slice(0, 80) || '(empty)'}</option>)}
+              {file.rows.slice(0, 60).map((r, i) => <option key={i} value={i}>{placeOf(i + 1)}: {r.filter(Boolean).join(' · ').slice(0, 80) || '(empty)'}</option>)}
             </select></div>
           <div className="columns">
             {(Object.keys(COLUMN_NAMES) as (keyof Columns)[]).map((k) => (
@@ -342,19 +345,19 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
               {result.reversed && ' · newest first in the file, shown oldest first'}</p>
             {result.balance && (result.balance.brokenAt === null
               ? <p className="pill good">Balance checked: {money(result.balance.opening)} to {money(result.balance.closing)}</p>
-              : <p className="pill bad">The balance does not add up at row {result.balance.brokenAt}</p>)}
+              : <p className="pill bad">The balance does not add up: {placeOf(result.balance.brokenAt)}</p>)}
             {result.summary && <p className="pill good">Matches the statement's own summary: {listed(result.summary)}</p>}
             <button onClick={() => { setResult(null); setRows([]); }} disabled={working}>Change the columns</button>
           </div>
           {result.skipped > 0 && (
             <details className="left-out">
               <summary>{result.skipped} {result.skipped === 1 ? 'row was' : 'rows were'} left out as not transactions. See which</summary>
-              <div className="scroll"><ul>{(result.leftOut ?? []).map((l) => <li key={l.row}><b>Row {l.row}</b> <span>{l.why}</span><q>{l.text}</q></li>)}</ul></div>
+              <div className="scroll"><ul>{(result.leftOut ?? []).map((l) => <li key={l.row}><b>{placeOf(l.row)}</b> <span>{l.why}</span><q>{l.text}</q></li>)}</ul></div>
               {result.skipped > (result.leftOut ?? []).length && <p>And {result.skipped - result.leftOut.length} more.</p>}
             </details>
           )}
           {result.problems.length > 0 && <ul className="alert bad" role="alert">{result.problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{result.problems.length > 10 && <li>And {result.problems.length - 10} more.</li>}<li>Nothing can be approved until the file reads cleanly: check the columns, or download the statement again.</li></ul>}
-          {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near row {result.balance.brokenAt}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
+          {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near {placeOf(result.balance.brokenAt).replace(/^[RP]/, (x) => x.toLowerCase())}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 
           <div className="tools">
             <div className="segments" role="group" aria-label="Show">
@@ -383,20 +386,20 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
                   const lock = !!r.done || working;
                   return (
                     <tr key={r.row} className={r.done === 'posted' ? 'posted' : r.message ? 'problem' : ''}>
-                      <td><input type="checkbox" aria-label={`Approve row ${r.row}`} checked={r.pick && r.done !== 'posted'} disabled={lock || r.state === 'date' || !r.counterGuid || !!blocked}
+                      <td><input type="checkbox" aria-label={`Approve ${placeOf(r.row)}`} checked={r.pick && r.done !== 'posted'} disabled={lock || r.state === 'date' || !r.counterGuid || !!blocked}
                         onChange={(e) => set(r.row, (x) => ({ ...x, pick: e.target.checked }))} /></td>
-                      <td className="nowrap">{showDate(r.date)}<small>Row {r.row}</small></td>
+                      <td className="nowrap">{showDate(r.date)}<small>{placeOf(r.row)}</small></td>
                       <td className="narration">{r.narration}{r.reference && !r.narration.includes(r.reference) && <small>Ref {r.reference}</small>}</td>
                       <td className="num">{r.direction === 'in' ? money(r.paise) : ''}</td>
                       <td className="num">{r.direction === 'out' ? money(r.paise) : ''}</td>
                       <td>
-                        <select aria-label={`Voucher type, row ${r.row}`} value={r.type} disabled={lock} onChange={(e) => set(r.row, (x) => choice(x, '', e.target.value as BankType))}>
+                        <select aria-label={`Voucher type, ${placeOf(r.row)}`} value={r.type} disabled={lock} onChange={(e) => set(r.row, (x) => choice(x, '', e.target.value as BankType))}>
                           {r.direction === 'in' ? <option>Receipt</option> : <option>Payment</option>}<option>Contra</option>
                         </select>
                       </td>
                       <td className="counter">
                         {lock ? <span>{(ledgers ?? []).find((l) => l.guid === r.counterGuid)?.name ?? ''}</span>
-                          : <LedgerPicker field={`bank-${r.row}`} label={`Other side, row ${r.row}`} inRow ledgers={counterOptions(r)} value={r.counterGuid}
+                          : <LedgerPicker field={`bank-${r.row}`} label={`Other side, ${placeOf(r.row)}`} inRow ledgers={counterOptions(r)} value={r.counterGuid}
                               onChange={(g) => { set(r.row, (x) => choice(x, g)); setRuleFor(null); }} />}
                         {r.changed && r.counterGuid && !r.done && (ruleFor?.row === r.row
                           ? <span className="rule"><label htmlFor={`rule-${r.row}`}>For every narration containing</label><input id={`rule-${r.row}`} value={ruleFor.contains} onChange={(e) => setRuleFor({ row: r.row, contains: e.target.value })} />
@@ -434,17 +437,17 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
         </>
       )}
 
-      {confirm && <Confirm rows={confirm} company={company.name} bank={bank?.name ?? ''} totals={totals(confirm)} ledgers={ledgers ?? []} close={() => setConfirm(null)} approve={() => void post(confirm)} />}
+      {confirm && <Confirm rows={confirm} company={company.name} bank={bank?.name ?? ''} totals={totals(confirm)} ledgers={ledgers ?? []} placeOf={placeOf} close={() => setConfirm(null)} approve={() => void post(confirm)} />}
     </div>
   );
 }
 
-function Confirm({ rows, company, bank, totals, ledgers, close, approve }: {
-  rows: Row[]; company: string; bank: string; totals: { in: number; out: number }; ledgers: Ledger[]; close: () => void; approve: () => void;
+function Confirm({ rows, company, bank, totals, ledgers, placeOf, close, approve }: {
+  rows: Row[]; company: string; bank: string; totals: { in: number; out: number }; ledgers: Ledger[]; placeOf: (row: number) => string; close: () => void; approve: () => void;
 }) {
   const el = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (!el.current!.open) el.current!.showModal(); }, []);
-  const warnings = rows.flatMap((r) => r.issues.filter((i) => i.level === 'warning').map((i) => `Row ${r.row}: ${i.message}`));
+  const warnings = rows.flatMap((r) => r.issues.filter((i) => i.level === 'warning').map((i) => `${placeOf(r.row)}: ${i.message}`));
   const entered = rows.filter((r) => r.state === 'entered').length;
   const by = (t: BankType) => rows.filter((r) => r.type === t).length;
   return (

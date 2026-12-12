@@ -131,7 +131,8 @@ the real Tally, on dates Education mode allows.
 
 - Text PDFs only, read in the browser. Rebuild the table from text positions, then reuse the phase 1 column mapping and checks.
 - Scanned PDFs (pictures of pages) need OCR. Not planned.
-- Many bank PDFs are password-protected (often a date of birth or customer ID). Typed in the browser, never sent or stored.
+- Many bank PDFs are password-protected (often a date of birth or customer ID). Not supported yet: such a file is refused with a plain message.
+- Done for text PDFs (12 Dec 2026): `server/bank/pdf-read.ts` and `server/bank/pdf.ts`; see the handover.
 - The balance check matters more here: a misread row shows up as a balance that does not follow.
 
 ## Phase 3: bank reconciliation (optional)

@@ -523,6 +523,7 @@ dialog[open] { display: grid; gap: 14px; align-content: start; }
 .columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 14px; }
 .bank .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .bank .summary p:first-child { margin-right: auto; }
+.bank .summary .pill { white-space: normal; text-wrap: pretty; } /* the summary line can be long: it wraps instead of running off a phone screen */
 .bank .left-out { margin: 0 0 14px; font-size: 14px; color: var(--soft); }
 .bank .left-out > summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .bank .left-out > summary:hover { color: var(--ink); }

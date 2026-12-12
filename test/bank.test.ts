@@ -151,6 +151,13 @@ test('summary rows, rates and notes are never transactions, even with a date or 
     ['Row 2: the date "31/13/2026" could not be read.', 'Row 3: the date "46500" could not be read.']);
 });
 
+test('in a PDF, problems name the page and line instead of a row number', () => {
+  const places = ['Page 1, line 9', 'Page 1, line 11', 'Page 2, line 4', 'Page 2', 'Page 2, line 6', 'Page 2, line 7', 'Page 2, line 8', 'Page 2, line 9'];
+  const rows = [...LINES, ...SUMMARY().slice(0, 4), ['08/11/2026', 'LATE D', '', '100.00', '', '5,000.00']];
+  assert.deepEqual(readLines(rows, C, 2, null, places).problems,
+    ["Page 2, line 9: it looks like a transaction, but it comes after the statement's summary on page 2, line 6. Check the file, or download it again."]);
+});
+
 test('a CSV in UTF-8 keeps ₹ and names in other scripts as written', () => {
   const rows = rowsOf(new TextEncoder().encode('\uFEFFDate,Details,Debit,Credit,Balance\n01/12/2026,UPI-राम ट्रेडर्स,48.00,,"₹1,000.00"\n'));
   assert.deepEqual(rows.slice(0, 2), [['Date', 'Details', 'Debit', 'Credit', 'Balance'], ['01/12/2026', 'UPI-राम ट्रेडर्स', '48.00', '', '₹1,000.00']]);

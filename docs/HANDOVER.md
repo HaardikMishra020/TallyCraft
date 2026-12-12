@@ -81,7 +81,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 226 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 248 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -111,7 +111,13 @@ and first-time setup, the practice version live on the dev server, and the relay
 `npm run test:connector` runs every test with Tally behind the connector. Next: phase 4, the real Tally through the connector, test companies only.
 
 **Bank import, phase 1 done** on the pretend Tally: Excel and CSV statements become reviewed Receipts, Payments and Contras (`docs/BANK_IMPORT_PLAN.md`).
-Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in Education mode), a real bank's file, and statements of thousands of lines. Next: PDF, then bank reconciliation.
+Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in Education mode), a real bank's file, and statements of thousands of lines. Next: bank reconciliation.
+
+**Bank import, PDF statements (text PDFs) done** on made-up PDFs in three layouts (`test/bank-samples/*.pdf`): pdf.js gives the placed text in the browser
+(`server/bank/pdf-read.ts`, legacy build, loaded only when a PDF is chosen), `server/bank/pdf.ts` rebuilds the table (lines, two-line headings, columns from
+the heading, wrapped narrations, pages), then `lines.ts` reads it as for a spreadsheet, with every check. Rows are named "Page 2, line 14".
+Password-protected and scanned PDFs are refused with a plain message. Not yet tried on a real bank's PDF. `pdf.ts` copies `SUMMARY_TITLE` and
+`HEADING_WORDS` from `lines.ts`: change both together. The app's file server must send `.mjs` as JavaScript, or the pdf.js worker will not start.
 
 **Learning bank import, all 5 phases done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, sure lines come ticked, a head
 start reads Tally's past year, the app holds back ticking when its sure lines keep being changed, and What it learned shows and undoes it all.

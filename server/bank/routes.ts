@@ -54,7 +54,8 @@ export function bankRoutes(d: Deps) {
     const setup = await d.client.setup(guid);
     const p = body?.period;
     const period = p && /^\d{8}$/.test(String(p.from)) && /^\d{8}$/.test(String(p.to)) && p.from <= p.to ? { from: String(p.from), to: String(p.to) } : null;
-    const read = readLines(rows, columns, first, period);
+    const places = Array.isArray(body?.places) && body.places.length === rows.length && body.places.every((x: unknown) => typeof x === 'string' && x.length <= 40) ? body.places as string[] : null;
+    const read = readLines(rows, columns, first, period, places);
     // A statement that read cleanly confirms its layout: the person's own from then on. A second read of the same file sends no heading.
     const header = Array.isArray(body?.header) && body.header.length <= 60 && body.header.every((h: unknown) => typeof h === 'string' && h.length <= 200) ? body.header as string[] : null;
     const fingerprint = header ? fingerprintOf(header) : '';

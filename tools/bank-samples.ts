@@ -1,8 +1,10 @@
 // Writes made-up bank statements in the layouts of six common Indian banks, for tests and for trying the import on the practice app.
 // Every name, number and amount here is invented. Never put a real statement in the repository.
+// It also writes text PDFs laid out like those banks' own (sbi.pdf, hdfc.pdf, kotak.pdf) and a PDF with no text (scanned.pdf).
 // node tools/bank-samples.ts   (writes test/bank-samples/)
 import fs from 'node:fs';
 import path from 'node:path';
+import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 import { utils, write } from 'xlsx';
 
 const out = path.resolve(import.meta.dirname, '../test/bank-samples');
@@ -120,3 +122,219 @@ fs.writeFileSync(path.join(out, 'kotak.csv'), csv([['Sl. No.', 'Transaction Date
 fs.writeFileSync(path.join(out, 'generic.csv'), csv([['Date', 'Description', 'Amount', 'Balance'],
   ...lines.map((l) => [`2026-${p2(l.m)}-${p2(l.d)}`, l.narration, (l.in - l.out).toFixed(2), l.balance.toFixed(2)])]));
 console.log(`${lines.length} lines in 6 files in ${out}; closing balance ${balance}`);
+await pdfs();
+
+// Text PDFs from the same lines, each piece of text placed where a bank's own PDF puts it (standard Helvetica, so no rupee sign).
+// Written without dates or a producer, so running this again gives the same bytes.
+async function pdfs() {
+  const W = 595.28, H = 841.89; // A4 in points
+  const gray = rgb(0.6, 0.6, 0.6);
+  const open = async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    return { doc, font: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) };
+  };
+  // `top` is the top of the text measured down from the top of the page, as pdf-read.ts gives it back; the baseline is one size lower.
+  const put = (page: PDFPage, font: PDFFont, size: number, s: string, x: number, top: number, align: 'left' | 'right' | 'center' = 'left') => {
+    const w = font.widthOfTextAtSize(s, size);
+    page.drawText(s, { x: align === 'right' ? x - w : align === 'center' ? x - w / 2 : x, y: H - top - size, size, font, color: rgb(0, 0, 0) });
+  };
+  const rule = (page: PDFPage, x1: number, x2: number, top: number) => page.drawLine({ start: { x: x1, y: H - top }, end: { x: x2, y: H - top }, thickness: 0.5, color: gray });
+  // A narration broken to fit a column: after a space, hyphen or slash where one fits, else in the middle of a word.
+  const wrap = (s: string, font: PDFFont, size: number, width: number): string[] => {
+    const parts: string[] = [];
+    let rest = s;
+    while (font.widthOfTextAtSize(rest, size) > width) {
+      let fit = 1;
+      while (fit < rest.length && font.widthOfTextAtSize(rest.slice(0, fit + 1), size) <= width) fit++;
+      const at = Math.max(rest.lastIndexOf(' ', fit - 1), rest.lastIndexOf('-', fit - 1), rest.lastIndexOf('/', fit - 1));
+      const cut = at > fit / 2 ? at + 1 : fit;
+      parts.push(rest.slice(0, cut).trimEnd());
+      rest = rest.slice(cut).trimStart();
+    }
+    return [...parts, rest];
+  };
+  // Blocks of given heights onto pages: the first page's blocks start at `first`, later pages' at `next`, none past `bottom`.
+  const paginate = <T>(blocks: { h: number; v: T }[], first: number, next: number, bottom: number) => {
+    const pages: { top: number; v: T }[][] = [[]];
+    let top = first;
+    for (const b of blocks) {
+      if (top + b.h > bottom) { pages.push([]); top = next; }
+      pages[pages.length - 1].push({ top, v: b.v });
+      top += b.h;
+    }
+    return pages;
+  };
+  const summary = { opening: money(250000), dr: String(outs.length), cr: String(ins.length), debits: money(total(outs, 'out')), credits: money(total(ins, 'in')), closing: money(balance) };
+  const files: [string, Uint8Array][] = [];
+
+  // SBI style: title block, then Date | Details | Ref No./Cheque No. | Debit | Credit | Balance. Details wrap in a narrow column with
+  // the date on the first line, amounts right-aligned, the heading on every page, "Page n of m" at the foot. After the lines
+  // a blank band and the statement summary, whose figures sit under the date and amount columns, then two notes.
+  {
+    const { doc, font, bold } = await open();
+    const S = 8, STEP = 10, DETAILS = 150;
+    const col = { date: 36, details: 92, ref: 250, debit: 405, credit: 480, balance: 559 };
+    type Block = { kind: 'line'; l: (typeof lines)[number]; text: string[] } | { kind: 'summary' };
+    const blocks: { h: number; v: Block }[] = lines.map((l) => {
+      const text = wrap(l.narration, font, S, DETAILS);
+      return { h: text.length * STEP + 6, v: { kind: 'line', l, text } };
+    });
+    blocks.push({ h: 104, v: { kind: 'summary' } });
+    const heading = (page: PDFPage, top: number) => {
+      rule(page, 36, 559, top);
+      put(page, bold, S, 'Date', col.date, top + 4); put(page, bold, S, 'Details', col.details, top + 4); put(page, bold, S, 'Ref No./Cheque No.', col.ref, top + 4);
+      put(page, bold, S, 'Debit', col.debit, top + 4, 'right'); put(page, bold, S, 'Credit', col.credit, top + 4, 'right'); put(page, bold, S, 'Balance', col.balance, top + 4, 'right');
+      rule(page, 36, 559, top + 16);
+    };
+    const plan = paginate(blocks, 214, 64, 790);
+    plan.forEach((onPage, i) => {
+      const page = doc.addPage([W, H]);
+      if (i === 0) {
+        put(page, bold, 14, 'Account Statement', 36, 36);
+        const details = [['Account Name', 'TALLY CRAFT DEMO'], ['Address', '12 DEMO STREET, BENGALURU 560001'], ['Date', '03-12-2026'], ['Account Number', '00000000001'],
+          ['Account Description', 'CURRENT ACCOUNT'], ['Branch', 'DEMO BRANCH'], ['IFS Code', 'DEMO0000001'], ['Interest Rate', '2.50 % p.a.']];
+        details.forEach(([k, v], n) => { put(page, font, 9, k, 36, 62 + n * 13); put(page, font, 9, ':', 140, 62 + n * 13); put(page, font, 9, v, 150, 62 + n * 13); });
+        put(page, bold, 9, 'Statement From : 31-10-2026 to 02-12-2026', 36, 172);
+      }
+      heading(page, i === 0 ? 194 : 44);
+      for (const { top, v } of onPage) {
+        if (v.kind === 'line') {
+          const { l, text } = v;
+          put(page, font, S, `${l.d} ${MON[l.m - 1]} 2026`, col.date, top + 3);
+          text.forEach((t, n) => put(page, font, S, t, col.details, top + 3 + n * STEP));
+          if (l.ref) put(page, font, S, l.ref, col.ref, top + 3);
+          if (l.out) put(page, font, S, money(l.out), col.debit, top + 3, 'right');
+          if (l.in) put(page, font, S, money(l.in), col.credit, top + 3, 'right');
+          put(page, font, S, money(l.balance), col.balance, top + 3, 'right');
+          rule(page, 36, 559, top + text.length * STEP + 6);
+        } else {
+          const t = top + 24; // the blank band
+          put(page, bold, 9, 'Statement Summary : 31-10-2026 To 02-12-2026', 36, t);
+          const at: [number, 'left' | 'right'][] = [[36, 'left'], [130, 'left'], [185, 'left'], [col.debit, 'right'], [col.credit, 'right'], [col.balance, 'right']];
+          ['Brought Forward', 'Dr Count', 'Cr Count', 'Total Debits', 'Total Credits', 'Closing Balance'].forEach((h, n) => put(page, bold, S, h, at[n][0], t + 20, at[n][1]));
+          [`${summary.opening}CR`, summary.dr, summary.cr, summary.debits, summary.credits, `${summary.closing}CR`].forEach((f, n) => put(page, font, S, f, at[n][0], t + 34, at[n][1]));
+          put(page, font, 7, 'Please do not share your card number, PIN or OTP with anyone. The bank never asks for them.', 36, t + 58);
+          put(page, font, 7, '**This is a computer generated statement**', 36, t + 70);
+        }
+      }
+      put(page, font, 8, `Page ${i + 1} of ${plan.length}`, W / 2, 812, 'center');
+    });
+    files.push(['sbi.pdf', await doc.save()]);
+  }
+
+  // HDFC style: smaller type, dates as dd/mm/yy, a value date column, headings over two lines ("Withdrawal" over "Amt.").
+  // The heading is printed on page 1 only; later pages carry on with lines under the page number. A summary at the end.
+  {
+    const { doc, font, bold } = await open();
+    const S = 7, STEP = 9, NARRATION = 190;
+    const col = { date: 30, narration: 66, ref: 262, value: 330, out: 432, in: 497, balance: 565 };
+    const dmy = (l: (typeof lines)[number]) => `${p2(l.d)}/${p2(l.m)}/26`;
+    const blocks: { h: number; v: { l: (typeof lines)[number] | null; text: string[] } }[] = lines.map((l) => {
+      const text = wrap(l.narration, font, S, NARRATION);
+      return { h: text.length * STEP + 3, v: { l, text } };
+    });
+    blocks.push({ h: 90, v: { l: null, text: [] } });
+    const plan = paginate(blocks, 232, 46, 795);
+    plan.forEach((onPage, i) => {
+      const page = doc.addPage([W, H]);
+      put(page, font, 7, `Page No .: ${i + 1}`, col.balance, 24, 'right');
+      if (i === 0) {
+        ['TALLY CRAFT DEMO', '12 DEMO STREET', 'NEAR DEMO PARK', 'BENGALURU 560001', 'KARNATAKA INDIA', 'JOINT HOLDERS :'].forEach((t, n) => put(page, n ? font : bold, 8, t, 30, 44 + n * 11));
+        [['Account Branch', 'DEMO BRANCH'], ['Address', '1 DEMO ROAD'], ['City', 'BENGALURU 560001'], ['Currency', 'INR'], ['Account No', '50100000000001'], ['A/C Open Date', '01/04/2020'],
+          ['Account Status', 'Regular'], ['RTGS/NEFT IFSC', 'DEMO0000001']].forEach(([k, v], n) => { put(page, font, 7, k, 330, 44 + n * 10); put(page, font, 7, `: ${v}`, 400, 44 + n * 10); });
+        put(page, bold, 9, 'Statement of account', W / 2, 140, 'center');
+        put(page, font, 8, 'From : 31/10/2026   To : 02/12/2026', W / 2, 154, 'center');
+        rule(page, 30, 565, 186);
+        const top1 = 190, top2 = 199;
+        put(page, bold, S, 'Date', col.date, top1); put(page, bold, S, 'Narration', col.narration, top1); put(page, bold, S, 'Chq./Ref.No.', col.ref, top1);
+        put(page, bold, S, 'Value', col.value, top1); put(page, bold, S, 'Dt', col.value, top2);
+        put(page, bold, S, 'Withdrawal', col.out, top1, 'right'); put(page, bold, S, 'Amt.', col.out, top2, 'right');
+        put(page, bold, S, 'Deposit', col.in, top1, 'right'); put(page, bold, S, 'Amt.', col.in, top2, 'right');
+        put(page, bold, S, 'Closing', col.balance, top1, 'right'); put(page, bold, S, 'Balance', col.balance, top2, 'right');
+        rule(page, 30, 565, 212);
+      }
+      for (const { top, v } of onPage) {
+        const { l, text } = v;
+        if (l) {
+          put(page, font, S, dmy(l), col.date, top);
+          text.forEach((t, n) => put(page, font, S, t, col.narration, top + n * STEP));
+          if (l.ref) put(page, font, S, l.ref, col.ref, top);
+          put(page, font, S, dmy(l), col.value, top);
+          if (l.out) put(page, font, S, money(l.out), col.out, top, 'right');
+          if (l.in) put(page, font, S, money(l.in), col.in, top, 'right');
+          put(page, font, S, money(l.balance), col.balance, top, 'right');
+        } else {
+          const t = top + 18;
+          put(page, bold, 8, 'STATEMENT SUMMARY :-', 30, t);
+          const at: [number, 'left' | 'right'][] = [[30, 'left'], [130, 'left'], [180, 'left'], [col.out, 'right'], [col.in, 'right'], [col.balance, 'right']];
+          ['Opening Balance', 'Dr Count', 'Cr Count', 'Debits', 'Credits', 'Closing Bal'].forEach((h, n) => put(page, bold, S, h, at[n][0], t + 16, at[n][1]));
+          [summary.opening, summary.dr, summary.cr, summary.debits, summary.credits, summary.closing].forEach((f, n) => put(page, font, S, f, at[n][0], t + 27, at[n][1]));
+          put(page, font, S, 'Generated On: 03/12/2026 10:15:00', 30, t + 46);
+          put(page, font, S, 'This is a computer generated statement and does not require signature.', 30, t + 57);
+        }
+      }
+      put(page, font, 6, 'Contents of this statement will be considered correct if no error is reported within 30 days of receipt of statement.', 30, 815);
+    });
+    files.push(['hdfc.pdf', await doc.save()]);
+  }
+
+  // Kotak style: newest first, one Amount column with a Dr / Cr column. Descriptions wrap, and every other cell of the row
+  // (number, date, reference, amount, Dr / Cr, balance) is centred down the row's height, so on a two-line row the date sits
+  // between the description's lines. The heading on every page.
+  {
+    const { doc, font, bold } = await open();
+    const S = 8, STEP = 10, DESCRIPTION = 140;
+    const col = { sl: 30, date: 62, description: 116, ref: 266, amount: 420, drcr: 432, balance: 560 };
+    const rows = lines.map((l, i) => ({ l, sl: i + 1, text: wrap(l.narration, font, S, DESCRIPTION) })).reverse();
+    const blocks = rows.map((r) => ({ h: r.text.length * STEP + 8, v: r }));
+    const heading = (page: PDFPage, top: number) => {
+      rule(page, 30, 560, top);
+      put(page, bold, S, 'Sl. No.', col.sl, top + 4); put(page, bold, S, 'Date', col.date, top + 4); put(page, bold, S, 'Description', col.description, top + 4);
+      put(page, bold, S, 'Chq / Ref No.', col.ref, top + 4); put(page, bold, S, 'Amount', col.amount, top + 4, 'right'); put(page, bold, S, 'Dr / Cr', col.drcr, top + 4);
+      put(page, bold, S, 'Balance', col.balance, top + 4, 'right');
+      rule(page, 30, 560, top + 16);
+    };
+    const plan = paginate(blocks, 156, 60, 790);
+    plan.forEach((onPage, i) => {
+      const page = doc.addPage([W, H]);
+      if (i === 0) {
+        put(page, bold, 14, 'Account Statement', 30, 30);
+        ['TALLY CRAFT DEMO', 'Account No. 0000000001', 'Period: 31-10-2026 to 02-12-2026', 'Currency: INR', 'Branch: DEMO BRANCH, BENGALURU'].forEach((t, n) => put(page, n ? font : bold, 9, t, 30, 56 + n * 12));
+      }
+      heading(page, i === 0 ? 136 : 40);
+      for (const { top, v } of onPage) {
+        const { l, sl, text } = v;
+        const mid = top + 4 + ((text.length - 1) * STEP) / 2; // single-line cells centred down the row
+        put(page, font, S, String(sl), col.sl, mid);
+        put(page, font, S, `${p2(l.d)}-${p2(l.m)}-2026`, col.date, mid);
+        text.forEach((t, n) => put(page, font, S, t, col.description, top + 4 + n * STEP));
+        if (l.ref) put(page, font, S, l.ref, col.ref, mid);
+        put(page, font, S, money(l.out || l.in), col.amount, mid, 'right');
+        put(page, font, S, l.out ? 'DR' : 'CR', col.drcr, mid);
+        put(page, font, S, money(l.balance), col.balance, mid, 'right');
+        rule(page, 30, 560, top + text.length * STEP + 8);
+      }
+      if (i === plan.length - 1) put(page, font, S, 'End of Statement', W / 2, onPage[onPage.length - 1].top + 60, 'center');
+      put(page, font, 8, `Page ${i + 1} of ${plan.length}`, 560, 812, 'right');
+    });
+    files.push(['kotak.pdf', await doc.save()]);
+  }
+
+  // A scanned statement: shapes where text would be, and no text at all.
+  {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const page = doc.addPage([W, H]);
+    page.drawRectangle({ x: 36, y: H - 80, width: 120, height: 40, color: rgb(0.8, 0.8, 0.85) });
+    for (let n = 0; n < 50; n++) {
+      const top = 120 + n * 13;
+      for (const [x, w] of [[36, 40], [84, 140 - (n % 4) * 20], [260, 50], [380, 40], [450, 40], [510, 48]]) {
+        page.drawRectangle({ x, y: H - top - 6, width: w, height: 6, color: rgb(0.25, 0.25, 0.25) });
+      }
+      page.drawLine({ start: { x: 36, y: H - top - 9 }, end: { x: 559, y: H - top - 9 }, thickness: 0.3, color: gray });
+    }
+    files.push(['scanned.pdf', await doc.save()]);
+  }
+
+  for (const [name, bytes] of files) fs.writeFileSync(path.join(out, name), bytes);
+  console.log(`${files.length} PDFs in ${out}: ${files.map(([n]) => n).join(', ')}`);
+}
