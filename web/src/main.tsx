@@ -256,7 +256,7 @@ function App() {
         {page === 'knowledge' && company && <Knowledge key={company.guid} company={company} ledgers={ledgers} offline={!ready} visible />}
         {company && (
           <div hidden={page !== 'bank'}>
-            <BankImport key={company.guid} company={company} ledgers={ledgers} offline={!ready} ai={status.assistant} onPosted={refresh} />
+            <BankImport key={company.guid} company={company} ledgers={ledgers} offline={!ready} ai={status.assistant} visible={page === 'bank'} onPosted={refresh} />
           </div>
         )}
         {company && (

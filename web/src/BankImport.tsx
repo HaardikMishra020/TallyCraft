@@ -26,8 +26,8 @@ const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs
 const remembered = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private window */ } };
 
-export function BankImport({ company, ledgers, offline, ai, onPosted }: {
-  company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; onPosted: () => void;
+export function BankImport({ company, ledgers, offline, ai, visible, onPosted }: {
+  company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; visible: boolean; onPosted: () => void;
 }) {
   const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
   const [bankGuid, setBankGuid] = useState<string>(() => remembered(`bank-ledger:${company.guid}`) ?? '');
@@ -44,6 +44,8 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const [ruleFor, setRuleFor] = useState<{ row: number; contains: string } | null>(null);
   const [aiNote, setAiNote] = useState('');
   const [learnNote, setLearnNote] = useState('');
+  /** What happened to the last statement, once it was put away. */
+  const [doneNote, setDoneNote] = useState('');
   /** Layouts the person confirmed, then the ones the app starts with; and the banks it knows. */
   const [layouts, setLayouts] = useState<{ mine: Layout[]; shared: (Layout & { people: number })[]; builtIn: Layout[]; banks: { code: string; name: string }[] }>({ mine: [], shared: [], builtIn: [], banks: [] });
   const loadLayouts = () => api<typeof layouts>('bank/layouts').then(setLayouts, () => {});
@@ -76,7 +78,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   }
 
   async function choose(f: File) {
-    setError(''); setResult(null); setRows([]); setFile(null);
+    setError(''); setResult(null); setRows([]); setFile(null); setDoneNote('');
     setBusy('Reading the file…');
     try {
       const { rowsOf } = await import('../../server/bank/file.ts'); // the spreadsheet reader loads only when needed
@@ -127,6 +129,17 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const blocked = result && (result.problems.length > 0 || result.balance?.brokenAt != null);
   const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
   const working = !!busy || rows.some((r) => r.done === 'checking' || r.done === 'posting');
+
+  // Leaving the page after posting from a statement puts it away, so the page is ready for the next file on return. A statement with lines
+  // still ticked, or nothing posted yet, is being worked on and stays.
+  useEffect(() => {
+    if (visible || !file || !result || working || picked.length || !rows.some((r) => r.done === 'posted')) return;
+    const posted = rows.filter((r) => r.done === 'posted').length;
+    const left = rows.filter((r) => !r.done && r.state !== 'entered' && r.state !== 'date').length + rows.filter((r) => r.done === 'failed').length;
+    setDoneNote(`Done with ${file.name}: ${posted} line${posted === 1 ? '' : 's'} posted.${left ? ` ${left} ${left === 1 ? 'was' : 'were'} not posted: choose the file again to finish ${left === 1 ? 'it' : 'them'}. The posted lines will show as already in Tally.` : ''} Choose the next statement when ready.`);
+    setFile(null); setResult(null); setRows([]); setKnown(null); setFilter('all'); setConfirm(null); setRuleFor(null);
+    setError(''); setAiNote(''); setLearnNote('');
+  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function askAi() {
     if (!bank || !provider) return;
@@ -213,6 +226,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   async function learnFrom(done: Report[]) {
     try {
       const { learned } = await api<{ learned: number }>('bank/learn', { companyGuid: company.guid, bankGuid, lines: done });
+      if (learned) setLearnedSome(true);
       const fresh = await readAgain();
       const better = fresh.lines.filter((n) => n.how === 'learned' && n.counterGuid && n.state === 'ready').length;
       setRows((all) => all.map((x) => {
@@ -268,6 +282,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
           <button disabled={working || offline} onClick={() => void headStart()}>Learn from past entries</button></p>
       )}
       {!result && learnNote && <p className="alert plain" role="status">{learnNote}</p>}
+      {!file && doneNote && <p className="alert good" role="status">{doneNote}</p>}
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}
 
