@@ -17,6 +17,7 @@ Tally holds the books. The one database file keeps only what the bank import lea
 - **Bank import:** read a statement downloaded from the bank as Excel or CSV. Each line becomes a suggested receipt, payment or contra with its ledger,
   lines already in Tally are found, and the balance is checked. You tick and approve; each line is then posted and read back like a typed entry.
   It learns from what you post: after the same choice three times in a row, such lines come ticked. A correction makes it ask again.
+  It can start from your past year of entries in Tally, and **What it learned** shows everything it knows, with Undo.
 - **AI box:** turns sentences into filled-in forms for anything the app can do: vouchers of every type offered, ledgers and groups, inventory masters, and edits, cancels or deletes of saved vouchers and ledgers. It shows what it understood and what is missing. It can never approve or post. You bring your own Claude or Groq key.
 - **Tally's own keys:** F4 to F9, Ctrl A, Alt C, F2, F3 and more. Press F1 in the app for the list. Every key also has a button.
 

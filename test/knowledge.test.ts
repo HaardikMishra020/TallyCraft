@@ -10,7 +10,7 @@ import { createApp } from '../server/app.ts';
 import { guessColumns, type Line } from '../server/bank/lines.ts';
 import { entryBody, keyOf, suggest, type Facts } from '../server/bank/suggest.ts';
 import { Knowledge, type NewDecision } from '../server/knowledge/db.ts';
-import { learned, learnedKey, type Decision } from '../server/knowledge/learn.ts';
+import { effective, fit, learned, learnedKey, trustOf, type Decision } from '../server/knowledge/learn.ts';
 import type { Ledger } from '../server/tally/client.ts';
 import { FakeTally } from './fake-tally.ts';
 
@@ -18,7 +18,7 @@ const DAY = 864e5, NOW = Date.UTC(2026, 11, 12);
 let n = 0;
 const dec = (ledger: string, over: Partial<Decision> = {}): Decision => ({
   id: ++n, at: NOW - (100 - n) * 60_000, source: 'posted', undoes: null, key: 'PETROL PUMP', direction: 'out', type: 'Payment',
-  ledgerGuid: `g-${ledger}`, ledgerName: ledger, suggestedGuid: '', suggestedHow: '', paise: 150000, day: 5, ...over,
+  ledgerGuid: `g-${ledger}`, ledgerName: ledger, suggestedGuid: '', suggestedHow: '', paise: 150000, day: 5, entryDate: '20261205', sureEnough: false, ...over,
 });
 const top = (list: Decision[], now = NOW) => learned(list, now).get(learnedKey('out', 'PETROL PUMP')) ?? [];
 
@@ -49,6 +49,31 @@ test('old decisions fade, decisions read from history count half, and an undo re
   assert.equal(learned([dec('Vehicle', { direction: 'in' })], NOW).get(learnedKey('out', 'PETROL PUMP')), undefined, 'money in and out are learned apart');
 });
 
+test('an undo can be undone, and forgetting is only more undos', () => {
+  const a = dec('Vehicle'), u = dec('Vehicle', { source: 'undo', undoes: a.id }), uu = dec('Vehicle', { source: 'undo', undoes: u.id });
+  assert.deepEqual(effective([a, u]).kept, []);
+  assert.deepEqual(effective([a, u, uu]).kept.map((d) => d.id), [a.id], 'undoing the undo restores it');
+});
+
+test('the amount and day only nudge how sure it is', () => {
+  const m = top([dec('Rent', { paise: 2500000, day: 1 }), dec('Rent', { paise: 2500000, day: 1 }), dec('Rent', { paise: 2600000, day: 2 })])[0];
+  assert.deepEqual(fit(m, 2550000, 1), { delta: 0.08, why: 'The amount is about the usual ₹25,000.00. It is on the usual day of the month.' });
+  assert.equal(fit(m, 100000, 15).delta, -0.1);
+  assert.match(fit(m, 100000, 15).why, /far from the usual/);
+  assert.equal(fit(top([dec('Rent')])[0], 100, 1).delta, 0, 'one past amount says nothing');
+});
+
+test('the app counts how often its sure lines were changed, and holds back or loosens ticking', () => {
+  const sure = (ledger: string, suggested: string, how = 'learned') => dec(ledger, { sureEnough: true, suggestedGuid: `g-${suggested}`, suggestedHow: how });
+  assert.deepEqual(trustOf([sure('A', 'A'), sure('A', 'A'), sure('A', 'A'), sure('A', 'A')]).learned, { checked: 4, changed: 0, level: 'normal' });
+  const poor = trustOf([sure('A', 'A'), sure('A', 'A'), sure('A', 'A'), sure('A', 'A'), sure('B', 'A')]);
+  assert.deepEqual(poor.learned, { checked: 5, changed: 1, level: 'poor' }, '1 in 5 changed');
+  assert.equal(poor.rule.level, 'normal', 'kept apart for rules');
+  assert.equal(trustOf(Array.from({ length: 20 }, () => sure('A', 'A'))).learned.level, 'good');
+  const notSure = trustOf([...Array.from({ length: 4 }, () => sure('A', 'A')), dec('B', { suggestedGuid: 'g-A', suggestedHow: 'learned' })]);
+  assert.equal(notSure.learned.checked, 4, 'a line the app was not sure of does not count');
+});
+
 const led = (name: string, kind: Ledger['kind'] = 'other'): Ledger =>
   ({ guid: `g-${name}`, name, group: 'Group', billWise: false, balance: 0, kind, builtIn: '', names: [name], opening: 0, dutyHead: '', alterId: 1, openingBills: false });
 const LEDGERS = [led('Cash', 'cash'), led('City Bank', 'bank'), led('Vehicle'), led('Fuel'), led('Petrol Pump Co')];
@@ -73,6 +98,16 @@ test('what the person chose comes before names and keywords, and ticks only when
   const [torn] = suggest([line(pos)], facts([now('Vehicle'), now('Fuel', { suggestedGuid: 'g-Vehicle' })]));
   assert.deepEqual([torn.counterGuid, torn.state], ['', 'needs']);
   assert.match(torn.note, /You chose different ledgers for "PETROL PUMP" before: /);
+  const past = suggest([line(pos)], facts([now('Vehicle', { source: 'history', at: Date.now() - 200 * DAY })]))[0];
+  assert.deepEqual([past.counterGuid, past.tick], ['g-Vehicle', false], 'one past entry, however old, is still a suggestion when it is the only ledger');
+  assert.match(past.note, /Your past entry in Tally used this for "PETROL PUMP"/);
+  const three = [now('Vehicle'), now('Vehicle'), now('Vehicle')];
+  const held = suggest([line(pos)], { ...facts(three), trust: { learned: { checked: 6, changed: 2, level: 'poor' }, rule: { checked: 0, changed: 0, level: 'normal' } } })[0];
+  assert.deepEqual([held.counterGuid, held.sureEnough, held.tick], ['g-Vehicle', true, false]);
+  assert.match(held.note, /Not ticked: you changed 2 of the last 6/);
+  const good = { learned: { checked: 20, changed: 0, level: 'good' as const }, rule: { checked: 0, changed: 0, level: 'normal' as const } };
+  assert.equal(suggest([line(pos)], { ...facts([now('Vehicle'), now('Vehicle')]), trust: good })[0].tick, true, 'twice in a row is enough when it is always right');
+  assert.equal(suggest([line(pos)], facts([now('Vehicle'), now('Vehicle')]))[0].tick, false);
   const gone = { ...facts([now('Old Ledger'), now('Old Ledger'), now('Old Ledger')]) };
   assert.equal(suggest([line(pos)], gone)[0].how, 'name', 'a ledger no longer in Tally is not suggested');
   const [cash] = suggest([line('UPI-PETROL PUMP-x@ybl')], facts([now('Cash', { type: 'Contra' })]));
@@ -84,7 +119,7 @@ beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-knowledge-
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 const decision = (draftId: string, over: Partial<NewDecision> = {}): NewDecision => ({
   source: 'posted', draftId, bankGuid: 'b', key: 'PETROL PUMP', direction: 'out', type: 'Payment', ledgerGuid: 'g-Vehicle', ledgerName: 'Vehicle',
-  suggestedGuid: '', suggestedHow: '', paise: 150000, day: 1, ...over,
+  suggestedGuid: '', suggestedHow: '', paise: 150000, day: 1, entryDate: '20261201', sureEnough: false, ...over,
 });
 
 test('the database file: made once, kept per person and company, and never holding narrations or balances', () => {
@@ -109,9 +144,16 @@ test('the database file: made once, kept per person and company, and never holdi
   const raw = new DatabaseSync(file);
   const columns = (raw.prepare('pragma table_info(decisions)').all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(columns, ['id', 'book_id', 'at', 'source', 'draft_id', 'undoes', 'bank_guid', 'key', 'direction', 'type', 'ledger_guid', 'ledger_name',
-    'suggested_guid', 'suggested_how', 'paise', 'day'], 'payee words only: no narration, reference, balance or account number');
-  raw.exec('pragma user_version = 99');
+    'suggested_guid', 'suggested_how', 'paise', 'day', 'entry_date', 'sure_enough'], 'payee words only: no narration, reference, balance or account number');
+  // A file from phase 1 (schema 1) gains the new columns when opened, keeping what it held.
+  raw.exec('alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
   raw.close();
+  k = new Knowledge(file);
+  assert.deepEqual(k.decisions('c1').map((d) => [d.ledgerName, d.entryDate, d.sureEnough]), [['Vehicle', '', false], ['Vehicle', '', false]]);
+  k.close();
+  const again = new DatabaseSync(file);
+  again.exec('pragma user_version = 99');
+  again.close();
   assert.throws(() => new Knowledge(file), /newer version of Tally Craft/);
 });
 
@@ -196,5 +238,47 @@ test('a cash line posted as a contra is learned as one', async () => {
     const k = new Knowledge(path.join(dir, 'tally-craft.db'));
     assert.deepEqual(k.decisions(G).map((d) => [d.type, d.direction, d.ledgerName, d.paise]), [['Contra', 'out', 'Cash', 500000]]);
     k.close();
+  } finally { stop(); }
+});
+
+async function receipt(narration: string, rupees: string, date = '20261201') {
+  const p = await call('entries/prepare', { type: 'Receipt', companyGuid: G, date, partyGuid: SHARMA, accountGuid: BANK, amount: rupees, narration, neftReference: '', bills: [] });
+  const done = await call(`entries/${p.body.draft.id}/approve`, { fingerprint: p.body.draft.fingerprint });
+  assert.equal(done.body.state, 'posted', JSON.stringify(done.body));
+}
+
+test('a head start from past vouchers in Tally, learned once, and seen, forgotten and undone on the Knowledge page', async () => {
+  await start();
+  try {
+    await receipt('NEFT CR-KKBK0000958-SHARMA TRADERS-INV 1', '100.00', '20261101');
+    await receipt('NEFT CR-KKBK0000958-SHARMA TRADERS-INV 2', '200.00', '20261102');
+    await receipt('', '300.00', '20261102');
+    // A line posted from a statement, then learned: reading Tally afterwards must not count it twice.
+    const r = (await call('bank/read', { companyGuid: G, bankGuid: BANK, rows: [ROWS[0]], columns: guessColumns(HEAD), first: 2 })).body;
+    const id = await postLine(r.lines[0], WALKIN);
+    assert.equal((await call('bank/learn', { companyGuid: G, bankGuid: BANK, lines: [{ draftId: id, narration: r.lines[0].narration, suggestedGuid: '', how: 'none', sureEnough: false }] })).body.learned, 1);
+
+    const first = (await call('bank/history', { companyGuid: G, bankGuid: BANK })).body;
+    assert.deepEqual(first, { vouchers: 4, learned: 2, noWords: 1, already: 1 }, 'two Sharma receipts; the empty narration and the posted line are not learned');
+    assert.deepEqual((await call('bank/history', { companyGuid: G, bankGuid: BANK })).body, { vouchers: 4, learned: 0, noWords: 1, already: 3 }, 'learned once');
+
+    let k = (await call(`bank/knowledge?company=${G}`)).body;
+    assert.deepEqual(k.counts, { posted: 1, history: 2 });
+    assert.deepEqual(k.matches.map((m: any) => [m.key, m.direction, m.candidates[0].ledgerName, m.candidates[0].times]).sort(), [['PETROL PUMP', 'out', 'Walk-in', 1], ['SHARMA TRADERS', 'in', 'Sharma Traders', 2]]);
+    assert.deepEqual(k.ways, [{ how: 'none', lines: 1, kept: 0, sure: 0, sureChanged: 0 }]);
+    const next = await call('bank/read', { companyGuid: G, bankGuid: BANK, rows: [['02/12/2026', 'NEFT CR-ICIC0000456-SHARMA TRADERS-INV 9', '', '50.00', '1050.00']], columns: guessColumns(HEAD), first: 2 });
+    assert.deepEqual([next.body.lines[0].how, next.body.lines[0].counterGuid, next.body.lines[0].tick], ['learned', SHARMA, false], 'history counts half: suggested, not ticked');
+
+    assert.equal((await call('bank/forget', { companyGuid: G })).code !== 200, true, 'forgetting everything must be asked for');
+    assert.equal((await call('bank/forget', { companyGuid: G, key: 'SHARMA TRADERS', direction: 'in' })).body.forgotten, 2);
+    k = (await call(`bank/knowledge?company=${G}`)).body;
+    assert.deepEqual(k.matches.map((m: any) => m.key), ['PETROL PUMP']);
+    const undo = k.recent.find((d: any) => d.source === 'undo');
+    assert.equal((await call('bank/undo', { companyGuid: G, id: undo.id })).body.undone, 1, 'restore one');
+    assert.equal((await call('bank/undo', { companyGuid: G, id: undo.id })).code !== 200, true, 'not twice');
+    k = (await call(`bank/knowledge?company=${G}`)).body;
+    assert.equal(k.matches.find((m: any) => m.key === 'SHARMA TRADERS').candidates[0].times, 1);
+    assert.equal((await call('bank/forget', { companyGuid: G, everything: true })).body.forgotten, 2);
+    assert.deepEqual((await call(`bank/knowledge?company=${G}`)).body.counts, { posted: 0, history: 0 });
   } finally { stop(); }
 });

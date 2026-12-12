@@ -2,7 +2,7 @@
 // line, and each approved one goes through posting.ts like a typed entry. When unsure, the ledger is left empty and the reason given.
 import { dateProblem, type Edition } from '../entries.ts';
 import type { Company, Ledger, Voucher } from '../tally/client.ts';
-import { LEARN, learnedKey, type Match } from '../knowledge/learn.ts';
+import { clear, fit, LEARN, learnedKey, type Match, type Trust } from '../knowledge/learn.ts';
 import type { Line } from './lines.ts';
 
 export type BankType = 'Receipt' | 'Payment' | 'Contra';
@@ -24,6 +24,8 @@ export type Suggested = Line & {
   sure: number | null;
   /** Sure enough to come ticked. The person still approves. */
   tick: boolean;
+  /** Sure enough by the person's own decisions or rule, even when ticking is held back because such lines were often changed lately. */
+  sureEnough: boolean;
 };
 export type Facts = {
   company: Company; ledgers: Ledger[]; bank: Ledger; edition: Edition; today: string; rules: Rule[];
@@ -31,6 +33,8 @@ export type Facts = {
   vouchers: Voucher[];
   /** What was learned from this person's decisions in this company (knowledge/learn.ts). */
   learned?: Map<string, Match[]>;
+  /** How often the person changed lines the app was sure of (knowledge/learn.ts). */
+  trust?: Trust;
 };
 
 /** Words in a narration that say nothing about who or what. */
@@ -98,7 +102,7 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
     const n = line.narration;
     const flat = ` ${ruleText(n)} `;
     const plain: BankType = line.direction === 'in' ? 'Receipt' : 'Payment';
-    const s: Suggested = { ...line, type: plain, counterGuid: '', how: 'none', note: '', state: 'ready', duplicate: null, ruleWords: ruleWordsOf(n), key: keyOf(n), sure: null, tick: false };
+    const s: Suggested = { ...line, type: plain, counterGuid: '', how: 'none', note: '', state: 'ready', duplicate: null, ruleWords: ruleWordsOf(n), key: keyOf(n), sure: null, tick: false, sureEnough: false };
     const use = (l: Ledger | undefined, how: How, note = '') => { if (l) { s.counterGuid = l.guid; s.how = how; s.note = note; } return !!l; };
     const one = (found: Ledger[], how: How, note = '', unsure = '') => {
       if (found.length === 1) return use(found[0], how, note);
@@ -111,19 +115,26 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
     const fromLearning = () => {
       const known = (s.key && f.learned?.get(learnedKey(line.direction, s.key))?.filter((m) => f.ledgers.some((l) => l.guid === m.ledgerGuid))) || [];
       if (!known.length) return false;
-      const [top, next] = known;
-      if (top.sure < LEARN.suggest || (next && top.sure - next.sure < LEARN.lead)) {
+      const [top] = known;
+      if (!clear(known)) {
         s.how = 'learned';
         s.note = `You chose different ledgers for "${s.key}" before: ${known.slice(0, 3).map((m) => m.ledgerName).join(', ')}. Choose one.`;
         return true;
       }
       const ledger = f.ledgers.find((l) => l.guid === top.ledgerGuid)!;
       s.type = ledger.kind === 'other' ? plain : 'Contra';
-      s.sure = top.sure;
-      s.tick = top.sure >= LEARN.tick && top.streak >= LEARN.streak;
+      // The amount and day nudge how sure it is; the run of the same choice is still needed to tick.
+      const nudge = fit(top, line.paise, Number(line.date.slice(6)));
+      const record = f.trust?.learned;
+      s.sure = Math.min(0.99, Math.max(0, top.sure + nudge.delta));
+      s.sureEnough = s.sure >= LEARN.tick && top.streak >= (record?.level === 'good' ? LEARN.streak - 1 : LEARN.streak);
+      s.tick = s.sureEnough && record?.level !== 'poor';
       const when = new Date(top.last).toLocaleDateString('en-GB');
-      use(ledger, 'learned', s.tick ? `You chose this for "${s.key}" ${top.streak} times in a row, last on ${when}.`
-        : `You chose this for "${s.key}" ${top.times === 1 ? 'once' : `${top.times} times`}, last on ${when}. Check it.`);
+      const held = s.sureEnough && !s.tick ? ` Not ticked: you changed ${record!.changed} of the last ${record!.checked} lines the app was sure of.` : '';
+      const said = s.sureEnough ? `You chose this for "${s.key}" ${top.streak} times in a row, last on ${when}.`
+        : top.tally === top.times ? `Your past ${top.times === 1 ? 'entry' : `${top.times} entries`} in Tally used this for "${s.key}", last on ${when}. Check it.`
+        : `You chose this for "${s.key}" ${top.times === 1 ? 'once' : `${top.times} times`}, last on ${when}. Check it.`;
+      use(ledger, 'learned', `${said}${nudge.why ? ` ${nudge.why}` : ''}${held}`);
       return true;
     };
 
@@ -131,8 +142,9 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
     const ruled = rule && f.ledgers.find((l) => l.guid === rule.ledgerGuid);
     if (ruled && rule) {
       if (ruled.kind !== 'other') s.type = 'Contra';
-      use(ruled, 'rule', `Your rule: "${rule.contains}".`);
-      s.sure = 1; s.tick = true;
+      const record = f.trust?.rule;
+      s.sure = 1; s.sureEnough = true; s.tick = record?.level !== 'poor';
+      use(ruled, 'rule', `Your rule: "${rule.contains}".${s.tick ? '' : ` Not ticked: you changed ${record!.changed} of the last ${record!.checked} lines your rules chose. Check the rule.`}`);
     } else if (fromLearning()) {
       // learned from the person's own decisions
     } else if (line.direction === 'out' && has(n, GST) && !has(n, CASH)) {

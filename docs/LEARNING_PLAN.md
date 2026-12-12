@@ -1,6 +1,7 @@
 # Plan: a bank import that learns as it is used
 
-Status, 12 Dec 2026: phase 1 done (`server/knowledge/`, `test/knowledge.test.ts`), tried on the pretend Tally. Phases 2 to 5 not started.
+Status, 12 Dec 2026: phases 1 and 2 done (`server/knowledge/`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`), tried on the pretend Tally.
+Not yet tried on the real Tally. Phases 3 to 5 not started.
 Builds on the bank import (`docs/BANK_IMPORT_PLAN.md`).
 
 Built in phase 1, and where it differs from the design below:
@@ -14,6 +15,21 @@ Built in phase 1, and where it differs from the design below:
 - Guesses from names and keywords are no longer ticked; a button ticks them all after reading. Rules and sure learned lines come ticked.
 - After posting, the page reads the statement again, so the other lines use what was just learned at once.
 - Rules moved from `data/bank-rules.json` into the database on first start (the file is left as it was).
+
+Built in phase 2:
+- **Head start** (`POST /api/bank/history`, a button on Bank import while nothing is learned, and on the Knowledge page): the bank ledger's
+  receipts, payments and contras of the last year with exactly one other ledger. Each counts half, fades from its own date, and is learned once
+  (`draft_id` = `tally:<voucher guid>`). An entry that was posted from a statement and learned then is not counted again (migration 2 added `entry_date`).
+- **Only one ledger ever chosen** for some words is always suggested (never ticked), however weak, with "Your past entry in Tally used this…"
+  when it came from Tally. "Asks you" is kept for words where different ledgers were chosen.
+- **Level 3** (`trustOf` in `learn.ts`): of the latest 20 posted lines the app was sure of (by rule or by learning, ticked or not; migration 2
+  added `sure_enough`), more than 1 in 10 changed (from at least 5) stops ticking for that kind, with the reason on each line. All 20 kept
+  lets learned lines tick after 2 choices in a row. Name and keyword guesses never tick, as before.
+- **Amount and day** (`fit`): an amount within 10% of the usual one (+0.05), on the usual day of the month (+0.03), or under a third or over
+  three times the usual (−0.1). They only move how sure it is; a run of the same choice is still needed to tick. The reason shows on the line.
+- **What it learned** page: head start, how each way of suggesting fared, the payees it knows with how sure and what happens next time,
+  rules, recent learning with Undo and Restore, Forget for one payee, and Start fresh (with a confirmation). Forgetting is only undo decisions,
+  so everything can be put back. Pinning and switching off a match are done with a rule or Forget.
 
 ## Goal
 
@@ -169,9 +185,9 @@ Today the site has one password and one pairing (`server/signin.ts`, `server/tal
 
 Each phase ends with tests, the practice app and the samples, then the real Tally on ZZ test companies only.
 
-1. **Database and the learning core, on the laptop.** `node:sqlite`, migrations, backups. Decisions from posted and corrected lines, matches,
+1. **(Done.) Database and the learning core, on the laptop.** `node:sqlite`, migrations, backups. Decisions from posted and corrected lines, matches,
    confidence, ticking. Rules move from `bank-rules.json` into the database. The `CLAUDE.md` rule about databases is changed to say exactly what may be stored.
-2. **Knowledge page and the head start** from Tally's past vouchers. Level 3: correction rates per way of suggesting, and amount and day.
+2. **Knowledge page and the head start** from Tally's past vouchers. Level 3: correction rates per way of suggesting, and amount and day. (Done.)
 3. **Bank layouts:** fingerprints, bank detection, the AI proposing columns from the heading row, layouts remembered in the database instead of the browser.
 4. **Accounts on the server:** invites, per-person sign-in, settings, AI key and connector pairing; knowledge per person + company.
    The connector and relay change, so `npm run test:connector` and a new connector build are needed.

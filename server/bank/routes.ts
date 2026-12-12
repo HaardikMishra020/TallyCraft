@@ -4,7 +4,7 @@
 import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
 import type { Knowledge, NewDecision } from '../knowledge/db.ts';
-import { learned } from '../knowledge/learn.ts';
+import { effective, learned, trustOf } from '../knowledge/learn.ts';
 import { localToday, Refused, type DraftView } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
 import { job, MAX_ASK, placeAnswer } from './ask.ts';
@@ -57,7 +57,8 @@ export function bankRoutes(d: Deps) {
     }
     const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, to > today ? today : to);
     d.knowledge.book(guid, company.name);
-    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(d.knowledge.decisions(guid), Date.now()) });
+    const decisions = d.knowledge.decisions(guid);
+    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions) });
     const contra = setup.types.find((t) => t.base === 'Contra' && t.name === 'Contra' && t.active && t.numbering !== 'Manual')
       ?? setup.types.find((t) => t.base === 'Contra' && t.active && t.numbering !== 'Manual');
     return { ...read, lines, contraGuid: contra?.guid ?? null };
@@ -121,11 +122,80 @@ export function bankRoutes(d: Deps) {
       list.push({
         source: 'posted', draftId: draft.id, bankGuid: bank.guid, key, direction, type, ledgerGuid: ledger.guid, ledgerName: ledger.name,
         suggestedGuid, suggestedHow: suggestedGuid && typeof l?.how === 'string' ? l.how.slice(0, 20) : '', paise, day: Number(m.date.slice(6)),
+        entryDate: m.date, sureEnough: !!suggestedGuid && l?.sureEnough === true,
       });
     }
     const added = list.length ? d.knowledge.record(guid, list) : 0;
     d.knowledge.backupIfDue();
     return { learned: added };
+  }
+
+  /**
+   * A head start: learns from the receipts, payments and contras of this bank ledger in the last year, reading Tally only. Each counts half
+   * as much as a line posted here, fades with its own date, and is learned once. A voucher posted from the import is not learned again.
+   */
+  async function history(body: any) {
+    const guid = String(body?.companyGuid ?? '');
+    const { ledgers, bank } = await bankLedger(guid, body?.bankGuid);
+    const company = await d.client.company(guid);
+    const base = new Map((await d.client.setup(guid)).types.map((t) => [t.name, t.base]));
+    const to = localToday();
+    const yearAgo = shift(to, -365);
+    const vouchers = await d.client.vouchers(guid, yearAgo < company.booksFrom ? company.booksFrom : yearAgo, to);
+    d.knowledge.book(guid, company.name);
+    const posted = new Set(effective(d.knowledge.decisions(guid)).kept.filter((x) => x.source === 'posted').map((x) => `${x.entryDate}|${x.paise}|${x.ledgerGuid}|${x.key}`));
+    const list: NewDecision[] = [];
+    let mine = 0, noWords = 0, before = 0;
+    for (const v of vouchers) {
+      const kind = base.get(v.type);
+      if (v.cancelled || v.optional || !v.lines || (kind !== 'Receipt' && kind !== 'Payment' && kind !== 'Contra')) continue;
+      const at = v.lines.filter((l) => l.ledger === bank.name);
+      const others = [...new Set(v.lines.filter((l) => l.ledger !== bank.name).map((l) => l.ledger))];
+      if (at.length !== 1 || others.length !== 1) continue; // only plain two-sided entries teach one ledger
+      const ledger = ledgers.find((l) => l.name === others[0]);
+      if (!ledger || ledger.group === 'Primary') continue;
+      mine++;
+      const key = keyOf(v.narration);
+      if (!key) { noWords++; continue; }
+      const direction = at[0].paise < 0 ? 'in' : 'out';
+      const paise = Math.abs(at[0].paise);
+      if (!(paise > 0)) continue;
+      if (posted.has(`${v.date}|${paise}|${ledger.guid}|${key}`)) { before++; continue; } // posted from a statement, and learned then
+      list.push({
+        source: 'history', draftId: `tally:${v.guid}`, bankGuid: bank.guid, key, direction, type: ledger.kind === 'other' ? (direction === 'in' ? 'Receipt' : 'Payment') : 'Contra',
+        ledgerGuid: ledger.guid, ledgerName: ledger.name, suggestedGuid: '', suggestedHow: '', paise, day: Number(v.date.slice(6)), entryDate: v.date,
+        sureEnough: false, at: Date.UTC(+v.date.slice(0, 4), +v.date.slice(4, 6) - 1, +v.date.slice(6)),
+      });
+    }
+    const added = list.length ? d.knowledge.record(guid, list) : 0;
+    return { vouchers: mine, learned: added, noWords, already: before + list.length - added };
+  }
+
+  /** Everything learned for this company, for the Knowledge page. Reads no Tally. */
+  function knowledge(guid: string) {
+    const all = d.knowledge.decisions(guid);
+    const { kept, undone } = effective(all);
+    const matches = [...learned(all, Date.now())].map(([k, candidates]) => ({ key: k.slice(k.indexOf('|') + 1), direction: k.slice(0, k.indexOf('|')), candidates }))
+      .sort((a, b) => Math.max(...b.candidates.map((c) => c.last)) - Math.max(...a.candidates.map((c) => c.last)));
+    const posted = kept.filter((x) => x.source === 'posted');
+    const ways = [...new Set(posted.map((x) => x.suggestedHow || 'none'))].map((how) => {
+      const of = posted.filter((x) => (x.suggestedHow || 'none') === how);
+      return { how, lines: of.length, kept: of.filter((x) => x.suggestedGuid === x.ledgerGuid).length, sure: of.filter((x) => x.sureEnough).length,
+        sureChanged: of.filter((x) => x.sureEnough && x.suggestedGuid !== x.ledgerGuid).length };
+    });
+    const byId = new Map(all.map((x) => [x.id, x]));
+    // An undo of an undo puts a decision back: shown as "Restored".
+    const recent = all.slice(-60).reverse().map((x) => ({ ...x, undone: undone.has(x.id), restores: x.source === 'undo' && byId.get(x.undoes!)?.source === 'undo' }));
+    return { matches, recent, ways, trust: trustOf(all), counts: { posted: posted.length, history: kept.filter((x) => x.source === 'history').length }, rules: d.knowledge.rules(guid) };
+  }
+
+  /** Forgets one payee's words (or, with no words, everything for the company) by undoing its decisions, which can be undone again. */
+  function forget(body: any) {
+    const guid = String(body?.companyGuid ?? '');
+    const key = typeof body?.key === 'string' ? body.key : null;
+    if (key === null && body?.everything !== true) throw new Refused('Say what to forget.');
+    const ids = effective(d.knowledge.decisions(guid)).kept.filter((x) => key === null || (x.key === key && x.direction === body?.direction)).map((x) => x.id);
+    return { forgotten: d.knowledge.undo(guid, ids) };
   }
 
   return async (method: string, what: string | undefined, url: URL, body: any): Promise<unknown> => {
@@ -134,6 +204,18 @@ export function bankRoutes(d: Deps) {
     if (method === 'POST' && what === 'ask') return ask(body);
     if (method === 'POST' && what === 'rules') return saveRule(body);
     if (method === 'POST' && what === 'learn') return learn(body);
+    if (method === 'POST' && what === 'history') return history(body);
+    if (method === 'GET' && what === 'knowledge') return knowledge(url.searchParams.get('company') ?? '');
+    if (method === 'POST' && what === 'forget') return forget(body);
+    if (method === 'POST' && what === 'undo') {
+      const guid = String(body?.companyGuid ?? '');
+      const all = d.knowledge.decisions(guid);
+      const { kept, undone } = effective(all);
+      // A decision that still counts, or an undo that still counts (undoing that restores what it cancelled).
+      const id = body?.id;
+      if (!kept.some((x) => x.id === id) && !all.some((x) => x.id === id && x.source === 'undo' && !undone.has(x.id))) throw new Refused('That was already undone. Reload the page.');
+      return { undone: d.knowledge.undo(guid, [id]) };
+    }
     return undefined;
   };
 }

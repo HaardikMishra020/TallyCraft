@@ -1,0 +1,193 @@
+// What the bank import has learned in one company: from lines the person posted, and from Tally's past vouchers if they asked.
+// Everything here can be explained and undone. It changes only suggestions: nothing on this page reaches Tally.
+import { useEffect, useRef, useState } from 'react';
+import type { Rule } from '../../server/bank/suggest.ts';
+import { clear, LEARN, type Decision, type Match, type Trust } from '../../server/knowledge/learn.ts';
+import { api, money, showDate, type Ledger, type OpenCompany } from './api.ts';
+
+type Learned = {
+  matches: { key: string; direction: 'in' | 'out'; candidates: Match[] }[];
+  recent: (Decision & { undone: boolean; restores: boolean })[];
+  ways: { how: string; lines: number; kept: number; sure: number; sureChanged: number }[];
+  trust: Trust; counts: { posted: number; history: number }; rules: Rule[];
+};
+const WAYS: Record<string, string> = {
+  rule: 'Your rules', learned: 'What you chose before', name: 'Names in the narration', keyword: 'Bank words (charges, interest, GST)',
+  transfer: 'Cash and transfers', ai: 'The AI', none: 'Nothing suggested',
+};
+const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+
+/** What the import will do with these words next time, by the same levels it uses. */
+function stateOf(c: Match[], trust: Trust) {
+  const [top] = c;
+  if (!clear(c)) return { label: 'Asks you', cls: 'pill warn' };
+  const need = trust.learned.level === 'good' ? LEARN.streak - 1 : LEARN.streak;
+  if (top.sure >= LEARN.tick && top.streak >= need) return trust.learned.level === 'poor' ? { label: 'Sure, not ticked', cls: 'pill' } : { label: 'Ticked', cls: 'pill good' };
+  return { label: 'Suggested', cls: 'pill' };
+}
+
+export function Knowledge({ company, ledgers, offline, visible }: { company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; visible: boolean }) {
+  const [data, setData] = useState<Learned | null>(null);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [find, setFind] = useState('');
+  const [fresh, setFresh] = useState(false);
+  const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
+  const [bankGuid, setBankGuid] = useState(() => { try { return JSON.parse(localStorage.getItem(`bank-ledger:${company.guid}`) ?? '""'); } catch { return ''; } });
+  const nameOf = (g: string) => (ledgers ?? []).find((l) => l.guid === g)?.name ?? '';
+
+  const load = () => api<Learned>(`bank/knowledge?company=${encodeURIComponent(company.guid)}`).then((d) => { setData(d); setError(''); }, (e) => setError((e as Error).message));
+  useEffect(() => { if (visible) void load(); }, [visible, company.guid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function act(what: string, f: () => Promise<string>) {
+    setBusy(what); setError(''); setNote('');
+    try { setNote(await f()); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+  const headStart = () => act('Reading the last year of vouchers in Tally…', async () => {
+    const r = await api<{ vouchers: number; learned: number; noWords: number; already: number }>('bank/history', { companyGuid: company.guid, bankGuid });
+    if (!r.vouchers) return `No receipts, payments or contras of ${nameOf(bankGuid)} with one other ledger were found in the last year.`;
+    return `Read ${r.vouchers} entries of ${nameOf(bankGuid)}. Learned from ${r.learned}.${r.already ? ` ${r.already} were learned before.` : ''}${r.noWords ? ` ${r.noWords} had no name-like words in their narration, so nothing could be learned from them.` : ''}`;
+  });
+  const forget = (key: string, direction: string) => act('Forgetting…', async () => {
+    const r = await api<{ forgotten: number }>('bank/forget', { companyGuid: company.guid, key, direction });
+    return `Forgot "${key}" (${r.forgotten} decision${r.forgotten === 1 ? '' : 's'}). Undo it in Recent learning below.`;
+  });
+  const always = (key: string, ledgerGuid: string) => act('Saving the rule…', async () => {
+    await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: key, ledgerGuid });
+    return `Saved: every narration containing "${key}" goes to ${nameOf(ledgerGuid)}.`;
+  });
+  const undo = (d: Decision & { undone: boolean; restores: boolean }) => act('Undoing…', async () => {
+    await api('bank/undo', { companyGuid: company.guid, id: d.id });
+    return d.source === 'undo' && !d.restores ? `Restored "${d.key}" → ${d.ledgerName}.` : `Undone: "${d.key}" → ${d.ledgerName} no longer counts.`;
+  });
+  const deleteRule = (contains: string) => act('Deleting the rule…', async () => {
+    await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains, ledgerGuid: null });
+    return `Deleted the rule for "${contains}".`;
+  });
+  const startFresh = () => act('Forgetting everything…', async () => {
+    setFresh(false);
+    const r = await api<{ forgotten: number }>('bank/forget', { companyGuid: company.guid, everything: true });
+    return `Forgot ${r.forgotten} decision${r.forgotten === 1 ? '' : 's'} for ${company.name}. Your rules were kept.`;
+  });
+
+  const shown = (data?.matches ?? []).filter((m) => !find || m.key.includes(find.toUpperCase()) || m.candidates.some((c) => c.ledgerName.toUpperCase().includes(find.toUpperCase())));
+  const poor = data && (['learned', 'rule'] as const).filter((w) => data.trust[w].level === 'poor');
+  const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length;
+
+  return (
+    <div className="knowledge">
+      <p className="lede">What the bank import has learned in {company.name} from lines you posted. It only changes suggestions: you still check and approve every line, and anything here can be undone.</p>
+      {busy && <p className="alert plain" role="status">{busy}</p>}
+      {error && <p className="alert bad" role="alert">{error}</p>}
+      {note && <p className="alert good" role="status">{note}</p>}
+
+      <section>
+        <h2>Head start from Tally</h2>
+        <p>Learn from the receipts, payments and contras of a bank ledger in the last year. Tally is only read. These count half as much as lines you post here, and older ones count less.</p>
+        <div className="tools">
+          <div className="field"><label htmlFor="learn-bank">Bank ledger</label>
+            <select id="learn-bank" value={bankGuid} onChange={(e) => setBankGuid(e.target.value)}>
+              <option value="">Choose…</option>{banks.map((l) => <option key={l.guid} value={l.guid}>{l.name}</option>)}
+            </select></div>
+          <button className="primary" disabled={!bankGuid || !!busy || offline} onClick={() => void headStart()}>Learn from the last year</button>
+        </div>
+      </section>
+
+      {empty && <p className="empty">Nothing learned yet. Post lines from Bank import, or use the head start above.</p>}
+
+      {data && !empty && (
+        <>
+          <section>
+            <h2>How it is doing</h2>
+            <p className="hint">{data.counts.posted} line{data.counts.posted === 1 ? '' : 's'} posted from statements, {data.counts.history} past entr{data.counts.history === 1 ? 'y' : 'ies'} read from Tally.</p>
+            {poor && poor.length > 0 && poor.map((w) => <p key={w} className="alert warn">{w === 'learned' ? 'Lines learned from your choices' : 'Lines chosen by your rules'} are not ticked for now: you changed {data.trust[w].changed} of the last {data.trust[w].checked} the app was sure of. They are still suggested. Ticking comes back as you keep its suggestions.</p>)}
+            {data.trust.learned.level === 'good' && <p className="alert good">You kept the last {data.trust.learned.checked} lines the app was sure of, so lines you chose twice in a row now come ticked.</p>}
+            {data.ways.length > 0 && (
+              <div className="sheet"><table>
+                <thead><tr><th>Suggested by</th><th className="num">Lines posted</th><th className="num">Kept as suggested</th><th className="num">Sure</th><th className="num">Sure, then changed</th></tr></thead>
+                <tbody>{data.ways.sort((a, b) => b.lines - a.lines).map((w) => (
+                  <tr key={w.how}><td>{WAYS[w.how] ?? w.how}</td><td className="num">{w.lines}</td>
+                    <td className="num">{w.how === 'none' ? '' : `${w.kept} (${Math.round((w.kept / w.lines) * 100)}%)`}</td>
+                    <td className="num">{w.sure || ''}</td><td className="num">{w.sure ? w.sureChanged : ''}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </section>
+
+          <section>
+            <div className="row"><h2>Payees it knows ({data.matches.length})</h2>
+              <input type="search" aria-label="Find a payee or ledger" placeholder="Find a payee or ledger" value={find} onChange={(e) => setFind(e.target.value)} /></div>
+            <div className="sheet"><table>
+              <thead><tr><th>Words in the narration</th><th>Ledger</th><th>Next time</th><th className="num">Usual amount</th><th>Last</th><th><span className="sr">Actions</span></th></tr></thead>
+              <tbody>{shown.map((m) => {
+                const [top, ...rest] = m.candidates;
+                const s = stateOf(m.candidates, data.trust);
+                return (
+                  <tr key={`${m.direction}|${m.key}`}>
+                    <td className="payee"><b>{m.key}</b><small>{m.direction === 'in' ? 'Money in' : 'Money out'}</small></td>
+                    <td className="ledger">{top.ledgerName}<small>{top.times === 1 ? 'Chosen once' : `Chosen ${top.times} times`}{top.tally ? (top.tally === top.times ? ', in Tally before' : ` (${top.tally} in Tally before)`) : ''}{top.streak > 1 ? `, the last ${top.streak} in a row` : ''}</small>
+                      {rest.length > 0 && <small>Also: {rest.map((r) => `${r.ledgerName} (${r.times})`).join(', ')}</small>}</td>
+                    <td><span className={s.cls}>{s.label}</span><small>{Math.round(top.sure * 100)}% sure</small></td>
+                    <td className="num">{top.amounts.length ? money(median(top.amounts)) : ''}</td>
+                    <td className="nowrap">{day(top.last)}</td>
+                    <td className="actions"><div>
+                      {!data.rules.some((r) => r.contains === m.key) && <button className="link" disabled={!!busy || offline} title={`Every narration containing "${m.key}" goes to ${top.ledgerName}, ticked`} onClick={() => void always(m.key, top.ledgerGuid)}>Make it a rule</button>}
+                      <button className="link" disabled={!!busy} onClick={() => void forget(m.key, m.direction)}>Forget</button>
+                    </div></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>{!shown.length && <p className="empty">No payees here.</p>}</div>
+          </section>
+
+          {data.rules.length > 0 && (
+            <section className="rules">
+              <h2>Your rules ({data.rules.length})</h2>
+              <ul>{data.rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" disabled={!!busy} onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
+            </section>
+          )}
+
+          <section>
+            <h2>Recent learning</h2>
+            <div className="sheet"><table>
+              <thead><tr><th>When</th><th>From</th><th>Words</th><th>Ledger</th><th className="num">Amount</th><th><span className="sr">Undo</span></th></tr></thead>
+              <tbody>{data.recent.map((d) => (
+                <tr key={d.id} className={d.undone ? 'undone' : ''}>
+                  <td className="nowrap">{day(d.at)}{d.entryDate && d.source === 'posted' && <small>Entry of {showDate(d.entryDate)}</small>}</td>
+                  <td>{d.source === 'posted' ? 'Posted here' : d.source === 'history' ? 'Read from Tally' : d.restores ? 'Restored' : 'Forgotten'}
+                    {d.source === 'posted' && d.suggestedGuid && d.suggestedGuid !== d.ledgerGuid && <small>Changed from {nameOf(d.suggestedGuid) || 'the suggestion'}</small>}</td>
+                  <td>{d.key} <small>{d.direction === 'in' ? 'Money in' : 'Money out'}</small></td>
+                  <td>{d.ledgerName}</td>
+                  <td className="num">{money(d.paise)}</td>
+                  <td>{d.undone ? <span className="pill">Undone</span>
+                    : <button className="quiet" disabled={!!busy} onClick={() => void undo(d)}>{d.source === 'undo' && !d.restores ? 'Restore' : 'Undo'}</button>}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          </section>
+
+          <section>
+            <h2>Start fresh</h2>
+            <p>Forget everything learned for {company.name}. Your rules are kept, and Tally is not touched. It can be undone line by line in Recent learning.</p>
+            <div><button className="danger" disabled={!!busy || !(data.counts.posted + data.counts.history)} onClick={() => setFresh(true)}>Forget everything learned…</button></div>
+          </section>
+        </>
+      )}
+      {fresh && data && <ConfirmFresh company={company.name} count={data.counts.posted + data.counts.history} close={() => setFresh(false)} yes={() => void startFresh()} />}
+    </div>
+  );
+}
+
+function ConfirmFresh({ company, count, close, yes }: { company: string; count: number; close: () => void; yes: () => void }) {
+  const el = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!el.current!.open) el.current!.showModal(); }, []);
+  return (
+    <dialog ref={el} aria-label="Forget everything learned" onClose={close}>
+      <h2>Forget everything learned for {company}?</h2>
+      <p>{count} decision{count === 1 ? '' : 's'} will stop counting. The next statement starts with no learned suggestions. Your rules are kept.</p>
+      <div className="row"><button onClick={() => el.current!.close()}>Back</button><button className="danger" autoFocus onClick={yes}>Forget everything</button></div>
+    </dialog>
+  );
+}

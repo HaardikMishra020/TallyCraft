@@ -14,9 +14,11 @@ type Done = 'checking' | 'posting' | 'posted' | 'failed';
 type Row = Suggested & {
   pick: boolean; done: Done | null; message: string; draft: DraftView | null; issues: Issue[]; changed: boolean;
   /** What the app suggested first, so that a correction can be learned. */
-  first: { guid: string; how: string };
+  first: { guid: string; how: string; sureEnough: boolean };
 };
-const rowOf = (l: Suggested): Row => ({ ...l, pick: l.tick && l.state === 'ready', done: null, message: '', draft: null, issues: [], changed: false, first: { guid: l.counterGuid, how: l.how } });
+const rowOf = (l: Suggested): Row => ({ ...l, pick: l.tick && l.state === 'ready', done: null, message: '', draft: null, issues: [], changed: false,
+  first: { guid: l.counterGuid, how: l.how, sureEnough: l.sureEnough } });
+type Report = { draftId: string; narration: string; suggestedGuid: string; how: string; sureEnough: boolean };
 type Filter = 'all' | 'ready' | 'needs' | 'entered' | 'date' | 'done';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs', 'Needs you'], ['entered', 'Already in Tally'], ['date', 'Date not allowed'], ['done', 'Posted or failed']];
 
@@ -45,6 +47,22 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
 
   useEffect(() => { if (bankGuid) keep(`bank-ledger:${company.guid}`, bankGuid); }, [bankGuid, company.guid]);
   useEffect(() => { api<Rule[]>(`bank/rules?company=${encodeURIComponent(company.guid)}`).then(setRules, () => {}); }, [company.guid]);
+  /** Whether anything was learned in this company yet, to offer the head start from Tally's past vouchers. */
+  const [learnedSome, setLearnedSome] = useState<boolean | null>(null);
+  useEffect(() => {
+    api<{ counts: { posted: number; history: number } }>(`bank/knowledge?company=${encodeURIComponent(company.guid)}`)
+      .then((k) => setLearnedSome(k.counts.posted + k.counts.history > 0), () => {});
+  }, [company.guid]);
+  async function headStart() {
+    if (!bank) return;
+    setBusy(`Learning from the last year of ${bank.name} in Tally…`); setError('');
+    try {
+      const r = await api<{ vouchers: number; learned: number }>('bank/history', { companyGuid: company.guid, bankGuid: bank.guid });
+      setLearnedSome(true);
+      setLearnNote(r.learned ? `Learned from ${r.learned} of ${r.vouchers} past entries of ${bank.name}. See What it learned.` : `No past entries of ${bank.name} had words to learn from.`);
+      if (result && file) { const fresh = await readAgain(); setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
 
   async function choose(f: File) {
     setError(''); setResult(null); setRows([]); setFile(null);
@@ -154,7 +172,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   async function post(batch: Row[]) {
     setConfirm(null); setLearnNote('');
     let posted = 0;
-    const done: { draftId: string; narration: string; suggestedGuid: string; how: string }[] = [];
+    const done: Report[] = [];
     for (const r of batch) {
       set(r.row, (x) => ({ ...x, done: 'posting' }));
       let d: DraftView;
@@ -162,7 +180,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
         set(r.row, (x) => ({ ...x, done: 'failed', message: `${(e as Error).message} Nothing more was posted.` }));
         break;
       }
-      if (d.state === 'posted') { posted++; done.push({ draftId: d.id, narration: r.narration, suggestedGuid: r.first.guid, how: r.first.how }); set(r.row, (x) => ({ ...x, done: 'posted', pick: false, draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` })); continue; }
+      if (d.state === 'posted') { posted++; done.push({ draftId: d.id, narration: r.narration, suggestedGuid: r.first.guid, how: r.first.how, sureEnough: r.first.sureEnough }); set(r.row, (x) => ({ ...x, done: 'posted', pick: false, draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` })); continue; }
       // Anything else stops the batch: a refusal, a different result, or no answer (then it is checked on the Activity page, never resent).
       set(r.row, (x) => ({ ...x, done: 'failed', draft: d, message: `${d.note || 'Tally did not confirm this line.'} The lines after it were not posted.` }));
       break;
@@ -173,7 +191,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   }
 
   /** Tells the server which posted drafts were which lines, then reads the statement again so the other lines use what was learned. */
-  async function learnFrom(done: { draftId: string; narration: string; suggestedGuid: string; how: string }[]) {
+  async function learnFrom(done: Report[]) {
     try {
       const { learned } = await api<{ learned: number }>('bank/learn', { companyGuid: company.guid, bankGuid, lines: done });
       const fresh = await readAgain();
@@ -206,6 +224,11 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
           <input id="bank-file" ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
       </div>
       {ledgers && !banks.length && <p className="alert warn">This company has no ledger under Bank Accounts. Make one first.</p>}
+      {learnedSome === false && bank && (
+        <p className="alert plain"><span>Nothing learned in {company.name} yet. The app can first learn from the last year of {bank.name} entries in Tally, reading only.</span>
+          <button disabled={working || offline} onClick={() => void headStart()}>Learn from past entries</button></p>
+      )}
+      {!result && learnNote && <p className="alert plain" role="status">{learnNote}</p>}
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}
 

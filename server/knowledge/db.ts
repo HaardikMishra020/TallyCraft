@@ -26,11 +26,15 @@ const MIGRATIONS = [
    create table rules (
      book_id integer not null references books(id), contains text not null, ledger_guid text not null, ledger_name text not null,
      created integer not null, primary key (book_id, contains));`,
+  // The entry's own date, so that a past voucher read from Tally is not learned again on top of the line that posted it; and whether the
+  // app was sure enough to tick the line, so that it can count how often its sure lines were changed.
+  `alter table decisions add column entry_date text not null default '';
+   alter table decisions add column sure_enough integer not null default 0;`,
 ];
 
 /** The one person of the laptop version, and of the server until it has accounts. */
 export const OWNER = 1;
-export type NewDecision = Omit<Decision, 'id' | 'at' | 'undoes'> & { draftId: string; bankGuid: string };
+export type NewDecision = Omit<Decision, 'id' | 'at' | 'undoes'> & { draftId: string; bankGuid: string; at?: number };
 const DAY = 864e5;
 
 export class Knowledge {
@@ -115,13 +119,13 @@ export class Knowledge {
   /** Adds decisions. A posted line is learned once: the same draft again is ignored. Returns how many were added. */
   record(companyGuid: string, list: NewDecision[], user = OWNER): number {
     const add = this.#db.prepare(`insert into decisions (book_id, at, source, draft_id, bank_guid, key, direction, type, ledger_guid, ledger_name,
-      suggested_guid, suggested_how, paise, day) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (draft_id) do nothing`);
+      suggested_guid, suggested_how, paise, day, entry_date, sure_enough) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (draft_id) do nothing`);
     return this.#tx(() => {
       const book = this.book(companyGuid, '', user);
       let n = 0;
       for (const d of list) {
-        n += Number(add.run(book, this.#now(), d.source, d.draftId || null, d.bankGuid, d.key, d.direction, d.type, d.ledgerGuid, d.ledgerName,
-          d.suggestedGuid, d.suggestedHow, d.paise, d.day).changes);
+        n += Number(add.run(book, d.at ?? this.#now(), d.source, d.draftId || null, d.bankGuid, d.key, d.direction, d.type, d.ledgerGuid, d.ledgerName,
+          d.suggestedGuid, d.suggestedHow, d.paise, d.day, d.entryDate, d.sureEnough ? 1 : 0).changes);
       }
       return n;
     });
@@ -129,9 +133,22 @@ export class Knowledge {
 
   decisions(companyGuid: string, user = OWNER): Decision[] {
     const rows = this.#db.prepare(`select d.id, d.at, d.source, d.undoes, d.key, d.direction, d.type, d.ledger_guid as ledgerGuid, d.ledger_name as ledgerName,
-      d.suggested_guid as suggestedGuid, d.suggested_how as suggestedHow, d.paise, d.day
+      d.suggested_guid as suggestedGuid, d.suggested_how as suggestedHow, d.paise, d.day, d.entry_date as entryDate, d.sure_enough as sureEnough
       from decisions d join books b on b.id = d.book_id where b.user_id = ? and b.company_guid = ? order by d.id`).all(user, companyGuid) as any[];
-    return rows.map((r) => ({ ...r, id: Number(r.id), at: Number(r.at), undoes: r.undoes == null ? null : Number(r.undoes), source: r.source as Source, type: r.type as BankType }));
+    return rows.map((r) => ({
+      ...r, id: Number(r.id), at: Number(r.at), undoes: r.undoes == null ? null : Number(r.undoes), source: r.source as Source, type: r.type as BankType,
+      paise: Number(r.paise), day: Number(r.day), sureEnough: !!r.sureEnough,
+    }));
+  }
+
+  /** Cancels decisions of this person and company by adding an undo for each. An undo can itself be undone. Returns how many were added. */
+  undo(companyGuid: string, ids: number[], user = OWNER): number {
+    const add = this.#db.prepare(`insert into decisions (book_id, at, source, undoes, bank_guid, key, direction, type, ledger_guid, ledger_name, paise, day, entry_date)
+      select book_id, ?, 'undo', id, bank_guid, key, direction, type, ledger_guid, ledger_name, paise, day, entry_date from decisions where id = ? and book_id = ?`);
+    return this.#tx(() => {
+      const book = this.book(companyGuid, '', user);
+      return ids.reduce((n, id) => n + Number(add.run(this.#now(), id, book).changes), 0);
+    });
   }
 
   /** A copy of the whole file once a day, in backups/ next to it, keeping the latest few. */

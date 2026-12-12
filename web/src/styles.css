@@ -533,3 +533,26 @@ dl.facts dt { color: var(--soft); }
 dl.facts dd { font-weight: 650; text-align: right; }
 dialog .sheet { max-height: 260px; overflow: auto; margin: 0 0 14px; }
 dialog .sheet td, dialog .sheet th { padding: 6px 12px; font-size: 15px; }
+
+/* What the bank import learned */
+.knowledge { display: grid; gap: 28px; padding-bottom: 30px; }
+.knowledge .lede { max-width: 70ch; color: var(--soft); }
+.knowledge section { display: grid; gap: 12px; }
+.knowledge section + section { border-top: 1px solid var(--line); padding-top: 24px; }
+.knowledge section > p { max-width: 70ch; }
+.knowledge .tools { align-items: end; }
+.knowledge .tools .field { min-width: 260px; }
+.knowledge .row h2 { margin-right: auto; }
+.knowledge input[type=search] { min-width: 260px; }
+.knowledge .sheet { margin-bottom: 0; }
+.knowledge td { vertical-align: top; }
+.knowledge td small { display: block; margin: 2px 0 0; }
+.knowledge td.num, .knowledge th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.knowledge td.actions > div { display: grid; justify-items: start; gap: 6px; white-space: nowrap; }
+.knowledge td.payee { min-width: 16ch; }
+.knowledge td.ledger { min-width: 22ch; }
+.knowledge td.actions button.link { min-height: 0; padding: 2px 0; white-space: nowrap; color: var(--plum); font-weight: 600; }
+.knowledge tr.undone td { color: var(--soft); text-decoration: line-through; }
+.knowledge tr.undone td:last-child { text-decoration: none; }
+button.danger { border-color: var(--bad); color: var(--bad); background: var(--card); }
+button.danger:hover:not(:disabled) { background: var(--bad-bg); }
