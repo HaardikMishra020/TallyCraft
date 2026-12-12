@@ -1,5 +1,6 @@
 // Bank statement import: the file is read here in the browser, the app suggests a voucher for each line, the person checks them all,
-// and each approved line is posted through the same prepare and approve steps as a typed entry, one at a time.
+// and each approved line is posted through the same prepare and approve steps as a typed entry, one at a time. Lines Tally confirmed are
+// then reported to the server, which learns from them; lines the app is sure of come ticked next time.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Answer } from '../../server/bank/ask.ts';
 import { COLUMN_NAMES, findHeader, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
@@ -10,7 +11,12 @@ import { LedgerPicker } from './Picker.tsx';
 type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
 type Done = 'checking' | 'posting' | 'posted' | 'failed';
 /** A line as the person has it now. */
-type Row = Suggested & { pick: boolean; done: Done | null; message: string; draft: DraftView | null; issues: Issue[]; changed: boolean };
+type Row = Suggested & {
+  pick: boolean; done: Done | null; message: string; draft: DraftView | null; issues: Issue[]; changed: boolean;
+  /** What the app suggested first, so that a correction can be learned. */
+  first: { guid: string; how: string };
+};
+const rowOf = (l: Suggested): Row => ({ ...l, pick: l.tick && l.state === 'ready', done: null, message: '', draft: null, issues: [], changed: false, first: { guid: l.counterGuid, how: l.how } });
 type Filter = 'all' | 'ready' | 'needs' | 'entered' | 'date' | 'done';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs', 'Needs you'], ['entered', 'Already in Tally'], ['date', 'Date not allowed'], ['done', 'Posted or failed']];
 
@@ -34,6 +40,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const [rules, setRules] = useState<Rule[]>([]);
   const [ruleFor, setRuleFor] = useState<{ row: number; contains: string } | null>(null);
   const [aiNote, setAiNote] = useState('');
+  const [learnNote, setLearnNote] = useState('');
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (bankGuid) keep(`bank-ledger:${company.guid}`, bankGuid); }, [bankGuid, company.guid]);
@@ -53,14 +60,15 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
 
+  const readAgain = () => api<Result>('bank/read', { companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2 });
   async function readStatement() {
     if (!file || !bank) return;
-    setError(''); setBusy('Reading the lines and checking Tally…');
+    setError(''); setLearnNote(''); setBusy('Reading the lines and checking Tally…');
     keep(`bank-columns:${file.rows[file.header]?.join('|')}`, columns);
     try {
-      const r = await api<Result>('bank/read', { companyGuid: company.guid, bankGuid: bank.guid, rows: file.rows.slice(file.header + 1), columns, first: file.header + 2 });
+      const r = await readAgain();
       setResult(r);
-      setRows(r.lines.map((l) => ({ ...l, pick: l.state === 'ready', done: null, message: '', draft: null, issues: [], changed: false })));
+      setRows(r.lines.map(rowOf));
       setFilter('all');
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
@@ -77,6 +85,8 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const count = (f: Filter) => rows.filter((r) => (f === 'all' ? true : f === 'done' ? !!r.done && r.done !== 'checking' : !r.done && r.state === f)).length;
   const picked = rows.filter((r) => r.pick && !r.done && r.state !== 'date' && r.counterGuid);
   const unclear = rows.filter((r) => !r.done && r.state === 'needs' && !r.counterGuid);
+  /** Suggested from names or keywords, not yet ticked: the person may tick them all at once after reading them. */
+  const untickedReady = rows.filter((r) => !r.done && !r.pick && r.state === 'ready' && r.counterGuid && r.how !== 'ai');
   const blocked = result && (result.problems.length > 0 || result.balance?.brokenAt != null);
   const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
   const working = !!busy || rows.some((r) => r.done === 'checking' || r.done === 'posting');
@@ -142,8 +152,9 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   }
 
   async function post(batch: Row[]) {
-    setConfirm(null);
+    setConfirm(null); setLearnNote('');
     let posted = 0;
+    const done: { draftId: string; narration: string; suggestedGuid: string; how: string }[] = [];
     for (const r of batch) {
       set(r.row, (x) => ({ ...x, done: 'posting' }));
       let d: DraftView;
@@ -151,13 +162,32 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
         set(r.row, (x) => ({ ...x, done: 'failed', message: `${(e as Error).message} Nothing more was posted.` }));
         break;
       }
-      if (d.state === 'posted') { posted++; set(r.row, (x) => ({ ...x, done: 'posted', pick: false, draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` })); continue; }
+      if (d.state === 'posted') { posted++; done.push({ draftId: d.id, narration: r.narration, suggestedGuid: r.first.guid, how: r.first.how }); set(r.row, (x) => ({ ...x, done: 'posted', pick: false, draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` })); continue; }
       // Anything else stops the batch: a refusal, a different result, or no answer (then it is checked on the Activity page, never resent).
       set(r.row, (x) => ({ ...x, done: 'failed', draft: d, message: `${d.note || 'Tally did not confirm this line.'} The lines after it were not posted.` }));
       break;
     }
     setError(posted === batch.length ? '' : `${posted} of ${batch.length} lines were posted. The rest were not sent.`);
     onPosted();
+    if (done.length) await learnFrom(done);
+  }
+
+  /** Tells the server which posted drafts were which lines, then reads the statement again so the other lines use what was learned. */
+  async function learnFrom(done: { draftId: string; narration: string; suggestedGuid: string; how: string }[]) {
+    try {
+      const { learned } = await api<{ learned: number }>('bank/learn', { companyGuid: company.guid, bankGuid, lines: done });
+      const fresh = await readAgain();
+      const better = fresh.lines.filter((n) => n.how === 'learned' && n.counterGuid && n.state === 'ready').length;
+      setRows((all) => all.map((x) => {
+        const n = fresh.lines.find((l) => l.row === x.row);
+        if (x.done || x.changed || !n) return x;
+        const next = rowOf(n);
+        return x.pick && n.counterGuid === x.counterGuid && n.state === 'ready' ? { ...next, pick: true } : next;
+      }));
+      setLearnNote(`Learned from ${learned} posted line${learned === 1 ? '' : 's'}.${better ? ` ${better} line${better === 1 ? '' : 's'} not yet posted now use${better === 1 ? 's' : ''} what you chose before.` : ''}`);
+    } catch (e) {
+      setLearnNote(`The lines are saved in Tally, but the app could not learn from them: ${(e as Error).message}`);
+    }
   }
 
   const totals = (list: Row[]) => list.reduce((t, r) => (r.direction === 'in' ? { ...t, in: t.in + r.paise } : { ...t, out: t.out + r.paise }), { in: 0, out: 0 });
@@ -221,6 +251,11 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
             <div className="segments" role="group" aria-label="Show">
               {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name} <small>{count(f)}</small></button>)}
             </div>
+            {untickedReady.length > 0 && !blocked && (
+              <button disabled={working} onClick={() => setRows((all) => all.map((r) => (untickedReady.includes(r) ? { ...r, pick: true } : r)))}>
+                Tick the {untickedReady.length} suggested line{untickedReady.length === 1 ? '' : 's'}
+              </button>
+            )}
             {unclear.length > 0 && (
               <button disabled={!provider || working || offline} onClick={() => void askAi()} title={provider ? '' : 'Choose an AI provider and save its key in Settings first.'}>
                 Ask {provider?.name ?? 'the AI'} about {Math.min(unclear.length, 100)} unclear line{unclear.length === 1 ? '' : 's'}
@@ -229,6 +264,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
           </div>
           {unclear.length > 0 && <p className="hint">The AI is sent only the narrations of the lines that need you, with long numbers hidden. No amounts, dates, balances or ledger names. It only suggests; you choose.</p>}
           {aiNote && <p className="alert plain">{aiNote}</p>}
+          {learnNote && <p className="alert plain" role="status">{learnNote}</p>}
 
           <div className="sheet lines">
             <table>
@@ -262,7 +298,8 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
                         {r.done === 'posted' ? <span className="pill good">Posted</span> : r.done === 'failed' ? <span className="pill bad">Not posted</span>
                           : r.done ? <span className="pill">{r.done === 'checking' ? 'Checking…' : 'Posting…'}</span>
                           : r.state === 'entered' ? <span className="pill warn">Already in Tally</span> : r.state === 'date' ? <span className="pill bad">Date not allowed</span>
-                          : r.counterGuid ? <span className={r.how === 'ai' ? 'pill warn' : 'pill good'}>{r.how === 'ai' ? 'AI: check' : r.how === 'rule' ? 'Rule' : r.changed ? 'Chosen' : 'Ready'}</span>
+                          : r.counterGuid ? <span className={r.how === 'ai' ? 'pill warn' : r.changed || r.tick ? 'pill good' : 'pill'} title={r.sure != null && r.how === 'learned' ? `${Math.round(r.sure * 100)}% sure` : undefined}>
+                              {r.changed ? 'Chosen' : r.how === 'ai' ? 'AI: check' : r.how === 'rule' ? 'Rule' : r.how === 'learned' ? (r.tick ? 'Sure' : 'Learned: check') : 'Suggested'}</span>
                           : <span className="pill warn">Needs you</span>}
                         <small className={r.message ? 'bad' : ''}>{r.message || r.issues.filter((i) => i.level === 'warning').map((i) => i.message).join(' ') || r.note}</small>
                       </td>

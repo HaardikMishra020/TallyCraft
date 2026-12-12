@@ -17,7 +17,7 @@ For whoever continues this project, person or AI. State on 11 December 2026.
 The owner made these. Ask before changing one.
 
 - AI suggests, a person approves, and only then is anything sent to Tally
-- No database. Only an approval log, settings and the encrypted key are kept
+- One database only, for what the bank import learns (`data/tally-craft.db`, agreed 12 Dec 2026). Otherwise an approval log, settings and the encrypted key
 - Internal use on one computer. Cloud AI now, perhaps local AI later
 - Users bring their own AI key. The AI gets only the typed words and today's date
 - Every open company can be read and posted to; switching is in the app (F3). Test only in companies the owner says are for testing (on 11 Dec 2026, all of them were)
@@ -68,6 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
+| What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
@@ -80,7 +81,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 192 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 199 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -111,6 +112,9 @@ and first-time setup, the practice version live on the dev server, and the relay
 
 **Bank import, phase 1 done** on the pretend Tally: Excel and CSV statements become reviewed Receipts, Payments and Contras (`docs/BANK_IMPORT_PLAN.md`).
 Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in Education mode), a real bank's file, and statements of thousands of lines. Next: PDF, then bank reconciliation.
+
+**Learning bank import, phase 1 of 5 done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, and sure lines come ticked.
+Next: phase 2, the Knowledge page, a head start from Tally's past vouchers, and the app checking its own correction rates.
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

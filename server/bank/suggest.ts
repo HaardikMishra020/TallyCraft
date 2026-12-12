@@ -2,11 +2,12 @@
 // line, and each approved one goes through posting.ts like a typed entry. When unsure, the ledger is left empty and the reason given.
 import { dateProblem, type Edition } from '../entries.ts';
 import type { Company, Ledger, Voucher } from '../tally/client.ts';
+import { LEARN, learnedKey, type Match } from '../knowledge/learn.ts';
 import type { Line } from './lines.ts';
 
 export type BankType = 'Receipt' | 'Payment' | 'Contra';
 export type Rule = { contains: string; ledgerGuid: string; ledgerName: string };
-export type How = 'rule' | 'transfer' | 'name' | 'keyword' | 'ai' | 'none';
+export type How = 'rule' | 'learned' | 'transfer' | 'name' | 'keyword' | 'ai' | 'none';
 export type Suggested = Line & {
   type: BankType;
   /** The other side: the party, expense or income ledger, or for a contra the cash or other bank ledger. '' when the person must choose. */
@@ -17,11 +18,19 @@ export type Suggested = Line & {
   duplicate: { type: string; number: string; date: string } | null;
   /** Words from the narration that could make a rule, for the person to edit. */
   ruleWords: string;
+  /** The payee words the app learns by. '' when the narration has none. */
+  key: string;
+  /** How sure the app is, from the person's own decisions (1 for their rule). null when it is a guess from names or keywords. */
+  sure: number | null;
+  /** Sure enough to come ticked. The person still approves. */
+  tick: boolean;
 };
 export type Facts = {
   company: Company; ledgers: Ledger[]; bank: Ledger; edition: Edition; today: string; rules: Rule[];
   /** Vouchers from a few days before the first line to a few days after the last. */
   vouchers: Voucher[];
+  /** What was learned from this person's decisions in this company (knowledge/learn.ts). */
+  learned?: Map<string, Match[]>;
 };
 
 /** Words in a narration that say nothing about who or what. */
@@ -88,7 +97,8 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
   return lines.map((line): Suggested => {
     const n = line.narration;
     const flat = ` ${ruleText(n)} `;
-    const s: Suggested = { ...line, type: line.direction === 'in' ? 'Receipt' : 'Payment', counterGuid: '', how: 'none', note: '', state: 'ready', duplicate: null, ruleWords: ruleWordsOf(n) };
+    const plain: BankType = line.direction === 'in' ? 'Receipt' : 'Payment';
+    const s: Suggested = { ...line, type: plain, counterGuid: '', how: 'none', note: '', state: 'ready', duplicate: null, ruleWords: ruleWordsOf(n), key: keyOf(n), sure: null, tick: false };
     const use = (l: Ledger | undefined, how: How, note = '') => { if (l) { s.counterGuid = l.guid; s.how = how; s.note = note; } return !!l; };
     const one = (found: Ledger[], how: How, note = '', unsure = '') => {
       if (found.length === 1) return use(found[0], how, note);
@@ -97,11 +107,34 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
       return false;
     };
 
+    /** The person's own past choices for these payee words, if any are still ledgers in the company. */
+    const fromLearning = () => {
+      const known = (s.key && f.learned?.get(learnedKey(line.direction, s.key))?.filter((m) => f.ledgers.some((l) => l.guid === m.ledgerGuid))) || [];
+      if (!known.length) return false;
+      const [top, next] = known;
+      if (top.sure < LEARN.suggest || (next && top.sure - next.sure < LEARN.lead)) {
+        s.how = 'learned';
+        s.note = `You chose different ledgers for "${s.key}" before: ${known.slice(0, 3).map((m) => m.ledgerName).join(', ')}. Choose one.`;
+        return true;
+      }
+      const ledger = f.ledgers.find((l) => l.guid === top.ledgerGuid)!;
+      s.type = ledger.kind === 'other' ? plain : 'Contra';
+      s.sure = top.sure;
+      s.tick = top.sure >= LEARN.tick && top.streak >= LEARN.streak;
+      const when = new Date(top.last).toLocaleDateString('en-GB');
+      use(ledger, 'learned', s.tick ? `You chose this for "${s.key}" ${top.streak} times in a row, last on ${when}.`
+        : `You chose this for "${s.key}" ${top.times === 1 ? 'once' : `${top.times} times`}, last on ${when}. Check it.`);
+      return true;
+    };
+
     const rule = rules.find((r) => flat.includes(` ${r.contains} `));
     const ruled = rule && f.ledgers.find((l) => l.guid === rule.ledgerGuid);
     if (ruled && rule) {
       if (ruled.kind !== 'other') s.type = 'Contra';
       use(ruled, 'rule', `Your rule: "${rule.contains}".`);
+      s.sure = 1; s.tick = true;
+    } else if (fromLearning()) {
+      // learned from the person's own decisions
     } else if (line.direction === 'out' && has(n, GST) && !has(n, CASH)) {
       // GST a bank charges on its fees. It is input tax only if the bank's GST invoice carries the company's GSTIN, so this is checked by a person.
       const tax = has(n, /\bigst\b/) ? 'igst' : has(n, /\bcgst\b/) ? 'cgst' : has(n, /\b(sgst|utgst)\b/) ? 'sgst' : '';
@@ -170,6 +203,12 @@ export function ruleWordsOf(narration: string): string {
   return runs.find((r) => r.length >= 5 && !/\bBANK\b/.test(r)) ?? runs.sort((a, b) => b.length - a.length)[0] ?? '';
 }
 const RUN_NOISE = new Set(['upi', 'neft', 'imps', 'rtgs', 'cr', 'dr', 'by', 'to', 'from', 'pos', 'ach', 'nach', 'ecs', 'inb', 'mb', 'ib', 'txn', 'chq', 'clg', 'trf', 'tfr', 'ft', 'ref', 'no', 'payment', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']);
+
+/** The payee words a line is learned by: the same words a rule would start from. */
+export function keyOf(narration: string) {
+  const k = ruleText(ruleWordsOf(narration));
+  return k.length >= 3 ? k : '';
+}
 
 /** Text as rules compare it: capitals, and letters and digits only, so "SHARMA TRADERS" is found in "-SHARMA TRADERS-". */
 export const ruleText = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();

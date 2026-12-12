@@ -22,6 +22,7 @@ import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
+import { Knowledge } from './knowledge/db.ts';
 
 /** The reports the interface can ask for, by the short names in its addresses. */
 const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(null), {
@@ -139,8 +140,11 @@ export function createApp(config: Config, o: Options) {
     return undefined;
   }
 
+  const dataDir = path.dirname(o.settingsFile);
+  const knowledge = new Knowledge(path.join(dataDir, 'tally-craft.db'), { now: o.now, keepBackups: onServer ? 14 : 3, rulesFile: path.join(dataDir, 'bank-rules.json') });
+  knowledge.backupIfDue();
   const bank = bankRoutes({
-    client, edition: () => settings.edition, rulesFile: path.join(path.dirname(o.settingsFile), 'bank-rules.json'),
+    client, edition: () => settings.edition, knowledge, draft: (id) => posting.get(id),
     ai: async (chosen) => {
       const key = provider && await keys[provider].get();
       if (!provider || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
@@ -347,7 +351,7 @@ export function createApp(config: Config, o: Options) {
         resolve(port);
       });
     }),
-    close: () => { void testConnector?.stop(); server.closeAllConnections(); server.close(); },
+    close: () => { void testConnector?.stop(); server.closeAllConnections(); server.close(); knowledge.close(); },
   };
 }
 

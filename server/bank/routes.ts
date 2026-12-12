@@ -1,17 +1,20 @@
 // The bank statement import's part of the web service. It only reads Tally and suggests: each line the person approves is posted by the
 // browser through /api/entries, like a typed entry. The statement is held in memory for one request and never written anywhere.
-import fs from 'node:fs';
-import path from 'node:path';
+// After posting, the browser reports which drafts were bank lines; only drafts Tally confirmed are learned from (knowledge/).
 import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
-import { localToday, Refused } from '../posting.ts';
+import type { Knowledge, NewDecision } from '../knowledge/db.ts';
+import { learned } from '../knowledge/learn.ts';
+import { localToday, Refused, type DraftView } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
 import { job, MAX_ASK, placeAnswer } from './ask.ts';
 import { readLines, type Columns } from './lines.ts';
-import { NEAR_DAYS, ruleText, suggest, type Rule } from './suggest.ts';
+import { keyOf, NEAR_DAYS, ruleText, suggest, type BankType } from './suggest.ts';
 
 type Deps = {
-  client: TallyClient; edition: () => Edition; rulesFile: string;
+  client: TallyClient; edition: () => Edition; knowledge: Knowledge;
+  /** A draft from the approval steps, to check that a line really was posted before learning from it. */
+  draft: (id: string) => DraftView | null;
   /** The chosen AI provider and its key, or a refusal. */
   ai: (provider: unknown) => Promise<{ reader: Reader; key: string }>;
 };
@@ -22,11 +25,6 @@ const shift = (date: string, days: number) => {
 };
 
 export function bankRoutes(d: Deps) {
-  const allRules = (): Record<string, Rule[]> => {
-    try { return JSON.parse(fs.readFileSync(d.rulesFile, 'utf8')); } catch { return {}; }
-  };
-  const rulesOf = (guid: string) => (Object.hasOwn(allRules(), guid) ? allRules()[guid] : []);
-
   async function bankLedger(companyGuid: string, bankGuid: unknown) {
     const ledgers = await d.client.ledgers(companyGuid);
     const bank = ledgers.find((l) => l.guid === bankGuid && l.kind === 'bank');
@@ -58,7 +56,8 @@ export function bankRoutes(d: Deps) {
       throw new Refused('This statement covers more than a year. Import one year at a time.');
     }
     const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, to > today ? today : to);
-    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: rulesOf(guid), vouchers });
+    d.knowledge.book(guid, company.name);
+    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(d.knowledge.decisions(guid), Date.now()) });
     const contra = setup.types.find((t) => t.base === 'Contra' && t.name === 'Contra' && t.active && t.numbering !== 'Manual')
       ?? setup.types.find((t) => t.base === 'Contra' && t.active && t.numbering !== 'Manual');
     return { ...read, lines, contraGuid: contra?.guid ?? null };
@@ -81,25 +80,60 @@ export function bankRoutes(d: Deps) {
   async function saveRule(body: any) {
     const guid = String(body?.companyGuid ?? '');
     const contains = ruleText(String(body?.contains ?? ''));
-    const all = allRules();
-    let mine = (Object.hasOwn(all, guid) ? all[guid] : []).filter((r) => r.contains !== contains);
-    if (body?.ledgerGuid !== null) {
-      if (contains.length < 3 || contains.length > 60) throw new Refused('A rule needs 3 to 60 letters from the narration.');
-      const ledger = (await d.client.ledgers(guid)).find((l) => l.guid === body?.ledgerGuid);
-      if (!ledger) throw new Refused('Choose a ledger for this rule.');
-      mine = [...mine, { contains, ledgerGuid: ledger.guid, ledgerName: ledger.name }];
-      if (mine.length > 500) throw new Refused('A company can have at most 500 rules. Delete some first.');
+    if (body?.ledgerGuid === null) { d.knowledge.deleteRule(guid, contains); return d.knowledge.rules(guid); }
+    if (contains.length < 3 || contains.length > 60) throw new Refused('A rule needs 3 to 60 letters from the narration.');
+    const ledger = (await d.client.ledgers(guid)).find((l) => l.guid === body?.ledgerGuid);
+    if (!ledger) throw new Refused('Choose a ledger for this rule.');
+    const mine = d.knowledge.rules(guid);
+    if (mine.length >= 500 && !mine.some((r) => r.contains === contains)) throw new Refused('A company can have at most 500 rules. Delete some first.');
+    d.knowledge.saveRule(guid, { contains, ledgerGuid: ledger.guid, ledgerName: ledger.name });
+    return d.knowledge.rules(guid);
+  }
+
+  /**
+   * Learns from lines that were posted. What was posted is taken from the draft Tally confirmed, not from the browser: the browser only
+   * says which draft was which statement line, and what the app had suggested for it. A draft is learned once.
+   */
+  async function learn(body: any) {
+    const guid = String(body?.companyGuid ?? '');
+    const lines = body?.lines;
+    if (!Array.isArray(lines) || !lines.length || lines.length > 100) throw new Refused('Nothing to learn from.');
+    const { ledgers, bank } = await bankLedger(guid, body?.bankGuid);
+    const list: NewDecision[] = [];
+    for (const l of lines) {
+      const narration = typeof l?.narration === 'string' ? l.narration.slice(0, 1000) : '';
+      const draft = typeof l?.draftId === 'string' ? d.draft(l.draftId) : null;
+      const key = keyOf(narration);
+      if (!draft || !key || draft.state !== 'posted' || draft.action !== 'create' || draft.companyGuid !== guid) continue;
+      const m = draft.message as any;
+      if (typeof m.narration !== 'string' || !m.narration.startsWith(narration.slice(0, 500))) continue;
+      let counter = '', type: BankType, direction: 'in' | 'out', paise: number;
+      if ((m.type === 'Receipt' || m.type === 'Payment') && m.account === bank.name) {
+        counter = m.party; type = m.type; direction = m.type === 'Receipt' ? 'in' : 'out'; paise = m.paise;
+      } else if (m.type === 'Voucher' && m.base === 'Contra' && m.lines?.length === 2) {
+        const mine = m.lines.find((x: any) => x.ledger === bank.name), other = m.lines.find((x: any) => x.ledger !== bank.name);
+        if (!mine || !other) continue;
+        counter = other.ledger; type = 'Contra'; direction = mine.paise < 0 ? 'in' : 'out'; paise = Math.abs(mine.paise);
+      } else continue;
+      const ledger = ledgers.find((x) => x.name === counter);
+      if (!ledger || !(paise > 0)) continue;
+      const suggestedGuid = typeof l?.suggestedGuid === 'string' && ledgers.some((x) => x.guid === l.suggestedGuid) ? l.suggestedGuid : '';
+      list.push({
+        source: 'posted', draftId: draft.id, bankGuid: bank.guid, key, direction, type, ledgerGuid: ledger.guid, ledgerName: ledger.name,
+        suggestedGuid, suggestedHow: suggestedGuid && typeof l?.how === 'string' ? l.how.slice(0, 20) : '', paise, day: Number(m.date.slice(6)),
+      });
     }
-    fs.mkdirSync(path.dirname(d.rulesFile), { recursive: true });
-    fs.writeFileSync(d.rulesFile, JSON.stringify({ ...all, [guid]: mine }, null, 2));
-    return mine;
+    const added = list.length ? d.knowledge.record(guid, list) : 0;
+    d.knowledge.backupIfDue();
+    return { learned: added };
   }
 
   return async (method: string, what: string | undefined, url: URL, body: any): Promise<unknown> => {
-    if (method === 'GET' && what === 'rules') return rulesOf(url.searchParams.get('company') ?? '');
+    if (method === 'GET' && what === 'rules') return d.knowledge.rules(url.searchParams.get('company') ?? '');
     if (method === 'POST' && what === 'read') return read(body);
     if (method === 'POST' && what === 'ask') return ask(body);
     if (method === 'POST' && what === 'rules') return saveRule(body);
+    if (method === 'POST' && what === 'learn') return learn(body);
     return undefined;
   };
 }

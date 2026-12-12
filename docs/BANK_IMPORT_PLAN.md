@@ -2,6 +2,7 @@
 
 Status, 12 Dec 2026: phase 1 done on the pretend Tally (page **Bank import**, `server/bank/`, `web/src/BankImport.tsx`, `test/bank.test.ts`).
 Not yet tried on the real Tally or with a real bank's file. Phases 2 and 3 not started.
+The import that learns as it is used is planned in `docs/LEARNING_PLAN.md`.
 
 Decided with Haardik on 12 Dec 2026:
 - Many banks, starting with the most common download: Excel (`.xls`, `.xlsx`) and CSV. Made-up samples of six layouts are in `test/bank-samples/`
@@ -15,7 +16,7 @@ Decided with Haardik on 12 Dec 2026:
   Its answer is a suggestion: the name it gives must be in the narration, the ledger is matched here, and the line is left unticked for the person.
 - One owner uses it for now.
 
-Changed from the plan below: the column layout is remembered in the browser (not in `data/`); rules are in `data/bank-rules.json`; files with
+Changed from the plan below: the column layout is remembered in the browser (not in `data/`); rules are in `data/tally-craft.db` (moved there from `data/bank-rules.json` by the learning work); files with
 a password are not opened (the person saves a copy without it); SheetJS 0.20.3 is kept in `vendor/` so a build does not depend on its website.
 
 ## Goal

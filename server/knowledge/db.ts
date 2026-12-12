@@ -1,0 +1,154 @@
+// The app's one database file: what the bank import learned from the person's own decisions, and their rules. Tally holds the books.
+// It never holds statements, full narrations, balances, references, account numbers or keys. Decisions are only ever added; an undo
+// is a new decision. Knowledge is worked out from them when needed (learn.ts), so nothing derived is stored.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { BankType, Rule } from '../bank/suggest.ts';
+import type { Decision, Source } from './learn.ts';
+
+/** Each step runs once, in order, and is never changed after release: add a new one instead. */
+const MIGRATIONS = [
+  `create table meta (name text primary key, value text not null);
+   create table users (id integer primary key, name text not null unique, created integer not null);
+   create table books (
+     id integer primary key, user_id integer not null references users(id), company_guid text not null, company_name text not null default '',
+     unique (user_id, company_guid));
+   create table decisions (
+     id integer primary key, book_id integer not null references books(id), at integer not null,
+     source text not null check (source in ('posted', 'history', 'undo')),
+     draft_id text unique, undoes integer references decisions(id),
+     bank_guid text not null, key text not null, direction text not null check (direction in ('in', 'out')),
+     type text not null check (type in ('Receipt', 'Payment', 'Contra')), ledger_guid text not null, ledger_name text not null,
+     suggested_guid text not null default '', suggested_how text not null default '',
+     paise integer not null check (paise > 0), day integer not null check (day between 1 and 31));
+   create index decisions_by_key on decisions (book_id, key);
+   create table rules (
+     book_id integer not null references books(id), contains text not null, ledger_guid text not null, ledger_name text not null,
+     created integer not null, primary key (book_id, contains));`,
+];
+
+/** The one person of the laptop version, and of the server until it has accounts. */
+export const OWNER = 1;
+export type NewDecision = Omit<Decision, 'id' | 'at' | 'undoes'> & { draftId: string; bankGuid: string };
+const DAY = 864e5;
+
+export class Knowledge {
+  #db: DatabaseSync;
+  #file: string;
+  #now: () => number;
+  #keep: number;
+
+  constructor(file: string, o: { now?: () => number; keepBackups?: number; rulesFile?: string } = {}) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.#file = file;
+    this.#now = o.now ?? Date.now;
+    this.#keep = o.keepBackups ?? 3;
+    this.#db = new DatabaseSync(file, { enableForeignKeyConstraints: true });
+    try {
+      this.#db.exec('pragma journal_mode = wal; pragma busy_timeout = 3000;');
+      this.#migrate();
+      if (o.rulesFile) this.#importRules(o.rulesFile);
+    } catch (e) { this.#db.close(); throw e; } // a file left open cannot be replaced or deleted on Windows
+  }
+
+  #migrate() {
+    const at = Number((this.#db.prepare('pragma user_version').get() as { user_version: number }).user_version);
+    if (at > MIGRATIONS.length) throw new Error(`${this.#file} was made by a newer version of Tally Craft. Update the app.`);
+    for (let i = at; i < MIGRATIONS.length; i++) {
+      this.#tx(() => {
+        this.#db.exec(MIGRATIONS[i]);
+        if (i === 0) this.#db.prepare('insert into users (id, name, created) values (?, ?, ?)').run(OWNER, 'owner', this.#now());
+        this.#db.exec(`pragma user_version = ${i + 1}`);
+      });
+    }
+  }
+
+  #tx<T>(f: () => T): T {
+    this.#db.exec('begin immediate');
+    try { const r = f(); this.#db.exec('commit'); return r; } catch (e) { this.#db.exec('rollback'); throw e; }
+  }
+
+  #meta(name: string) { return (this.#db.prepare('select value from meta where name = ?').get(name) as { value: string } | undefined)?.value; }
+  #setMeta(name: string, value: string) { this.#db.prepare('insert into meta (name, value) values (?, ?) on conflict (name) do update set value = excluded.value').run(name, value); }
+
+  /** The rules once kept in data/bank-rules.json are moved in on first start. The file is left as it was. */
+  #importRules(file: string) {
+    if (this.#meta('rules-imported') || !fs.existsSync(file)) return;
+    let all: Record<string, Rule[]> = {};
+    try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
+    this.#tx(() => {
+      for (const [guid, rules] of Object.entries(all)) {
+        if (!Array.isArray(rules)) continue;
+        for (const r of rules) if (typeof r?.contains === 'string' && typeof r.ledgerGuid === 'string') this.#putRule(guid, r);
+      }
+      this.#setMeta('rules-imported', String(this.#now()));
+    });
+  }
+
+  /** A person with their own knowledge. Until the server has accounts, only the owner exists. */
+  addUser(name: string): number {
+    return Number(this.#db.prepare('insert into users (name, created) values (?, ?)').run(name, this.#now()).lastInsertRowid);
+  }
+
+  /** The person + Tally company that knowledge belongs to. */
+  book(companyGuid: string, companyName = '', user = OWNER): number {
+    this.#db.prepare('insert into books (user_id, company_guid, company_name) values (?, ?, ?) on conflict (user_id, company_guid) do nothing').run(user, companyGuid, companyName);
+    if (companyName) this.#db.prepare('update books set company_name = ? where user_id = ? and company_guid = ?').run(companyName, user, companyGuid);
+    return Number((this.#db.prepare('select id from books where user_id = ? and company_guid = ?').get(user, companyGuid) as { id: number }).id);
+  }
+
+  rules(companyGuid: string, user = OWNER): Rule[] {
+    return this.#db.prepare(`select r.contains, r.ledger_guid as ledgerGuid, r.ledger_name as ledgerName from rules r join books b on b.id = r.book_id
+      where b.user_id = ? and b.company_guid = ? order by r.contains`).all(user, companyGuid) as Rule[];
+  }
+  #putRule(companyGuid: string, r: Rule, user = OWNER) {
+    this.#db.prepare(`insert into rules (book_id, contains, ledger_guid, ledger_name, created) values (?, ?, ?, ?, ?)
+      on conflict (book_id, contains) do update set ledger_guid = excluded.ledger_guid, ledger_name = excluded.ledger_name`)
+      .run(this.book(companyGuid, '', user), r.contains, r.ledgerGuid, r.ledgerName, this.#now());
+  }
+  saveRule(companyGuid: string, r: Rule, user = OWNER) { this.#putRule(companyGuid, r, user); }
+  deleteRule(companyGuid: string, contains: string, user = OWNER) {
+    this.#db.prepare('delete from rules where book_id = ? and contains = ?').run(this.book(companyGuid, '', user), contains);
+  }
+
+  /** Adds decisions. A posted line is learned once: the same draft again is ignored. Returns how many were added. */
+  record(companyGuid: string, list: NewDecision[], user = OWNER): number {
+    const add = this.#db.prepare(`insert into decisions (book_id, at, source, draft_id, bank_guid, key, direction, type, ledger_guid, ledger_name,
+      suggested_guid, suggested_how, paise, day) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (draft_id) do nothing`);
+    return this.#tx(() => {
+      const book = this.book(companyGuid, '', user);
+      let n = 0;
+      for (const d of list) {
+        n += Number(add.run(book, this.#now(), d.source, d.draftId || null, d.bankGuid, d.key, d.direction, d.type, d.ledgerGuid, d.ledgerName,
+          d.suggestedGuid, d.suggestedHow, d.paise, d.day).changes);
+      }
+      return n;
+    });
+  }
+
+  decisions(companyGuid: string, user = OWNER): Decision[] {
+    const rows = this.#db.prepare(`select d.id, d.at, d.source, d.undoes, d.key, d.direction, d.type, d.ledger_guid as ledgerGuid, d.ledger_name as ledgerName,
+      d.suggested_guid as suggestedGuid, d.suggested_how as suggestedHow, d.paise, d.day
+      from decisions d join books b on b.id = d.book_id where b.user_id = ? and b.company_guid = ? order by d.id`).all(user, companyGuid) as any[];
+    return rows.map((r) => ({ ...r, id: Number(r.id), at: Number(r.at), undoes: r.undoes == null ? null : Number(r.undoes), source: r.source as Source, type: r.type as BankType }));
+  }
+
+  /** A copy of the whole file once a day, in backups/ next to it, keeping the latest few. */
+  backupIfDue() {
+    const last = Number(this.#meta('last-backup') ?? 0);
+    const now = this.#now();
+    if (now - last < DAY) return null;
+    const dir = path.join(path.dirname(this.#file), 'backups');
+    fs.mkdirSync(dir, { recursive: true });
+    const name = `${path.basename(this.#file, '.db')}-${new Date(now).toISOString().slice(0, 16).replace(/[-:T]/g, '')}.db`;
+    const to = path.join(dir, name);
+    if (!fs.existsSync(to)) this.#db.exec(`vacuum into '${to.replaceAll("'", "''")}'`);
+    this.#setMeta('last-backup', String(now));
+    const mine = fs.readdirSync(dir).filter((f) => f.startsWith(`${path.basename(this.#file, '.db')}-`) && f.endsWith('.db')).sort();
+    for (const old of mine.slice(0, Math.max(0, mine.length - this.#keep))) fs.rmSync(path.join(dir, old), { force: true });
+    return to;
+  }
+
+  close() { if (this.#db.isOpen) this.#db.close(); }
+}

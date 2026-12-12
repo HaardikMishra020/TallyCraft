@@ -24,7 +24,7 @@ Browser (laptop / phone) ──HTTPS──► Tally Craft on the dev server
 
 ## Ground rules (unchanged from CLAUDE.md, and some new ones)
 
-- Still no database. The server keeps only the approval log and settings, as today.
+- Still no database. The server keeps only the approval log and settings, as today. (Later: the bank import's `tally-craft.db`, see `LEARNING_PLAN.md`.)
 - Every write is still: check, preview, approve, send once, read back. Never resent, never queued for later.
 - The site works only while the laptop, Tally and the connector are all running. Otherwise it says so and approval is blocked.
 - The connector passes on only requests that `server/tally/catalog.ts` can build. A hacked server still cannot send Tally anything else.

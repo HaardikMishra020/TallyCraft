@@ -1,6 +1,7 @@
 # Tally Craft
 
-Web interface for TallyPrime. Tally holds the books; this app has no database.
+Web interface for TallyPrime. Tally holds the books. The app's only database, `data/tally-craft.db` (SQLite, `server/knowledge/`),
+holds what the bank import learned and its rules, nothing else.
 
 Read `docs/TALLY_RULES.md` before touching anything that reaches Tally. It records assumptions that
 turned out wrong, some of which froze Tally.
@@ -27,6 +28,10 @@ turned out wrong, some of which froze Tally.
 - Bank import (`server/bank/`) only reads Tally and suggests. Each line the person approves goes through `/api/entries` like a typed entry, one at a time,
   stopping at the first that is not confirmed. Never post a line the person did not tick, never split a line into a guessed tax, and keep the statement in memory only.
   Statements in tests are made up (`tools/bank-samples.ts`): never commit a real one.
+- The bank import learns only from lines Tally confirmed: `/api/bank/learn` takes what was posted from the draft, never from the browser.
+  The database keeps payee words, the chosen ledger, amount and day; never statements, full narrations, references, balances, account
+  numbers or keys. Decisions are only added (an undo is a new one), and knowledge is worked out from them (`learn.ts`). A schema change is a new
+  step at the end of `MIGRATIONS` in `server/knowledge/db.ts`; never edit a released one. Only the person's own decisions or rules may tick a line.
 - Never add automatic retries to a write.
 - Every open company can be posted to. The approval screen must always name the company. When testing on the real Tally, use only companies the user says are for testing.
 - The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.
