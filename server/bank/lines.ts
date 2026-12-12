@@ -94,7 +94,7 @@ export function readDate(raw: string): string {
 
 /** Paise, with a sign: "1,23,456.78", "1234.5", "-500", "(500)", "500.00 Dr", "₹ 500". Null when empty or not an amount. */
 export function readMoney(raw: string): number | null {
-  let s = raw.trim().toLowerCase().replace(/inr|rs\.?|₹|,|\s/g, '');
+  let s = raw.trim().toLowerCase().replace(/inr|rs\.?|₹|,|\s/g, '').replace(/(dr|cr)\.$/, '$1'); // "20.00 Dr." as "20.00 Dr"
   if (s === '' || s === '-' || s === '--' || s === 'nil') return null;
   let sign = 1;
   if (/^\(.*\)$/.test(s)) { sign = -1; s = s.slice(1, -1); }
@@ -202,6 +202,7 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
   // Once a summary or another table starts after the transactions, the rows that follow are its, not transactions.
   let ended: { at: number; why: string } | null = null;
   const after: string[][] = [];
+  const noAmount: { at: number; balance: number; next: number }[] = [];
   rows.forEach((row, i) => {
     const at = first + i;
     const filled = cells(row);
@@ -217,8 +218,14 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
         else if (dir < 0) out = Math.abs(v); else inn = Math.abs(v);
       }
     } else {
-      const w = readMoney(cell(row, c.withdrawal)), d = readMoney(cell(row, c.deposit));
-      if ((w !== null && w < 0) || (d !== null && d < 0)) bad = true;
+      // "118.00 DR" under Debit and "100.00 CR" under Credit only confirm the side. "CR" under Debit, "DR" under Credit or a minus sign contradict it.
+      const rawW = cell(row, c.withdrawal), rawD = cell(row, c.deposit);
+      let w = readMoney(rawW);
+      const d = readMoney(rawD);
+      const signed = (raw: string) => /^\s*[-(]/.test(raw), marked = (raw: string, side: 'dr' | 'cr') => new RegExp(`${side}\\.?$`, 'i').test(raw);
+      if (w !== null && marked(rawW, 'dr') && !signed(rawW)) w = Math.abs(w);
+      if (w !== null && (w < 0 || marked(rawW, 'cr') || (signed(rawW) && marked(rawW, 'dr')))) bad = true;
+      if (d !== null && (d < 0 || (signed(rawD) && marked(rawD, 'cr')))) bad = true;
       out = w ?? 0; inn = d ?? 0;
     }
     const hasAmount = out > 0 || inn > 0;
@@ -251,13 +258,25 @@ export function readLines(rows: string[][], c: Columns, first: number, period: {
     const narration = cell(row, c.narration);
     if (SUMMARY_START.test(narration)) { leave(at, row, 'an opening, closing or total row'); return; }
     if (bad || (out > 0 && inn > 0)) { problems.push(`${where(at)}: it is not clear whether money came in or went out.`); return; }
-    if (!hasAmount) { leave(at, row, 'no amount'); return; }
+    if (!hasAmount) {
+      // A dated line with a balance but no amount is a transaction whose amount was lost, unless the balance stays as it was. Checked below.
+      const balance = c.balance >= 0 ? readMoney(cell(row, c.balance)) : null;
+      if (balance !== null && narration) noAmount.push({ at, balance, next: lines.length });
+      leave(at, row, 'no amount');
+      return;
+    }
     const balance = c.balance >= 0 ? readMoney(cell(row, c.balance)) : null;
     if (c.balance >= 0 && balance === null) { problems.push(`${where(at)}: the balance "${cell(row, c.balance)}" could not be read.`); return; }
     if (!narration) { problems.push(`${where(at)}: the narration is empty.`); return; }
     lines.push({ row: at, date, narration, reference: cell(row, c.reference).replace(/^0+$/, ''), paise: out || inn, direction: out ? 'out' : 'in', balance });
   });
   if (lines.length > MAX_LINES) return { lines: [], skipped, problems: [`This statement has ${lines.length} lines. Import at most ${MAX_LINES} at a time: download a shorter period.`], reversed: false, balance: null, leftOut: [], summary: null, period: null };
+  // A line without an amount is harmless only when its balance is the one beside it, in either order of the statement.
+  // Otherwise an amount was lost: the first line of a statement is the one the balance check alone would never miss.
+  for (const n of noAmount) {
+    const near = [lines[n.next - 1]?.balance, lines[n.next]?.balance];
+    if (!near.includes(n.balance)) problems.push(`${where(n.at)}: it has a date and a balance, but no amount could be read. The amount may be printed on another line: check the file, or download it as Excel or CSV.`);
+  }
   const reversed = lines.length > 1 && lines[0].date > lines[lines.length - 1].date;
   if (reversed) lines.reverse();
   for (let i = 1; i < lines.length; i++) {

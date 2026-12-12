@@ -40,7 +40,7 @@ type Entry = {
   /** A table row: a transaction (it has a date), a wrapped line (only narration or reference), or anything else. */
   type?: 'dated' | 'wrapped' | 'other';
   /** Where each cell's text starts, and the wrapped lines joined to this transaction. */
-  starts?: number[]; columns?: Columns; joined?: Entry[]; gone?: boolean;
+  starts?: number[]; ends?: number[]; columns?: Columns; joined?: Entry[]; gone?: boolean;
 };
 
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : 0);
@@ -50,6 +50,14 @@ const wordy = (s: string) => /[a-z]/i.test(s) && readMoney(s) === null && !readD
 /** An amount as a bank prints one, "1,234.00" or "15.50 Dr". A bare number in a narration ("INV 2231") is not one. */
 const amountLike = (s: string) => readMoney(s) !== null && /\d\.\d\d?\b|\d,\d\d/.test(s);
 const gapOf = (a: Entry, b: Entry) => b.first.top - a.last.bottom;
+/** "DR" or "CR" on its own: the rest of an amount that wrapped in a narrow column ("150000.00" over "DR"). */
+const MARKER = /^(dr|cr)\.?$/i;
+/** What some banks print in an empty amount cell. */
+const PLACEHOLDER = /^[-–—]$/;
+/** Words of a total or balance row, which never joins a transaction, even when it holds an amount. */
+const TOTAL_WORDS = /^(grand |sub ?|page )?total\b|^(opening|closing) bal|^balance\b|^[bc] ?\/ ?f\b|\b(brought|carried) forward\b/i;
+/** The columns that hold money, where a centred or wrapped amount may sit on a line of its own. */
+const moneyColumns = (c: Columns) => [c.withdrawal, c.deposit, c.amount, c.drcr, c.balance].filter((j) => j >= 0);
 
 /** Reads every page into rows: the titles above the table split at wide gaps, then one cell per column, wrapped lines joined. */
 export function rowsFromPages(pages: PdfPage[]): PdfRows {
@@ -99,7 +107,7 @@ export function rowsFromPages(pages: PdfPage[]): PdfRows {
   }
 
   /** A narration wrapped right after a separator ("…-TALLY CRAFT DEMO-" / "KKBKN30310001") goes on without a space, as the bank printed it. */
-  const WRAP_JOIN = /[-/@._:]$/;
+  const WRAP_JOIN = /[-/@_:]$/; // not ".": "MISC." ends a word
   const out: PdfRows = { rows: [], places: [] };
   const put = (cells: string[], place: string) => { out.rows.push(cells); out.places.push(place); };
   read.forEach(({ entries, h, band }, p) => {
@@ -116,7 +124,11 @@ export function rowsFromPages(pages: PdfPage[]): PdfRows {
       // A reference is one code that wrapped only because its column is narrow, so its pieces join as they are.
       const ref = e.columns!.reference;
       for (const j of [e.columns!.narration, ref]) {
-        if (j >= 0) e.cells[j] = all.map((x) => x.cells[j]).filter(Boolean).reduce((s, x) => (s ? s + (j === ref || WRAP_JOIN.test(s) || /^[-/@._:]/.test(x) ? '' : ' ') + x : x), '');
+        if (j >= 0) e.cells[j] = all.map((x) => x.cells[j]).filter(Boolean).reduce((s, x) => (s ? s + (j === ref || WRAP_JOIN.test(s) || /^[-/@_:]/.test(x) ? '' : ' ') + x : x), '');
+      }
+      for (const j of moneyColumns(e.columns!)) {
+        const v = moneyText(all, j);
+        if (v) e.cells[j] = v;
       }
       e.first = all[0].first;
       e.last = all[all.length - 1].last;
@@ -283,29 +295,51 @@ function columnOf(w: Piece, bounds: number[]): number {
 /** A line under the heading as a row with one cell per column. */
 function tableEntry(line: Line, heading: Heading, bounds: number[]): Entry {
   const n = heading.cells.length, c = heading.columns;
-  const cells = Array<string>(n).fill(''), starts = Array<number>(n).fill(Number.NaN);
+  const cells = Array<string>(n).fill(''), starts = Array<number>(n).fill(Number.NaN), ends = Array<number>(n).fill(Number.NaN);
   for (const w of wordsOf(line.items, line.h, bounds)) {
     const j = columnOf(w, bounds);
     cells[j] = cells[j] ? `${cells[j]} ${w.text}` : w.text;
     if (Number.isNaN(starts[j])) starts[j] = w.x0;
+    ends[j] = w.x1;
   }
   const filled = cells.flatMap((x, j) => (x ? [j] : []));
+  // A wrapped line holds more of the narration or reference, or, in a table centred down each row, an amount printed above or below the
+  // date ("164211.00 CR" on the narration's first line, or "150000.00" over "DR"). Whether it may join is decided when it is joined.
+  const words = (j: number) => (j === c.narration || j === c.reference) && !amountLike(cells[j]);
+  const money = (j: number) => moneyColumns(c).includes(j) && (amountLike(cells[j]) || MARKER.test(cells[j]) || PLACEHOLDER.test(cells[j]));
   const type = readDate(cells[c.date] ?? '') ? 'dated'
-    : filled.length && filled.every((j) => j === c.narration || j === c.reference) && !filled.some((j) => amountLike(cells[j])) ? 'wrapped' : 'other';
-  return { kind: 'table', cells, first: line, last: line, type, starts, columns: c, joined: [] };
+    : filled.length && filled.every((j) => words(j) || money(j)) && !TOTAL_WORDS.test(cells[c.narration] ?? '') ? 'wrapped' : 'other';
+  return { kind: 'table', cells, first: line, last: line, type, starts, ends, columns: c, joined: [] };
 }
 
 /** Joins wrapped lines to their transaction, within a stretch of dated and wrapped lines.
  * With the date on a transaction's first line, the wrapped lines under it are its. With the date in the middle (`middle`), the lines
  * above and below it are, as many below as above. Where the gap between two transactions clearly stands out, it decides.
- * A line is joined only when it is close to the line before it and starts where the narration starts; otherwise it is left as a note. */
+ * A line is joined only when it is close to the line before it and starts where the narration starts (or, centred, shares its middle);
+ * otherwise it is left as a note. */
 function joinWrapped(run: Entry[], h: number, middle: boolean) {
   const tight = (a: Entry, b: Entry) => gapOf(a, b) <= WRAP_GAP * h;
   const fits = (dated: Entry, line: Entry) => [dated.columns!.narration, dated.columns!.reference].every((j) => {
     if (j < 0 || !line.cells[j]) return true;
-    const at = [dated, ...dated.joined!].find((e) => e.cells[j])?.starts![j];
-    return at === undefined || Math.abs(line.starts![j] - at) <= ALIGN * h;
-  });
+    // It starts where the narration starts, or, in a table that centres each cell, shares its middle.
+    const other = [dated, ...dated.joined!].find((e) => e.cells[j]);
+    if (!other) return true;
+    const middle = (e: Entry) => (e.starts![j] + e.ends![j]) / 2;
+    return Math.abs(line.starts![j] - other.starts![j]) <= ALIGN * h || Math.abs(middle(line) - middle(other)) <= ALIGN * h;
+  }) && moneyFits(dated, line);
+  // An amount joins only an empty cell, or the rest of its own amount: the cell must still read as one amount, and the transaction
+  // must not end up with money both in and out. The running balance then checks every amount moved this way.
+  const moneyFits = (dated: Entry, line: Entry) => {
+    const c = dated.columns!;
+    const joinedIn = (j: number) => moneyText([dated, ...dated.joined!, line], j);
+    for (const j of moneyColumns(c)) {
+      if (!line.cells[j] || PLACEHOLDER.test(line.cells[j])) continue;
+      const v = joinedIn(j);
+      if (readMoney(v) === null && !MARKER.test(v)) return false;
+    }
+    const real = (j: number) => j >= 0 && !!readMoney(joinedIn(j));
+    return !(real(c.withdrawal) && real(c.deposit));
+  };
   // Joins run[from], then the next line away from the transaction at run[at], and so on up to run[to]. Returns how many it joined.
   const take = (at: number, from: number, to: number, step: 1 | -1) => {
     let n = 0;
@@ -335,6 +369,11 @@ function joinWrapped(run: Entry[], h: number, middle: boolean) {
   const last = dated[dated.length - 1];
   if (!middle) take(last, last + 1, run.length, 1);
   else if (above !== null) take(last, last + 1, Math.min(run.length, last + 1 + above), 1);
+}
+
+/** A money column's text over a transaction's lines, top to bottom, leaving out "-" for an empty cell: "150000.00 DR". */
+function moneyText(entries: Entry[], j: number): string {
+  return [...entries].sort((a, b) => a.first.no - b.first.no).map((e) => e.cells[j]).filter((x) => x && !PLACEHOLDER.test(x)).join(' ');
 }
 
 /** Where the widest of the gaps between two transactions' lines clearly stands out: the number of lines above it. -1 when none does. */

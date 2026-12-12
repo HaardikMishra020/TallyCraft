@@ -57,6 +57,7 @@ test('amounts are read in paise with their sign, and never rounded', () => {
   assert.equal(readMoney('(1,000.50)'), -100050);
   assert.equal(readMoney('-2.7'), -270);
   assert.equal(readMoney('12.500'), 1250);
+  assert.deepEqual([readMoney('20.00 Dr.'), readMoney('20.00 Cr.')], [-2000, 2000]);
   for (const bad of ['12.345', 'abc', '', '-', '1.2.3']) assert.equal(readMoney(bad), null, bad);
 });
 
@@ -161,6 +162,29 @@ test('in a PDF, problems name the page and line instead of a row number', () => 
 test('a CSV in UTF-8 keeps ₹ and names in other scripts as written', () => {
   const rows = rowsOf(new TextEncoder().encode('\uFEFFDate,Details,Debit,Credit,Balance\n01/12/2026,UPI-राम ट्रेडर्स,48.00,,"₹1,000.00"\n'));
   assert.deepEqual(rows.slice(0, 2), [['Date', 'Details', 'Debit', 'Credit', 'Balance'], ['01/12/2026', 'UPI-राम ट्रेडर्स', '48.00', '', '₹1,000.00']]);
+});
+
+test('DR under Debit and CR under Credit only confirm the side; a contradicting one is still a problem', () => {
+  const head = ['Date', 'Details', 'Ref No', 'Debit', 'Credit', 'Balance'];
+  const c = guessColumns(head);
+  const r = readLines([['01/11/2026', 'A', '', '118.00 DR', '-', '882.00 CR'], ['01/11/2026', 'B', '', '-', '100.00 CR', '982.00 CR'], ['02/11/2026', 'C', '', '20.00 Dr.', '', '962.00 CR']], c, 2);
+  assert.deepEqual([r.lines.map((l) => [l.direction, l.paise]), r.problems, r.balance?.brokenAt], [[['out', 11800], ['in', 10000], ['out', 2000]], [], null]);
+  for (const bad of [['01/11/2026', 'D', '', '118.00 CR', '', '1.00'], ['01/11/2026', 'E', '', '', '100.00 DR', '1.00'], ['01/11/2026', 'F', '', '-118.00 DR', '', '1.00']]) {
+    assert.match(readLines([bad], c, 2).problems[0] ?? '', /not clear whether money came in or went out/, bad[1]);
+  }
+});
+
+test('a dated line with a balance but no amount stops the import, unless the balance stays as it was', () => {
+  const head = ['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'];
+  const c = guessColumns(head);
+  // The first line's amount printed elsewhere: the balance check alone would never miss it, as the opening is worked out from line 2.
+  assert.deepEqual(readLines([['01/11/2026', 'NEFT IN', '', '-', '1,000.00'], ['01/11/2026', 'UPI OUT', '100.00', '', '900.00']], c, 2).problems,
+    ['Row 2: it has a date and a balance, but no amount could be read. The amount may be printed on another line: check the file, or download it as Excel or CSV.']);
+  assert.equal(readLines([['01/11/2026', 'UPI OUT', '100.00', '', '900.00'], ['02/11/2026', 'CHEQUE', '', '', '400.00'], ['03/11/2026', 'UPI', '10.00', '', '390.00']], c, 2).problems.length, 1, 'in the middle');
+  // A note with the balance unchanged is harmless, oldest first or newest first.
+  const note = ['01/11/2026', 'KYC UPDATED', '', '', '900.00'];
+  assert.deepEqual(readLines([['01/11/2026', 'UPI OUT', '100.00', '', '900.00'], note], c, 2).problems, []);
+  assert.deepEqual(readLines([['02/11/2026', 'UPI', '10.00', '', '890.00'], note, ['01/11/2026', 'UPI OUT', '100.00', '', '900.00']], c, 2).problems, []);
 });
 
 test('summary figures are found as headings over figures, as a label beside its figure, or as "label : figure"', () => {

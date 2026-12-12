@@ -1,6 +1,6 @@
 // Writes made-up bank statements in the layouts of six common Indian banks, for tests and for trying the import on the practice app.
 // Every name, number and amount here is invented. Never put a real statement in the repository.
-// It also writes text PDFs laid out like those banks' own (sbi.pdf, hdfc.pdf, kotak.pdf) and a PDF with no text (scanned.pdf).
+// It also writes text PDFs laid out like those banks' own (sbi.pdf, hdfc.pdf, kotak.pdf, centred.pdf) and a PDF with no text (scanned.pdf).
 // node tools/bank-samples.ts   (writes test/bank-samples/)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -318,6 +318,55 @@ async function pdfs() {
       put(page, font, 8, `Page ${i + 1} of ${plan.length}`, 560, 812, 'right');
     });
     files.push(['kotak.pdf', await doc.save()]);
+  }
+
+  // Centred style, as some banks print it: every cell centred across its column and down its row. Description lines are centred,
+  // so a wrapped line does not start where the first one does, and the date sits between them. Amounts carry DR or CR inside the
+  // Debit and Credit columns, an empty cell holds "-", and a long amount wraps in its narrow column ("45000.00" over "CR") around
+  // the date. On some rows the amount sits on the description's first line instead. Headings on every page, two-line "Ref/Cheque No.".
+  {
+    const { doc, font, bold } = await open();
+    const S = 8, STEP = 10, DESCRIPTION = 128, AMOUNT = 46;
+    const mid = { date: 50, value: 110, description: 225, ref: 335, debit: 400, credit: 462, balance: 530 };
+    const plain = (n: number) => n.toFixed(2);
+    // An amount and its side, on one line where it fits, else the amount over the side.
+    const amountLines = (n: number, side: 'DR' | 'CR') => (font.widthOfTextAtSize(`${plain(n)} ${side}`, S) <= AMOUNT ? [`${plain(n)} ${side}`] : [plain(n), side]);
+    const rows = lines.map((l, i) => ({ l, i, text: wrap(l.narration, font, S, DESCRIPTION) }));
+    const blocks = rows.map((r) => ({ h: Math.max(r.text.length, 2) * STEP + 10, v: r }));
+    const heading = (page: PDFPage, top: number) => {
+      rule(page, 26, 569, top);
+      for (const [k, t] of [['date', 'Txn Date'], ['value', 'Value Date'], ['description', 'Description'], ['ref', 'Ref/Cheque'], ['debit', 'Debit'], ['credit', 'Credit'], ['balance', 'Balance']] as const) put(page, bold, S, t, mid[k], top + 4, 'center');
+      put(page, bold, S, 'No.', mid.ref, top + 12, 'center');
+      rule(page, 26, 569, top + 24);
+    };
+    const plan = paginate(blocks, 200, 70, 790);
+    plan.forEach((onPage, p) => {
+      const page = doc.addPage([W, H]);
+      put(page, font, 8, `Page No. : ${p + 1}`, 569, 24, 'right');
+      put(page, bold, 11, 'DEMO BANK OF INDIA', W / 2, 36, 'center');
+      put(page, bold, 9, 'STATEMENT OF ACCOUNT', W / 2, 50, 'center');
+      if (p === 0) {
+        [['Account Name', 'TALLY CRAFT DEMO'], ['Account Number', '00000000002'], ['Branch', 'DEMO BRANCH'], ['IFS Code', 'DEMO0000002'], ['Currency', 'INR']]
+          .forEach(([k, v], n) => { put(page, font, 9, k, 30, 76 + n * 13); put(page, font, 9, `: ${v}`, 140, 76 + n * 13); });
+      }
+      heading(page, p === 0 ? 166 : 40);
+      for (const { top, v } of onPage) {
+        const { l, i, text } = v;
+        const height = Math.max(text.length, 2) * STEP;
+        const centre = top + 5 + (height - STEP) / 2; // the top of a one-line cell centred down the row
+        const block = (k: keyof typeof mid, parts: string[], at = centre) => parts.forEach((t, n) => put(page, font, S, t, mid[k], at - ((parts.length - 1) * STEP) / 2 + n * STEP, 'center'));
+        block('date', [`${p2(l.d)}-${p2(l.m)}-26`]);
+        block('value', [`${p2(l.d)}-${p2(l.m)}-26`]);
+        block('description', text);
+        block('ref', [l.ref || '000000']);
+        const firstLine = text.length > 1 && i % 7 === 3 ? centre - ((text.length - 1) * STEP) / 2 : centre; // the amount on the first line
+        block('debit', l.out ? amountLines(l.out, 'DR') : ['-'], l.out ? firstLine : centre);
+        block('credit', l.in ? amountLines(l.in, 'CR') : ['-'], l.in ? firstLine : centre);
+        block('balance', [`${plain(l.balance)} CR`]);
+        rule(page, 26, 569, top + height + 10);
+      }
+    });
+    files.push(['centred.pdf', await doc.save()]);
   }
 
   // A scanned statement: shapes where text would be, and no text at all.

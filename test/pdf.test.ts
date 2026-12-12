@@ -18,21 +18,31 @@ async function readSamplePdf(name: string) {
   return { h, places, read: readLines(rows.slice(h + 1), guessColumns(rows[h]), h + 2, findPeriod(rows.slice(0, h)), places.slice(h + 1)) };
 }
 
-test('the three PDF layouts give the same 79 lines as the spreadsheets, and every check agrees', async () => {
+test('the four PDF layouts give the same 79 lines as the spreadsheets, and every check agrees', async () => {
   const csv = rowsOf(bytes('generic.csv'));
   const same = (l: { date: string; paise: number; direction: string; narration: string }) => [l.date, l.paise, l.direction, l.narration];
   const expected = readLines(csv.slice(1), guessColumns(csv[0]), 2).lines.map(same);
   const hdfcXls = rowsOf(bytes('hdfc.xls')), hh = findHeader(hdfcXls);
   const references = readLines(hdfcXls.slice(hh + 1), guessColumns(hdfcXls[hh]), hh + 2).lines.map((l) => l.reference);
-  for (const name of ['sbi.pdf', 'hdfc.pdf', 'kotak.pdf']) {
+  for (const name of ['sbi.pdf', 'hdfc.pdf', 'kotak.pdf', 'centred.pdf']) {
     const { read } = await readSamplePdf(name);
     assert.deepEqual(read.problems, [], name);
-    assert.deepEqual(read.lines.map(same), expected, `${name}: wrapped narrations are joined as the bank printed them`);
+    // The centred sample cuts one long word in two ("oka" / "xis"); a space is the safer guess there, so spaces are not compared.
+    const words = (l: unknown[]) => (name === 'centred.pdf' ? l.map((x) => (typeof x === 'string' ? x.replace(/ /g, '') : x)) : l);
+    assert.deepEqual(read.lines.map(same).map(words), expected.map(words), `${name}: wrapped narrations are joined as the bank printed them`);
     assert.deepEqual(read.balance, { opening: 25000000, closing: 25551200, brokenAt: null }, name);
+    if (name === 'centred.pdf') { assert.ok(read.leftOut.every((l) => !/\d\.\d\d/.test(l.text)), 'no amount is left behind'); continue; }
     assert.deepEqual(read.period, { from: '20261031', to: '20261202' }, name);
     if (name !== 'kotak.pdf') assert.equal(read.summary?.length, 6, `${name}: the statement's own summary agrees`);
     if (name === 'hdfc.pdf') assert.deepEqual(read.lines.map((l) => l.reference), references, 'references are read whole');
   }
+});
+
+test('in a table centred down each row, amounts above or below the date, and DR or CR wrapped under them, join their line', async () => {
+  const { read } = await readSamplePdf('centred.pdf');
+  const big = read.lines.filter((l) => l.paise >= 1000000); // five figures: these wrap as "45000.00" over "CR" in the sample
+  assert.ok(big.length >= 20);
+  assert.ok(read.lines.every((l) => l.balance !== null) && read.balance?.brokenAt === null, 'every moved amount still makes the balance add up');
 });
 
 test('in a PDF, every line and every row left out says its page and line', async () => {
