@@ -21,6 +21,7 @@ import { makeKey } from '../connector/pairing-key.ts';
 import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
+import { bankRoutes } from './bank/routes.ts';
 
 /** The reports the interface can ask for, by the short names in its addresses. */
 const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(null), {
@@ -138,8 +139,19 @@ export function createApp(config: Config, o: Options) {
     return undefined;
   }
 
+  const bank = bankRoutes({
+    client, edition: () => settings.edition, rulesFile: path.join(path.dirname(o.settingsFile), 'bank-rules.json'),
+    ai: async (chosen) => {
+      const key = provider && await keys[provider].get();
+      if (!provider || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
+      if (chosen !== provider) throw new Refused('The AI provider was changed. Check the new one, then try again.');
+      return { reader: reader(provider), key };
+    },
+  });
+
   async function api(method: string, url: URL, body: any, host = ''): Promise<unknown> {
     const [, , a, b, c] = url.pathname.split('/');
+    if (a === 'bank') return bank(method, b, url, body);
     const day = (k: string) => {
       const v = url.searchParams.get(k) ?? '';
       if (!isDate(v)) throw new Refused('Choose a valid date.');
@@ -287,7 +299,7 @@ export function createApp(config: Config, o: Options) {
       if (url.pathname.startsWith('/api/')) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
-        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req) : null, req.headers.host ?? '');
+        const result = await api(req.method ?? '', url, req.method === 'POST' ? await readJson(req, url.pathname === '/api/bank/read' ? 3_000_000 : 200_000) : null, req.headers.host ?? '');
         if (signIn && result && typeof result === 'object' && 'cookie' in result) { // a new password: this device stays signed in
           res.setHeader('set-cookie', signIn.cookie(String(result.cookie)));
           return reply(200, '{}');
@@ -359,6 +371,6 @@ async function readText(req: http.IncomingMessage, limit: number) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readJson(req: http.IncomingMessage) {
-  return JSON.parse((await readText(req, 200_000)) || '{}');
+async function readJson(req: http.IncomingMessage, limit = 200_000) {
+  return JSON.parse((await readText(req, limit)) || '{}');
 }

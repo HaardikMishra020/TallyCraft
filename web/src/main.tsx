@@ -1,3 +1,4 @@
+import { BankImport } from './BankImport.tsx';
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/anek-latin/wght.css';
@@ -27,13 +28,13 @@ import { blank, blankMaster, blankVoucher, cardDraft, finished, sameForm, today,
 import './styles.css';
 
 const PAGES = {
-  write: 'Write', vouchers: 'Vouchers', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
+  write: 'Write', vouchers: 'Vouchers', bank: 'Bank import', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
   item: 'Stock item', unit: 'Unit', 'stock-group': 'Stock group', category: 'Stock category', godown: 'Godown',
 } as const;
 type Named = keyof typeof PAGES;
 /** "voucher/" is followed by the name of a voucher type. */
 type Page = Named | `voucher/${string}` | `statement/${string}` | `report/${string}`;
-const MENU: Named[] = ['write', 'vouchers', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
+const MENU: Named[] = ['write', 'vouchers', 'bank', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
 const NEW: Page[] = ['voucher/Contra', 'payment', 'receipt', 'voucher/Journal', 'voucher/Sales', 'voucher/Purchase', 'ledger', 'types'];
 const KEYS: Partial<Record<Page, string>> = { ...Object.fromEntries(Object.entries(TYPE_KEYS).map(([t, k]) => [`voucher/${t}`, k])), payment: 'F5', receipt: 'F6', types: 'F10', ledger: 'Alt C', settings: 'F12' }; // the same keys as in Tally
 const FORMS: Partial<Record<Page, EntryType>> = { receipt: 'Receipt', payment: 'Payment' };
@@ -228,6 +229,11 @@ function App() {
         {page === 'inventory' && company && <Inventory key={company.guid} company={company} offline={!ready} />}
         {company && STOCK_PAGES[page] && <StockForm key={company.guid + page} type={STOCK_PAGES[page]} company={company} offline={!ready} visible={!dialog} onPosted={refresh} back={() => open('inventory')} />}
         {page === 'ledgers' && company && <Ledgers key={company.guid} company={company} offline={!ready} groups={setup?.groups ?? null} />}
+        {company && (
+          <div hidden={page !== 'bank'}>
+            <BankImport key={company.guid} company={company} ledgers={ledgers} offline={!ready} ai={status.assistant} onPosted={refresh} />
+          </div>
+        )}
         {company && (
           <div hidden={page !== 'write'}>
             <Assistant key={company.guid} company={company} edition={status.edition} offline={!ready} ai={status.assistant} visible={page === 'write' && !dialog}

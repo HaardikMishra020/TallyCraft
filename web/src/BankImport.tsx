@@ -1,0 +1,323 @@
+// Bank statement import: the file is read here in the browser, the app suggests a voucher for each line, the person checks them all,
+// and each approved line is posted through the same prepare and approve steps as a typed entry, one at a time.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Answer } from '../../server/bank/ask.ts';
+import { COLUMN_NAMES, findHeader, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
+import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
+import { api, money, showDate, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
+import { LedgerPicker } from './Picker.tsx';
+
+type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
+type Done = 'checking' | 'posting' | 'posted' | 'failed';
+/** A line as the person has it now. */
+type Row = Suggested & { pick: boolean; done: Done | null; message: string; draft: DraftView | null; issues: Issue[]; changed: boolean };
+type Filter = 'all' | 'ready' | 'needs' | 'entered' | 'date' | 'done';
+const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs', 'Needs you'], ['entered', 'Already in Tally'], ['date', 'Date not allowed'], ['done', 'Posted or failed']];
+
+const remembered = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
+const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private window */ } };
+
+export function BankImport({ company, ledgers, offline, ai, onPosted }: {
+  company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; onPosted: () => void;
+}) {
+  const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
+  const [bankGuid, setBankGuid] = useState<string>(() => remembered(`bank-ledger:${company.guid}`) ?? '');
+  const bank = banks.find((l) => l.guid === bankGuid);
+  const [file, setFile] = useState<{ name: string; rows: string[][]; header: number } | null>(null);
+  const [columns, setColumns] = useState<Columns>(NO_COLUMNS);
+  const [result, setResult] = useState<Result | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<Row[] | null>(null);
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [ruleFor, setRuleFor] = useState<{ row: number; contains: string } | null>(null);
+  const [aiNote, setAiNote] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (bankGuid) keep(`bank-ledger:${company.guid}`, bankGuid); }, [bankGuid, company.guid]);
+  useEffect(() => { api<Rule[]>(`bank/rules?company=${encodeURIComponent(company.guid)}`).then(setRules, () => {}); }, [company.guid]);
+
+  async function choose(f: File) {
+    setError(''); setResult(null); setRows([]); setFile(null);
+    setBusy('Reading the file…');
+    try {
+      const { rowsOf } = await import('../../server/bank/file.ts'); // the spreadsheet reader loads only when needed
+      const all = rowsOf(new Uint8Array(await f.arrayBuffer()));
+      const header = findHeader(all);
+      const at = header >= 0 ? header : 0;
+      setFile({ name: f.name, rows: all, header: at });
+      setColumns(remembered(`bank-columns:${all[at]?.join('|')}`) ?? guessColumns(all[at] ?? []));
+      if (header < 0) setError('The column headings were not found. Choose the heading row and the columns below.');
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+
+  async function readStatement() {
+    if (!file || !bank) return;
+    setError(''); setBusy('Reading the lines and checking Tally…');
+    keep(`bank-columns:${file.rows[file.header]?.join('|')}`, columns);
+    try {
+      const r = await api<Result>('bank/read', { companyGuid: company.guid, bankGuid: bank.guid, rows: file.rows.slice(file.header + 1), columns, first: file.header + 2 });
+      setResult(r);
+      setRows(r.lines.map((l) => ({ ...l, pick: l.state === 'ready', done: null, message: '', draft: null, issues: [], changed: false })));
+      setFilter('all');
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+
+  const set = (row: number, f: (r: Row) => Row) => setRows((all) => all.map((r) => (r.row === row ? f(r) : r)));
+  const choice = (r: Row, counterGuid: string, type = r.type): Row => {
+    const fine = !!counterGuid && r.state !== 'date';
+    const state = r.state === 'entered' || r.state === 'date' ? r.state : fine ? 'ready' : 'needs';
+    return { ...r, type, counterGuid, state, changed: true, pick: r.state === 'entered' ? r.pick : fine, how: 'none', issues: [], message: '', note: state === 'entered' || state === 'date' ? r.note : '' };
+  };
+  const counterOptions = (r: Row) => (ledgers ?? []).filter((l) => l.group !== 'Primary' && (r.type === 'Contra' ? l.kind !== 'other' && l.guid !== bankGuid : l.kind === 'other'));
+
+  const shown = rows.filter((r) => filter === 'all' || (filter === 'done' ? !!r.done && r.done !== 'checking' : !r.done && r.state === filter));
+  const count = (f: Filter) => rows.filter((r) => (f === 'all' ? true : f === 'done' ? !!r.done && r.done !== 'checking' : !r.done && r.state === f)).length;
+  const picked = rows.filter((r) => r.pick && !r.done && r.state !== 'date' && r.counterGuid);
+  const unclear = rows.filter((r) => !r.done && r.state === 'needs' && !r.counterGuid);
+  const blocked = result && (result.problems.length > 0 || result.balance?.brokenAt != null);
+  const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
+  const working = !!busy || rows.some((r) => r.done === 'checking' || r.done === 'posting');
+
+  async function askAi() {
+    if (!bank || !provider) return;
+    const ask = unclear.slice(0, 100);
+    setBusy(`Asking ${provider.name} about ${ask.length} narration${ask.length === 1 ? '' : 's'}…`); setError(''); setAiNote('');
+    try {
+      const answers = await api<Answer[]>('bank/ask', { companyGuid: company.guid, bankGuid: bank.guid, provider: provider.id, lines: ask.map((r) => ({ narration: r.narration, direction: r.direction })) });
+      const placed = answers.filter((a) => a?.counterGuid).length;
+      setRows((all) => all.map((r) => {
+        const i = ask.findIndex((x) => x.row === r.row);
+        const a = answers[i];
+        if (i < 0 || !a) return r;
+        const next = a.counterGuid ? choice(r, a.counterGuid, a.type ?? r.type) : { ...r, type: a.type ?? r.type };
+        return { ...next, how: 'ai', note: a.note, changed: false, pick: false }; // ticked only by the person, after checking
+      }));
+      setAiNote(`${provider.name} suggested a ledger for ${placed} of ${ask.length}. They are marked “AI: check” and not ticked: check each one, then tick it.`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+
+  async function saveRule() {
+    if (!ruleFor) return;
+    const r = rows.find((x) => x.row === ruleFor.row);
+    if (!r?.counterGuid) return;
+    setError('');
+    try {
+      const saved = await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: ruleFor.contains, ledgerGuid: r.counterGuid });
+      setRules(saved);
+      const rule = saved.find((x) => x.ledgerGuid === r.counterGuid && ruleText(ruleFor.contains) === x.contains);
+      // The other lines it fits, that nobody has chosen yet, take it now.
+      if (rule) setRows((all) => all.map((x) => (!x.done && !x.counterGuid && ` ${ruleText(x.narration)} `.includes(` ${rule.contains} `)
+        ? { ...choice(x, rule.ledgerGuid, r.type), how: 'rule', note: `Your rule: "${rule.contains}".`, changed: false } : x)));
+      setRuleFor(null);
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function deleteRule(contains: string) {
+    try { setRules(await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains, ledgerGuid: null })); } catch (e) { setError((e as Error).message); }
+  }
+
+  const bodyOf = (r: Row) => entryBody(r, { companyGuid: company.guid, bankGuid, contraGuid: result?.contraGuid ?? '' });
+
+  /** Every chosen line is checked first. Nothing is posted until all of them pass and the person approves the batch. */
+  async function check() {
+    const batch = picked.slice(0, 100);
+    if (!batch.length) return;
+    if (batch.some((r) => r.type === 'Contra') && !result?.contraGuid) { setError('This company has no contra voucher type that can be used here.'); return; }
+    setError('');
+    const ready: Row[] = [];
+    let failed = 0;
+    for (const r of batch) {
+      set(r.row, (x) => ({ ...x, done: 'checking' }));
+      try {
+        const { issues, draft } = await api<{ issues: Issue[]; draft: DraftView | null }>('entries/prepare', bodyOf(r));
+        const errors = issues.filter((i) => i.level === 'error');
+        if (!draft || errors.length) { failed++; set(r.row, (x) => ({ ...x, done: null, issues, message: errors.map((i) => i.message).join(' ') || 'This line could not be checked.' })); }
+        else { ready.push({ ...r, draft, issues }); set(r.row, (x) => ({ ...x, done: null, draft, issues, message: '' })); }
+      } catch (e) { failed++; set(r.row, (x) => ({ ...x, done: null, message: (e as Error).message })); }
+    }
+    if (failed) { setError(`${failed} of ${batch.length} lines have a problem, shown on each line. Fix them or untick them, then try again. Nothing was posted.`); return; }
+    setConfirm(ready);
+  }
+
+  async function post(batch: Row[]) {
+    setConfirm(null);
+    let posted = 0;
+    for (const r of batch) {
+      set(r.row, (x) => ({ ...x, done: 'posting' }));
+      let d: DraftView;
+      try { d = await api<DraftView>(`entries/${r.draft!.id}/approve`, { fingerprint: r.draft!.fingerprint }); } catch (e) {
+        set(r.row, (x) => ({ ...x, done: 'failed', message: `${(e as Error).message} Nothing more was posted.` }));
+        break;
+      }
+      if (d.state === 'posted') { posted++; set(r.row, (x) => ({ ...x, done: 'posted', pick: false, draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` })); continue; }
+      // Anything else stops the batch: a refusal, a different result, or no answer (then it is checked on the Activity page, never resent).
+      set(r.row, (x) => ({ ...x, done: 'failed', draft: d, message: `${d.note || 'Tally did not confirm this line.'} The lines after it were not posted.` }));
+      break;
+    }
+    setError(posted === batch.length ? '' : `${posted} of ${batch.length} lines were posted. The rest were not sent.`);
+    onPosted();
+  }
+
+  const totals = (list: Row[]) => list.reduce((t, r) => (r.direction === 'in' ? { ...t, in: t.in + r.paise } : { ...t, out: t.out + r.paise }), { in: 0, out: 0 });
+  const header = file?.rows[file.header] ?? [];
+  const preview = useMemo(() => file?.rows.slice(file.header + 1, file.header + 6) ?? [], [file]);
+
+  return (
+    <div className="bank">
+      <p className="lede">Bring in a statement downloaded from your bank as Excel or CSV. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>
+      <div className="tools">
+        <div className="field"><label htmlFor="bank-ledger">Bank ledger in {company.name}</label>
+          <select id="bank-ledger" value={bankGuid} onChange={(e) => { setBankGuid(e.target.value); setResult(null); setRows([]); }} disabled={working}>
+            <option value="">Choose…</option>{banks.map((l) => <option key={l.guid} value={l.guid}>{l.name}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="bank-file">Statement file</label>
+          <input id="bank-file" ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
+      </div>
+      {ledgers && !banks.length && <p className="alert warn">This company has no ledger under Bank Accounts. Make one first.</p>}
+      {busy && <p className="alert plain" role="status">{busy}</p>}
+      {error && <p className="alert bad" role="alert">{error}</p>}
+
+      {file && !result && (
+        <section className="columns-step">
+          <h2>Columns in {file.name}</h2>
+          <p>Check which column holds what. The app remembers this for the next statement of the same layout.</p>
+          <div className="field"><label htmlFor="bank-header">Heading row</label>
+            <select id="bank-header" value={file.header} onChange={(e) => { const h = Number(e.target.value); setFile({ ...file, header: h }); setColumns(guessColumns(file.rows[h] ?? [])); }}>
+              {file.rows.slice(0, 60).map((r, i) => <option key={i} value={i}>Row {i + 1}: {r.filter(Boolean).join(' · ').slice(0, 80) || '(empty)'}</option>)}
+            </select></div>
+          <div className="columns">
+            {(Object.keys(COLUMN_NAMES) as (keyof Columns)[]).map((k) => (
+              <div className="field" key={k}><label htmlFor={`col-${k}`}>{COLUMN_NAMES[k]}</label>
+                <select id={`col-${k}`} value={columns[k]} onChange={(e) => setColumns({ ...columns, [k]: Number(e.target.value) })}>
+                  <option value={-1}>None</option>{header.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}
+                </select></div>
+            ))}
+          </div>
+          <div className="sheet"><table>
+            <thead><tr>{header.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+            <tbody>{preview.map((r, i) => <tr key={i}>{header.map((_, j) => <td key={j}>{r[j]}</td>)}</tr>)}</tbody>
+          </table></div>
+          <div className="row"><span>{bank ? `Into ${bank.name}` : 'Choose the bank ledger above.'}</span>
+            <button className="primary" disabled={!bank || working || offline} onClick={() => void readStatement()}>Read the statement</button></div>
+        </section>
+      )}
+
+      {result && (
+        <>
+          <div className="summary">
+            <p><b>{result.lines.length}</b> lines from {file?.name}{result.lines.length > 0 && <> · {showDate(result.lines[0].date)} to {showDate(result.lines[result.lines.length - 1].date)}</>}
+              {result.reversed && ' · newest first in the file, shown oldest first'}{result.skipped > 0 && ` · ${result.skipped} rows that were not transactions left out`}</p>
+            {result.balance && (result.balance.brokenAt === null
+              ? <p className="pill good">Balance checked: {money(result.balance.opening)} to {money(result.balance.closing)}</p>
+              : <p className="pill bad">The balance does not add up at row {result.balance.brokenAt}</p>)}
+            <button onClick={() => { setResult(null); setRows([]); }} disabled={working}>Change the columns</button>
+          </div>
+          {result.problems.length > 0 && <ul className="alert bad" role="alert">{result.problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{result.problems.length > 10 && <li>And {result.problems.length - 10} more.</li>}<li>Nothing can be approved until the file reads cleanly: check the columns, or download the statement again.</li></ul>}
+          {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near row {result.balance.brokenAt}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
+
+          <div className="tools">
+            <div className="segments" role="group" aria-label="Show">
+              {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name} <small>{count(f)}</small></button>)}
+            </div>
+            {unclear.length > 0 && (
+              <button disabled={!provider || working || offline} onClick={() => void askAi()} title={provider ? '' : 'Choose an AI provider and save its key in Settings first.'}>
+                Ask {provider?.name ?? 'the AI'} about {Math.min(unclear.length, 100)} unclear line{unclear.length === 1 ? '' : 's'}
+              </button>
+            )}
+          </div>
+          {unclear.length > 0 && <p className="hint">The AI is sent only the narrations of the lines that need you, with long numbers hidden. No amounts, dates, balances or ledger names. It only suggests; you choose.</p>}
+          {aiNote && <p className="alert plain">{aiNote}</p>}
+
+          <div className="sheet lines">
+            <table>
+              <thead><tr><th><span className="sr">Approve</span></th><th>Date</th><th>Narration</th><th className="num">In</th><th className="num">Out</th><th>Voucher</th><th>Other side</th><th>State</th></tr></thead>
+              <tbody>
+                {shown.map((r) => {
+                  const lock = !!r.done || working;
+                  return (
+                    <tr key={r.row} className={r.done === 'posted' ? 'posted' : r.message ? 'problem' : ''}>
+                      <td><input type="checkbox" aria-label={`Approve row ${r.row}`} checked={r.pick && r.done !== 'posted'} disabled={lock || r.state === 'date' || !r.counterGuid || !!blocked}
+                        onChange={(e) => set(r.row, (x) => ({ ...x, pick: e.target.checked }))} /></td>
+                      <td className="nowrap">{showDate(r.date)}<small>Row {r.row}</small></td>
+                      <td className="narration">{r.narration}{r.reference && !r.narration.includes(r.reference) && <small>Ref {r.reference}</small>}</td>
+                      <td className="num">{r.direction === 'in' ? money(r.paise) : ''}</td>
+                      <td className="num">{r.direction === 'out' ? money(r.paise) : ''}</td>
+                      <td>
+                        <select aria-label={`Voucher type, row ${r.row}`} value={r.type} disabled={lock} onChange={(e) => set(r.row, (x) => choice(x, '', e.target.value as BankType))}>
+                          {r.direction === 'in' ? <option>Receipt</option> : <option>Payment</option>}<option>Contra</option>
+                        </select>
+                      </td>
+                      <td className="counter">
+                        {lock ? <span>{(ledgers ?? []).find((l) => l.guid === r.counterGuid)?.name ?? ''}</span>
+                          : <LedgerPicker field={`bank-${r.row}`} label={`Other side, row ${r.row}`} inRow ledgers={counterOptions(r)} value={r.counterGuid}
+                              onChange={(g) => { set(r.row, (x) => choice(x, g)); setRuleFor(null); }} />}
+                        {r.changed && r.counterGuid && !r.done && (ruleFor?.row === r.row
+                          ? <span className="rule"><label htmlFor={`rule-${r.row}`}>For every narration containing</label><input id={`rule-${r.row}`} value={ruleFor.contains} onChange={(e) => setRuleFor({ row: r.row, contains: e.target.value })} />
+                              <button onClick={() => void saveRule()} disabled={ruleFor.contains.trim().length < 3}>Save rule</button><button className="quiet" onClick={() => setRuleFor(null)}>Cancel</button></span>
+                          : <button className="link" onClick={() => setRuleFor({ row: r.row, contains: r.ruleWords })}>Always use for this narration…</button>)}
+                      </td>
+                      <td className="state">
+                        {r.done === 'posted' ? <span className="pill good">Posted</span> : r.done === 'failed' ? <span className="pill bad">Not posted</span>
+                          : r.done ? <span className="pill">{r.done === 'checking' ? 'Checking…' : 'Posting…'}</span>
+                          : r.state === 'entered' ? <span className="pill warn">Already in Tally</span> : r.state === 'date' ? <span className="pill bad">Date not allowed</span>
+                          : r.counterGuid ? <span className={r.how === 'ai' ? 'pill warn' : 'pill good'}>{r.how === 'ai' ? 'AI: check' : r.how === 'rule' ? 'Rule' : r.changed ? 'Chosen' : 'Ready'}</span>
+                          : <span className="pill warn">Needs you</span>}
+                        <small className={r.message ? 'bad' : ''}>{r.message || r.issues.filter((i) => i.level === 'warning').map((i) => i.message).join(' ') || r.note}</small>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {!shown.length && <p className="empty">No lines here.</p>}
+          </div>
+
+          <div className="approve row">
+            <span>{picked.length ? <>{picked.length} line{picked.length === 1 ? '' : 's'} ticked: in {money(totals(picked).in)}, out {money(totals(picked).out)}{picked.length > 100 && '. The first 100 go now.'}</> : 'Tick the lines to post.'}</span>
+            <button className="primary" disabled={!picked.length || working || offline || !!blocked} onClick={() => void check()}>Check and approve {Math.min(picked.length, 100) || ''}</button>
+          </div>
+
+          {rules.length > 0 && (
+            <details className="rules"><summary>Your rules for {company.name} ({rules.length})</summary>
+              <ul>{rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
+            </details>
+          )}
+        </>
+      )}
+
+      {confirm && <Confirm rows={confirm} company={company.name} bank={bank?.name ?? ''} totals={totals(confirm)} ledgers={ledgers ?? []} close={() => setConfirm(null)} approve={() => void post(confirm)} />}
+    </div>
+  );
+}
+
+function Confirm({ rows, company, bank, totals, ledgers, close, approve }: {
+  rows: Row[]; company: string; bank: string; totals: { in: number; out: number }; ledgers: Ledger[]; close: () => void; approve: () => void;
+}) {
+  const el = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!el.current!.open) el.current!.showModal(); }, []);
+  const warnings = rows.flatMap((r) => r.issues.filter((i) => i.level === 'warning').map((i) => `Row ${r.row}: ${i.message}`));
+  const entered = rows.filter((r) => r.state === 'entered').length;
+  const by = (t: BankType) => rows.filter((r) => r.type === t).length;
+  return (
+    <dialog ref={el} aria-label="Approve these lines" onClose={close}>
+      <h2>Post {rows.length} line{rows.length === 1 ? '' : 's'} to Tally?</h2>
+      <dl className="facts">
+        <div><dt>Company</dt><dd>{company}</dd></div>
+        <div><dt>Bank ledger</dt><dd>{bank}</dd></div>
+        <div><dt>Vouchers</dt><dd>{[['Receipt', by('Receipt')], ['Payment', by('Payment')], ['Contra', by('Contra')]].filter(([, n]) => n).map(([t, n]) => `${n} ${t}${n === 1 ? '' : 's'}`).join(', ')}</dd></div>
+        <div><dt>Money in</dt><dd className="num">{money(totals.in)}</dd></div>
+        <div><dt>Money out</dt><dd className="num">{money(totals.out)}</dd></div>
+      </dl>
+      <div className="sheet"><table>
+        <thead><tr><th>Date</th><th>Voucher</th><th>Other side</th><th className="num">Amount</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.row}><td className="nowrap">{showDate(r.date)}</td><td>{r.type}</td><td>{ledgers.find((l) => l.guid === r.counterGuid)?.name}</td><td className="num">{money(r.paise)}</td></tr>)}</tbody>
+      </table></div>
+      {entered > 0 && <p className="alert warn">{entered} of these looked already entered in Tally. Approve only if they really are new.</p>}
+      {warnings.length > 0 && <ul className="alert warn">{warnings.slice(0, 8).map((w) => <li key={w}>{w}</li>)}{warnings.length > 8 && <li>And {warnings.length - 8} more.</li>}</ul>}
+      <p>They are sent one at a time. If Tally refuses one or does not answer, the rest are not sent.</p>
+      <div className="row"><button onClick={() => el.current!.close()}>Back</button><button className="primary" autoFocus onClick={approve}>Approve and post {rows.length}</button></div>
+    </dialog>
+  );
+}

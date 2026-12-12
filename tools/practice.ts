@@ -21,7 +21,11 @@ const co = tally.co;
 const typed = (type: string, value: unknown) => ({ type, value });
 
 const ledgers: [string, string, boolean][] = [['Sharma Steel', 'Sundry Creditors', true], ['Verma & Sons', 'Sundry Creditors', true], ['Office Rent', 'Indirect Expenses', false],
-  ['Sales', 'Sales Accounts', false], ['CGST 9%', 'Duties & Taxes', false], ['Discount Allowed', 'Indirect Expenses', false]];
+  ['Sales', 'Sales Accounts', false], ['CGST 9%', 'Duties & Taxes', false], ['Discount Allowed', 'Indirect Expenses', false],
+  // For trying the bank import with test/bank-samples/ (node tools/bank-samples.ts)
+  ['Bank Charges', 'Indirect Expenses', false], ['Electricity Expenses', 'Indirect Expenses', false], ['Salary', 'Indirect Expenses', false], ['Input IGST', 'Duties & Taxes', false],
+  ['Gupta Electronics', 'Sundry Debtors', false], ['HDFC Current A/c', 'Our Banks', false], ['Interest Received', 'Indirect Incomes', false]];
+co.groups.push({ metadata: { type: 'Group', name: 'Indirect Incomes', reservedname: 'Indirect Incomes' }, languagename: [{ name: [{ metadata: true, type: 'String' }, 'Indirect Incomes'] }], guid: typed('String', `${co.guid}-g40`), parent: typed('String', '\u0004 Primary'), isrevenue: typed('Logical', true) });
 ledgers.forEach(([name, parent, billWise], i) => co.ledgers.push({
   metadata: { type: 'Ledger', name, reservedname: '' }, guid: typed('String', `${co.guid}-${20 + i}`), parent: typed('String', parent),
   isbillwiseon: typed('Logical', billWise), alterid: typed('Number', ` ${20 + i}`), closingbalance: typed('Amount', ''),
@@ -53,6 +57,13 @@ const reader = {
     if (/Verma/.test(words)) tasks.push({ ...blank, quote: words, party: 'Verma', mode: 'neft' as const, amount: '12500', amountQuote: '12.5k', bills: ['117'] });
     return { tasks };
   },
+  // Pretends to read bank narrations: knows a few words, and says "unknown" for the rest.
+  ask: async (_key: string, job: { content: string }) => ({
+    lines: [...job.content.matchAll(/^(\d+)\. (.*)$/gm)].map(([, n, text]) => {
+      const known = /(ELECTRICITY|RENT|SALARY|SHARMA TRADERS|VERMA)/i.exec(text);
+      return { n: Number(n), kind: known ? (/SHARMA|VERMA/i.test(known[1]) ? 'party' : known[1].toUpperCase() === 'SALARY' ? 'salary' : 'expense') : 'unknown', name: known?.[1] ?? null };
+    }),
+  }),
 };
 // A config.json can put the practice app in server mode too (phase 2 of docs/CONNECTOR_PLAN.md). Tally is always the pretend one.
 const root = path.resolve(import.meta.dirname, '..');

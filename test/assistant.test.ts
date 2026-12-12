@@ -177,6 +177,7 @@ beforeEach(async () => {
   const reader = (id: ProviderId): Reader => ({
     check: async (key) => { if (key.includes('bad')) throw new AiProblem('The AI service did not accept the key.'); },
     read: async (...a) => { seen.push([id, ...a]); return answer(); },
+    ask: async (key, job) => { seen.push([id, key, job.content]); return answer(); },
   });
   tally = new FakeTally();
   app = createApp({ tallyPort: await tally.start(), appPort: 0 }, {

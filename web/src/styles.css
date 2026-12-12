@@ -485,3 +485,51 @@ dialog[open] { display: grid; gap: 14px; align-content: start; }
   .statement .sumline { background: var(--bg); }
   .statement .foot { flex-wrap: wrap; }
 }
+
+/* Bank statement import */
+.bank { display: grid; gap: 18px; }
+.bank .lede { max-width: 70ch; color: var(--soft); }
+.bank > .tools { align-items: end; }
+.bank > .tools .field { min-width: 260px; }
+.bank input[type=file] { padding: 9px 12px; background: var(--card); }
+.columns-step { display: grid; gap: 14px; padding: 22px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.columns-step h2 { color: var(--plum); }
+.columns-step .sheet { margin: 0; max-height: 260px; }
+.columns-step td, .columns-step th { white-space: nowrap; font-size: 15px; padding: 7px 12px; }
+.columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 14px; }
+.bank .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
+.bank .summary p:first-child { margin-right: auto; }
+.bank ul.alert { display: grid; gap: 4px; padding-left: 36px; }
+.bank .segments { flex-wrap: wrap; }
+.bank .segments small { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .8; }
+.lines { margin-bottom: 0; }
+.lines table { min-width: 1080px; }
+.lines td { vertical-align: top; padding: 9px 10px; }
+.lines th { padding: 9px 10px; }
+.lines td small, .lines td.state small { display: block; margin: 3px 0 0; font-size: 14px; color: var(--soft); max-width: 34ch; }
+.lines td.state small.bad { color: var(--bad); font-weight: 550; }
+.lines td.narration { min-width: 24ch; max-width: 36ch; overflow-wrap: anywhere; font-size: 15px; }
+.lines td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lines td.counter { min-width: 230px; }
+.lines td.counter .field { gap: 0; }
+.lines td.counter .hint.slim { min-height: 0; }
+.lines td.state { min-width: 170px; }
+.lines td select { min-height: 42px; }
+.lines input[type=checkbox] { width: 20px; height: 20px; margin-top: 10px; accent-color: var(--plum); }
+.lines tr.posted td { background: var(--good-bg); }
+.lines tr.problem td { background: var(--bad-bg); }
+.lines .rule { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-width: 260px; }
+.lines .rule label { flex-basis: 100%; font-size: 14px; color: var(--soft); }
+.lines .rule input { flex: 1 1 100%; min-width: 0; min-height: 38px; font-size: 15px; }
+.lines .rule button { min-height: 38px; padding: 0 10px; font-size: 15px; }
+.lines td.counter button.link { margin-top: 4px; font-size: 14px; }
+.bank .approve { position: sticky; bottom: 0; z-index: 4; padding: 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -8px 24px rgb(43 16 48 / .08); }
+.rules ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; }
+.rules summary { cursor: pointer; font-weight: 600; color: var(--plum); }
+dl.facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 14px 0; }
+dl.facts div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+dl.facts dt { color: var(--soft); }
+dl.facts dd { font-weight: 650; text-align: right; }
+dialog .sheet { max-height: 260px; overflow: auto; margin: 0 0 14px; }
+dialog .sheet td, dialog .sheet th { padding: 6px 12px; font-size: 15px; }

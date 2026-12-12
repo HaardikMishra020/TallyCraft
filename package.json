@@ -13,6 +13,7 @@
     "test:connector": "node tools/test-connector.ts",
     "connector": "node connector/main.ts",
     "practice": "node tools/practice.ts",
+    "bank-samples": "node tools/bank-samples.ts",
     "set-password": "node tools/set-password.ts"
   },
   "dependencies": {
@@ -21,7 +22,8 @@
     "@fontsource-variable/anek-latin": "^5.3.1",
     "groq-sdk": "^1.6.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

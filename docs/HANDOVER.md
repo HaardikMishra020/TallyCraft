@@ -67,6 +67,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Lists and statements | `web/src/Lists.tsx`, `server/statement.ts` |
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
+| Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
@@ -79,7 +80,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 181 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 192 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -107,6 +108,9 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 **In progress:** the server version with a connector on the laptop, `docs/CONNECTOR_PLAN.md`. Phases 1 to 3 are done: server mode with sign-in
 and first-time setup, the practice version live on the dev server, and the relay (`server/tally/relay.ts`) with the connector (`connector/`).
 `npm run test:connector` runs every test with Tally behind the connector. Next: phase 4, the real Tally through the connector, test companies only.
+
+**Bank import, phase 1 done** on the pretend Tally: Excel and CSV statements become reviewed Receipts, Payments and Contras (`docs/BANK_IMPORT_PLAN.md`).
+Not yet tried: the real Tally (test companies only, on the 1st, 2nd or 31st in Education mode), a real bank's file, and statements of thousands of lines. Next: PDF, then bank reconciliation.
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

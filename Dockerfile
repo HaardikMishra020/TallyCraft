@@ -5,6 +5,8 @@
 FROM node:26-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
+# The spreadsheet reader for bank statements is kept in the repository, so the build needs no other website.
+COPY vendor ./vendor
 RUN npm ci
 COPY . .
 RUN npm run build

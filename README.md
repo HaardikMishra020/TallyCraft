@@ -14,6 +14,8 @@ There is no database. Tally holds the books.
 - **Inventory:** create stock items (with opening stock in a godown), units, stock groups, categories and godowns, and see every item with its stock.
 - **Reports:** Balance Sheet, Profit & Loss, Trial Balance, Ratio Analysis, cash and bank, receivables, payables, and stock by group, category and godown, for any period.
   The figures are Tally's own. Click a group to open its parts, and a ledger to open its statement.
+- **Bank import:** read a statement downloaded from the bank as Excel or CSV. Each line becomes a suggested receipt, payment or contra with its ledger,
+  lines already in Tally are found, and the balance is checked. You tick and approve; each line is then posted and read back like a typed entry.
 - **AI box:** turns sentences into filled-in forms for anything the app can do: vouchers of every type offered, ledgers and groups, inventory masters, and edits, cancels or deletes of saved vouchers and ledgers. It shows what it understood and what is missing. It can never approve or post. You bring your own Claude or Groq key.
 - **Tally's own keys:** F4 to F9, Ctrl A, Alt C, F2, F3 and more. Press F1 in the app for the list. Every key also has a button.
 

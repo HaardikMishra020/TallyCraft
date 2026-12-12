@@ -1,11 +1,14 @@
 // What every AI provider is asked, and how its failures are explained. An AI is given the typed words and today's date, and
-// nothing from Tally. Its answer is not trusted: see drafts.ts. To add a provider, write another `Reader` and list it in providers.ts.
+// nothing from Tally. The bank import may also send narrations the person asks about (server/bank/ask.ts). Its answer is not trusted: see drafts.ts. To add a provider, write another `Reader` and list it in providers.ts.
 
 export type Reader = {
   /** Throws `AiProblem` when the key cannot be used. */
   check(key: string): Promise<void>;
   read(key: string, words: string, today: string): Promise<unknown>;
+  /** Any other question with an exact answer format, such as reading bank narrations (server/bank/ask.ts). */
+  ask(key: string, job: Job): Promise<unknown>;
 };
+export type Job = { name: string; system: string; schema: object; content: string; maxTokens: number };
 export class AiProblem extends Error {}
 
 const text = { type: ['string', 'null'] } as const;
