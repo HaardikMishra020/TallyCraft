@@ -24,6 +24,7 @@ import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
 import { Knowledge, OWNER } from './knowledge/db.ts';
+import { sharedLayouts, sharedPayees } from './knowledge/shared.ts';
 
 /** The reports the interface can ask for, by the short names in its addresses. */
 const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(null), {
@@ -56,6 +57,14 @@ export function createApp(config: Config, o: Options) {
   let signIn: SignIn | null = null;
   try { if (onServer) signIn = new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), knowledge, o.now, o.secrets?.passwordHash); }
   catch (e) { knowledge.close(); throw e; } // a broken password hash stops the app, and the database file is let go
+
+  /** Knowledge shared by everyone, worked out from each person's own. Only on a server: on the laptop there is one person. */
+  const shared = () => {
+    if (!signIn) return { payees: [], layouts: [] };
+    const removed = knowledge.sharedRemoved();
+    const out = (what: string) => new Set(removed.filter((r) => r.what === what).map((r) => r.key));
+    return { payees: sharedPayees(knowledge.everyonesKinds(), out('payee')), layouts: sharedLayouts(knowledge.everyonesLayouts(), out('layout')) };
+  };
 
   /** Where a person's files are. The owner keeps the places used before accounts, so an existing site carries on as it was. */
   const placeOf = (user: number) => {
@@ -160,7 +169,8 @@ export function createApp(config: Config, o: Options) {
   }
 
   const bank = bankRoutes({
-    client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id),
+    client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id), shared,
+    sharing: { owner: !!signIn && user === OWNER, removed: () => knowledge.sharedRemoved(), remove: (w, k) => knowledge.removeShared(w, k), restore: (w, k) => knowledge.restoreShared(w, k) },
     ai: async (chosen) => {
       const key = provider && await keys[provider].get();
       if (!provider || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');

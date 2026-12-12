@@ -11,6 +11,8 @@ export type Decision = {
   /** What the app had suggested, and how. Empty when it suggested nothing. */
   suggestedGuid: string; suggestedHow: string;
   paise: number; day: number;
+  /** What kind of ledger it went to, by Tally's own group (`kindOf` in shared.ts): what may be shared once 3 people agree. '' when not known. */
+  kind?: string;
   /** The entry's date in Tally, YYYYMMDD. */
   entryDate: string;
   /** The app would have ticked the line: sure enough by its own decisions or a rule. */

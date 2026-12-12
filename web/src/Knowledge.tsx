@@ -15,7 +15,7 @@ type Learned = {
 };
 const WAYS: Record<string, string> = {
   rule: 'Your rules', learned: 'What you chose before', name: 'Names in the narration', keyword: 'Bank words (charges, interest, GST)',
-  transfer: 'Cash and transfers', ai: 'The AI', none: 'Nothing suggested',
+  transfer: 'Cash and transfers', shared: 'Shared on this site', ai: 'The AI', none: 'Nothing suggested',
 };
 const day = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
@@ -29,6 +29,16 @@ function stateOf(c: Match[], trust: Trust) {
   return { label: 'Suggested', cls: 'pill' };
 }
 
+type Shared = {
+  payees: { id: string; key: string; direction: 'in' | 'out'; kind: string; people: number; companies: number }[];
+  layouts: (Layout & { id: string; people: number })[];
+  owner: boolean; removed: { what: 'layout' | 'payee'; key: string; removed: number }[];
+};
+const KINDS: Record<string, string> = {
+  party: 'A customer or supplier', expense: 'An expense', income: 'An income', cash: 'Cash', 'own-account': 'Another bank account of theirs',
+  'bank-charges': 'Bank charges', tax: 'Tax', interest: 'Interest', salary: 'Salary', loan: 'A loan',
+};
+
 export function Knowledge({ company, ledgers, offline, visible }: { company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; visible: boolean }) {
   const [data, setData] = useState<Learned | null>(null);
   const [error, setError] = useState('');
@@ -41,13 +51,19 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
   const nameOf = (g: string) => (ledgers ?? []).find((l) => l.guid === g)?.name ?? '';
 
   const [layouts, setLayouts] = useState<Layout[]>([]);
+  const [shared, setShared] = useState<Shared | null>(null);
   const load = () => Promise.all([
+    api<Shared>('bank/shared').then(setShared, () => {}),
     api<Learned>(`bank/knowledge?company=${encodeURIComponent(company.guid)}`).then((d) => { setData(d); setError(''); }, (e) => setError((e as Error).message)),
     api<{ mine: Layout[] }>('bank/layouts').then((l) => setLayouts(l.mine), () => {}),
   ]);
   const deleteLayout = (l: Layout) => act('Deleting the layout…', async () => {
     await api('bank/layouts', { fingerprint: l.fingerprint, delete: true });
     return `Deleted the layout${l.bank ? ` for ${bankName(l.bank)}` : ''}. The next statement like it is guessed again.`;
+  });
+  const changeShared = (step: 'remove' | 'restore', what: 'layout' | 'payee', key: string, label: string) => act(step === 'remove' ? 'Removing…' : 'Putting it back…', async () => {
+    await api(`bank/shared-${step}`, { what, key });
+    return step === 'remove' ? `${label} is no longer suggested to anyone. Each person's own knowledge is not touched.` : `${label} is shared again.`;
   });
   useEffect(() => { if (visible) void load(); }, [visible, company.guid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -84,7 +100,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
 
   const shown = (data?.matches ?? []).filter((m) => !find || m.key.includes(find.toUpperCase()) || m.candidates.some((c) => c.ledgerName.toUpperCase().includes(find.toUpperCase())));
   const poor = data && (['learned', 'rule'] as const).filter((w) => data.trust[w].level === 'poor');
-  const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length && !layouts.length;
+  const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length && !layouts.length && !shared?.payees.length && !shared?.layouts.length && !shared?.removed.length;
 
   return (
     <div className="knowledge">
@@ -179,6 +195,42 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                   );
                 })}</tbody>
               </table></div>
+            </section>
+          )}
+
+          {shared && (shared.payees.length > 0 || shared.layouts.length > 0 || shared.removed.length > 0) && (
+            <section>
+              <h2>Shared on this site</h2>
+              <p className="hint">What at least 3 people agree on, worked out from everyone&rsquo;s own choices. It holds no names, amounts or ledgers: only payee words and
+                the kind of ledger, or a statement&rsquo;s headings and columns. A shared payee is suggested only when nothing of someone&rsquo;s own placed a line, and
+                never ticked. Only you see this list, as the owner; others see shared knowledge only where it is used on their own imports. Remove stops it being suggested to anyone.</p>
+              {shared.payees.length > 0 && <div className="sheet"><table>
+                <thead><tr><th>Payee words</th><th>Kind of ledger</th><th className="num">People</th>{shared.owner && <th><span className="sr">Remove</span></th>}</tr></thead>
+                <tbody>{shared.payees.map((p) => (
+                  <tr key={p.id}><td className="payee"><b>{p.key}</b><small>{p.direction === 'in' ? 'Money in' : 'Money out'}</small></td>
+                    <td>{KINDS[p.kind] ?? p.kind}</td><td className="num">{p.people}<small>in {p.companies} companies</small></td>
+                    {shared.owner && <td><button className="quiet" disabled={!!busy} onClick={() => void changeShared('remove', 'payee', p.id, `"${p.key}"`)}>Remove</button></td>}</tr>
+                ))}</tbody>
+              </table></div>}
+              {shared.layouts.length > 0 && <div className="sheet"><table>
+                <thead><tr><th>Statement layout</th><th>Columns</th><th className="num">People</th>{shared.owner && <th><span className="sr">Remove</span></th>}</tr></thead>
+                <tbody>{shared.layouts.map((l) => {
+                  const heads = l.fingerprint.split('|');
+                  return (
+                    <tr key={l.id}><td className="payee">{bankName(l.bank) || 'Bank not known'}</td>
+                      <td className="layout"><dl>{(Object.keys(COLUMN_NAMES) as (keyof Columns)[]).filter((k) => l.columns[k] >= 0).map((k) => (
+                        <div key={k}><dt>{COLUMN_NAMES[k].replace(/ \(.*\)$/, '')}</dt><dd>{heads[l.columns[k]] || `column ${l.columns[k] + 1}`}</dd></div>))}</dl></td>
+                      <td className="num">{l.people}</td>
+                      {shared.owner && <td><button className="quiet" disabled={!!busy} onClick={() => void changeShared('remove', 'layout', l.id, `The ${bankName(l.bank) || 'shared'} layout`)}>Remove</button></td>}</tr>
+                  );
+                })}</tbody>
+              </table></div>}
+              {shared.owner && shared.removed.length > 0 && (
+                <p className="hint">Removed by you: {shared.removed.map((r, i) => (
+                  <span key={r.what + r.key}>{i > 0 && ' · '}{r.what === 'payee' ? `"${r.key.split('|')[0]}"` : `a layout (${r.key.split('\n')[0].split('|').slice(0, 3).join(', ')}…)`}{' '}
+                    <button className="link" disabled={!!busy} onClick={() => void changeShared('restore', r.what, r.key, r.what === 'payee' ? `"${r.key.split('|')[0]}"` : 'The layout')}>Put back</button></span>
+                ))}</p>
+              )}
             </section>
           )}
 

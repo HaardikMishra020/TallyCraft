@@ -3,6 +3,7 @@
 import { matchLedgers } from '../assistant/drafts.ts';
 import type { Job } from '../assistant/reader.ts';
 import type { Ledger } from '../tally/client.ts';
+import { kindOf } from '../knowledge/shared.ts';
 import { inNarration, type BankType } from './suggest.ts';
 
 export const MAX_ASK = 100;
@@ -46,14 +47,22 @@ export function placeAnswer(raw: unknown, narrations: string[], direction: ('in'
   for (const x of Array.isArray((raw as any)?.lines) ? (raw as any).lines : []) {
     if (Number.isInteger(x?.n) && (KINDS as readonly string[]).includes(x?.kind)) got.set(x.n, { kind: x.kind, name: typeof x.name === 'string' ? x.name : null });
   }
-  const parties = ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary');
   return narrations.map((narration, i): Answer => {
     const a = got.get(i + 1);
-    const none = (note: string): Answer => ({ type: null, counterGuid: '', note });
-    if (!a || a.kind === 'unknown') return none('The AI could not tell either. Choose the ledger.');
+    if (!a || a.kind === 'unknown') return { type: null, counterGuid: '', note: 'The AI could not tell either. Choose the ledger.' };
     // The name must be in the narration as written; otherwise it was made up.
     const name = a.name && narration.toLowerCase().replace(/\s+/g, ' ').includes(a.name.toLowerCase().replace(/\s+/g, ' ').trim()) ? a.name.trim() : null;
-    const say = `The AI read this as ${a.kind.replace('-', ' ')}${name ? ` "${name}"` : ''}.`;
+    return placeKind(a.kind, name, direction[i], ledgers, bankGuid, `The AI read this as ${a.kind.replace('-', ' ')}${name ? ` "${name}"` : ''}.`);
+  });
+}
+
+/**
+ * A kind of ledger and maybe a name (from the AI, or payee words shared on the site) placed on a ledger of this company, matched here.
+ * `say` starts the note. Never ticked: the person checks it.
+ */
+export function placeKind(kind: Exclude<Kind, 'unknown'>, name: string | null, direction: 'in' | 'out', ledgers: Ledger[], bankGuid: string, say: string): Answer {
+    const parties = ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary');
+    const a = { kind };
     if (a.kind === 'cash') {
       const cash = ledgers.filter((l) => l.kind === 'cash');
       return { type: 'Contra', counterGuid: cash.length === 1 ? cash[0].guid : '', note: `${say} ${cash.length === 1 ? 'Check it.' : 'Choose the cash ledger.'}` };
@@ -63,16 +72,16 @@ export function placeAnswer(raw: unknown, narrations: string[], direction: ('in'
       const found = name ? inNarration(name, banks, true) : [];
       return { type: 'Contra', counterGuid: found.length === 1 ? found[0].guid : banks.length === 1 ? banks[0].guid : '', note: `${say} Check which account.` };
     }
-    const type = direction[i] === 'in' ? 'Receipt' : 'Payment';
+    const type = direction === 'in' ? 'Receipt' : 'Payment';
     const byKind: Partial<Record<Kind, RegExp>> = { 'bank-charges': /bank charge/, salary: /salar/, interest: /interest/ };
     let found: Ledger[] = [];
     if (name) found = matchLedgers(name, parties).found;
     if (!found.length && name) found = inNarration(name, parties);
     if (!found.length && byKind[a.kind]) found = parties.filter((l) => byKind[a.kind]!.test(l.name.toLowerCase()));
+    if (!found.length && a.kind !== 'party') { const ofKind = parties.filter((l) => kindOf(l) === a.kind); if (ofKind.length === 1) found = ofKind; }
     if (found.length === 1) return { type, counterGuid: found[0].guid, note: `${say} Matched to ${found[0].name}. Check it.` };
     if (found.length > 1) return { type, counterGuid: '', note: `${say} Could be ${found.slice(0, 3).map((l) => l.name).join(' or ')}. Choose one.` };
     return { type, counterGuid: '', note: `${say} No ledger fits${name ? ` "${name}"` : ''}. Choose one, or make it.` };
-  });
 }
 
 const COLUMN_FIELDS = ['date', 'narration', 'reference', 'withdrawal', 'deposit', 'amount', 'drcr', 'balance'] as const;

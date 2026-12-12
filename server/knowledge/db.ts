@@ -46,6 +46,12 @@ const MIGRATIONS = [
    create table invites (
      id integer primary key, code_hash text not null unique, made integer not null, expires integer not null,
      used_by integer references users(id) on delete set null);`,
+  // Knowledge shared once 3 people agree is worked out from everyone's own (shared.ts), so nothing shared is stored, and it holds no names.
+  // A decision now says what kind of ledger it went to; the owner can take a shared layout or payee out of use.
+  `alter table decisions add column kind text not null default '';
+   create table shared_removed (
+     id integer primary key, what text not null check (what in ('layout', 'payee')), key text not null, removed integer not null,
+     unique (what, key));`,
 ];
 
 /** One person's knowledge (`Knowledge.as`). */
@@ -140,27 +146,55 @@ export class Knowledge {
   /** Adds decisions. A posted line is learned once: the same draft again is ignored. Returns how many were added. */
   record(companyGuid: string, list: NewDecision[], user = OWNER): number {
     const add = this.#db.prepare(`insert into decisions (book_id, at, source, draft_id, bank_guid, key, direction, type, ledger_guid, ledger_name,
-      suggested_guid, suggested_how, paise, day, entry_date, sure_enough) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (draft_id) do nothing`);
+      suggested_guid, suggested_how, paise, day, entry_date, sure_enough, kind) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (draft_id) do nothing`);
     return this.#tx(() => {
       const book = this.book(companyGuid, '', user);
       let n = 0;
       for (const d of list) {
         n += Number(add.run(book, d.at ?? this.#now(), d.source, d.draftId || null, d.bankGuid, d.key, d.direction, d.type, d.ledgerGuid, d.ledgerName,
-          d.suggestedGuid, d.suggestedHow, d.paise, d.day, d.entryDate, d.sureEnough ? 1 : 0).changes);
+          d.suggestedGuid, d.suggestedHow, d.paise, d.day, d.entryDate, d.sureEnough ? 1 : 0, d.kind ?? '').changes);
       }
       return n;
     });
   }
 
   decisions(companyGuid: string, user = OWNER): Decision[] {
+    return this.#decisionRows('where b.user_id = ? and b.company_guid = ?', user, companyGuid).map(({ book: _b, user: _u, company: _c, ...d }) => d);
+  }
+  #decisionRows(where: string, ...args: (string | number)[]) {
     const rows = this.#db.prepare(`select d.id, d.at, d.source, d.undoes, d.key, d.direction, d.type, d.ledger_guid as ledgerGuid, d.ledger_name as ledgerName,
-      d.suggested_guid as suggestedGuid, d.suggested_how as suggestedHow, d.paise, d.day, d.entry_date as entryDate, d.sure_enough as sureEnough
-      from decisions d join books b on b.id = d.book_id where b.user_id = ? and b.company_guid = ? order by d.id`).all(user, companyGuid) as any[];
+      d.suggested_guid as suggestedGuid, d.suggested_how as suggestedHow, d.paise, d.day, d.entry_date as entryDate, d.sure_enough as sureEnough, d.kind,
+      b.id as book, b.user_id as user, b.company_guid as company
+      from decisions d join books b on b.id = d.book_id ${where} order by d.id`).all(...args) as any[];
     return rows.map((r) => ({
       ...r, id: Number(r.id), at: Number(r.at), undoes: r.undoes == null ? null : Number(r.undoes), source: r.source as Source, type: r.type as BankType,
-      paise: Number(r.paise), day: Number(r.day), sureEnough: !!r.sureEnough,
-    }));
+      paise: Number(r.paise), day: Number(r.day), sureEnough: !!r.sureEnough, book: Number(r.book), user: Number(r.user), company: String(r.company),
+    })) as (Decision & { book: number; user: number; company: string })[];
   }
+
+  /** Everyone's decisions that say a kind, by person and company, for working out shared payees. Only shared.ts reads these. */
+  everyonesKinds() {
+    const books = new Map<number, { user: number; company: string; decisions: Decision[] }>();
+    // Undo rows say no kind, so they are read too: an undone decision must not count.
+    for (const { book, user, company, ...d } of this.#decisionRows("where d.kind <> '' or d.source = 'undo'")) {
+      let b = books.get(book);
+      if (!b) books.set(book, b = { user, company, decisions: [] });
+      b.decisions.push(d);
+    }
+    return [...books.values()];
+  }
+  /** Everyone's layouts, for working out shared ones. */
+  everyonesLayouts(): { user: number; fingerprint: string; bank: string; columns: string }[] {
+    return (this.#db.prepare('select user_id as user, fingerprint, bank, columns from layouts').all() as any[]).map((r) => ({ ...r, user: Number(r.user) }));
+  }
+  sharedRemoved(): { what: 'layout' | 'payee'; key: string; removed: number }[] {
+    return (this.#db.prepare('select what, key, removed from shared_removed order by removed desc').all() as any[]).map((r) => ({ ...r, removed: Number(r.removed) }));
+  }
+  /** The owner takes a shared layout or payee out of use, or puts it back. People's own knowledge is not touched. */
+  removeShared(what: 'layout' | 'payee', key: string) {
+    this.#db.prepare('insert into shared_removed (what, key, removed) values (?, ?, ?) on conflict (what, key) do nothing').run(what, key, this.#now());
+  }
+  restoreShared(what: 'layout' | 'payee', key: string) { this.#db.prepare('delete from shared_removed where what = ? and key = ?').run(what, key); }
 
   /** Cancels decisions of this person and company by adding an undo for each. An undo can itself be undone. Returns how many were added. */
   undo(companyGuid: string, ids: number[], user = OWNER): number {

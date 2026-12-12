@@ -5,6 +5,7 @@ import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
 import type { Mine, NewDecision } from '../knowledge/db.ts';
 import { effective, learned, trustOf } from '../knowledge/learn.ts';
+import { kindOf, layoutKey, payeeKey, type SharedLayout, type SharedPayee } from '../knowledge/shared.ts';
 import { localToday, Refused, type DraftView } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
 import { columnsJob, job, MAX_ASK, placeAnswer } from './ask.ts';
@@ -18,6 +19,9 @@ type Deps = {
   draft: (id: string) => DraftView | null;
   /** The chosen AI provider and its key, or a refusal. */
   ai: (provider: unknown) => Promise<{ reader: Reader; key: string }>;
+  /** Knowledge shared by everyone on the site (knowledge/shared.ts), and the owner's say over it. Empty on the laptop. */
+  shared: () => { payees: SharedPayee[]; layouts: SharedLayout[] };
+  sharing: { owner: boolean; removed: () => { what: 'layout' | 'payee'; key: string; removed: number }[]; remove: (what: 'layout' | 'payee', key: string) => void; restore: (what: 'layout' | 'payee', key: string) => void };
 };
 
 const shift = (date: string, days: number) => {
@@ -53,7 +57,7 @@ export function bankRoutes(d: Deps) {
     const header = Array.isArray(body?.header) && body.header.length <= 60 && body.header.every((h: unknown) => typeof h === 'string' && h.length <= 200) ? body.header as string[] : null;
     const fingerprint = header ? fingerprintOf(header) : '';
     if (fingerprint && read.lines.length && !read.problems.length && read.balance?.brokenAt == null) {
-      const known = d.knowledge.layouts().find((l) => l.fingerprint === fingerprint) ?? BUILT_IN.find((l) => l.fingerprint === fingerprint);
+      const known = d.knowledge.layouts().find((l) => l.fingerprint === fingerprint) ?? BUILT_IN.find((l) => l.fingerprint === fingerprint); // a shared one becomes 'person'
       const source: LayoutSource = known?.source ?? (body?.proposedBy === 'ai' ? 'ai' : 'person');
       d.knowledge.useLayout({ fingerprint, bank: BANKS.some((b) => b.code === body?.bank) ? body.bank : '', columns: checkColumns(columns, header!.length), source });
     }
@@ -67,7 +71,8 @@ export function bankRoutes(d: Deps) {
     const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, to > today ? today : to);
     d.knowledge.book(guid, company.name);
     const decisions = d.knowledge.decisions(guid);
-    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions) });
+    const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
+    const lines = suggest(read.lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
     const contra = setup.types.find((t) => t.base === 'Contra' && t.name === 'Contra' && t.active && t.numbering !== 'Manual')
       ?? setup.types.find((t) => t.base === 'Contra' && t.active && t.numbering !== 'Manual');
     return { ...read, lines, contraGuid: contra?.guid ?? null };
@@ -131,7 +136,7 @@ export function bankRoutes(d: Deps) {
       list.push({
         source: 'posted', draftId: draft.id, bankGuid: bank.guid, key, direction, type, ledgerGuid: ledger.guid, ledgerName: ledger.name,
         suggestedGuid, suggestedHow: suggestedGuid && typeof l?.how === 'string' ? l.how.slice(0, 20) : '', paise, day: Number(m.date.slice(6)),
-        entryDate: m.date, sureEnough: !!suggestedGuid && l?.sureEnough === true,
+        entryDate: m.date, sureEnough: !!suggestedGuid && l?.sureEnough === true, kind: kindOf(ledger),
       });
     }
     const added = list.length ? d.knowledge.record(guid, list) : 0;
@@ -173,7 +178,7 @@ export function bankRoutes(d: Deps) {
       list.push({
         source: 'history', draftId: `tally:${v.guid}`, bankGuid: bank.guid, key, direction, type: ledger.kind === 'other' ? (direction === 'in' ? 'Receipt' : 'Payment') : 'Contra',
         ledgerGuid: ledger.guid, ledgerName: ledger.name, suggestedGuid: '', suggestedHow: '', paise, day: Number(v.date.slice(6)), entryDate: v.date,
-        sureEnough: false, at: Date.UTC(+v.date.slice(0, 4), +v.date.slice(4, 6) - 1, +v.date.slice(6)),
+        sureEnough: false, at: Date.UTC(+v.date.slice(0, 4), +v.date.slice(4, 6) - 1, +v.date.slice(6)), kind: kindOf(ledger),
       });
     }
     const added = list.length ? d.knowledge.record(guid, list) : 0;
@@ -189,6 +194,19 @@ export function bankRoutes(d: Deps) {
     const { reader, key } = await d.ai(body?.provider);
     const raw = await reader.ask(key, columnsJob(header)) as Record<string, unknown>;
     return checkColumns(raw ?? {}, header.length);
+  }
+
+  /**
+   * What everyone on the site shares, for the owner to look after, with the keys it is removed by. No names, amounts or ledgers: there are none.
+   * Anyone else sees shared knowledge only where it is used on their own imports, as agreed in the plan.
+   */
+  function sharedView() {
+    if (!d.sharing.owner) return { payees: [], layouts: [], owner: false, removed: [] };
+    const { payees, layouts } = d.shared();
+    return {
+      payees: payees.map((p) => ({ ...p, id: payeeKey(p) })), layouts: layouts.map((l) => ({ ...l, id: layoutKey(l) })),
+      owner: d.sharing.owner, removed: d.sharing.owner ? d.sharing.removed() : [],
+    };
   }
 
   /** Everything learned for this company, for the Knowledge page. Reads no Tally. */
@@ -227,7 +245,18 @@ export function bankRoutes(d: Deps) {
     if (method === 'POST' && what === 'history') return history(body);
     if (method === 'GET' && what === 'knowledge') return knowledge(url.searchParams.get('company') ?? '');
     if (method === 'POST' && what === 'forget') return forget(body);
-    if (method === 'GET' && what === 'layouts') return { mine: d.knowledge.layouts(), builtIn: BUILT_IN, banks: BANKS.map((b) => ({ code: b.code, name: b.name })) };
+    if (method === 'GET' && what === 'layouts') {
+      const mine = d.knowledge.layouts();
+      const shared = d.shared().layouts.filter((s) => !mine.some((m) => m.fingerprint === s.fingerprint));
+      return { mine, shared, builtIn: BUILT_IN, banks: BANKS.map((b) => ({ code: b.code, name: b.name })) };
+    }
+    if (method === 'GET' && what === 'shared') return sharedView();
+    if (method === 'POST' && (what === 'shared-remove' || what === 'shared-restore')) {
+      if (!d.sharing.owner) throw new Refused('Only the owner of this site can change what is shared.');
+      if ((body?.what !== 'layout' && body?.what !== 'payee') || typeof body?.key !== 'string' || !body.key || body.key.length > 3000) throw new Refused('Choose what to remove.');
+      (what === 'shared-remove' ? d.sharing.remove : d.sharing.restore)(body.what, body.key);
+      return sharedView();
+    }
     if (method === 'POST' && what === 'layouts') {
       if (typeof body?.fingerprint !== 'string' || body?.delete !== true) throw new Refused('Choose a layout to delete.');
       d.knowledge.deleteLayout(body.fingerprint);

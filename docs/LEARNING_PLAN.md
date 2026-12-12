@@ -1,7 +1,8 @@
 # Plan: a bank import that learns as it is used
 
-Status, 12 Dec 2026: phases 1 to 4 done (`server/knowledge/`, `server/bank/layouts.ts`, `server/signin.ts`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`,
-`test/layouts.test.ts`, `test/accounts.test.ts`), tried on the pretend Tally. Not yet tried on the real Tally, a real bank's file or the live site. Phase 5 not started.
+Status, 12 Dec 2026: all 5 phases done (`server/knowledge/`, `server/bank/layouts.ts`, `server/signin.ts`, `web/src/Knowledge.tsx`, `test/knowledge.test.ts`,
+`test/layouts.test.ts`, `test/accounts.test.ts`, `test/shared.test.ts`), tried on the pretend Tally. Not yet tried on the real Tally, a real bank's file or
+the live site. Shared narration patterns were left out (see "Built in phase 5").
 Builds on the bank import (`docs/BANK_IMPORT_PLAN.md`).
 
 Built in phase 1, and where it differs from the design below:
@@ -43,7 +44,7 @@ Built in phase 3:
   kept only for columns of that heading, each used once, and the person checks the columns against the rows before reading.
 - A file with the person's own layout skips the column step ("Change the columns" opens it). Columns are no longer kept in the browser.
 - What it learned lists the layouts with their columns and how many statements read cleanly, with Delete.
-- Not done: date order and sign style per layout (the reader still works them out from the rows), and sharing layouts (phase 5).
+- Not done: date order and sign style per layout (the reader still works them out from the rows), and sharing layouts (done in phase 5).
 
 ## Goal
 
@@ -150,6 +151,24 @@ sure = (confirmed + 1) / (confirmed + corrected + 2)
   A shared merchant suggests a ledger of that kind in your own company; you confirm it.
 - Contributors are counted with a salted hash, so the shared tables never hold who taught them.
 - The owner can remove a shared layout, pattern or merchant.
+
+Built in phase 5 (`server/knowledge/shared.ts`, migration 5), and where it differs:
+- **Nothing shared is stored.** Shared layouts and payees are worked out on each read from everyone's own layouts and decisions, so there are no
+  shared or contributor tables and no salted hashes: nothing shared can name anyone, and removing a person takes their part with them
+  (the plan said shared facts would stay). Migration 5 adds only the kind of ledger to each decision and the owner's removals (`shared_removed`).
+- **The kind of ledger** comes from Tally's own group (Sundry Creditors → party, Indirect Expenses → expense, Duties & Taxes → tax...), with the
+  ledger's name telling bank charges, salary and interest apart. Decisions learned before phase 5 have no kind and are not shared.
+- **A layout** is shared once 3 people read a statement cleanly with the same headings and the same columns; the bank is the one most of them chose.
+  Bank import offers it after the person's own and before the built-in ones ("3 people on this site read statements with these headings…"). Once a
+  statement reads cleanly with it, it is that person's own.
+- **Payee words** are shared once 3 people, in 3 companies, posted them to the same kind of ledger, and at least 3 in 4 of the people who used those
+  words agree. They are used only on lines nothing else placed (rules, own learning, names, bank words, cash and transfers), placed on a ledger of
+  that kind as an AI answer is (only when one ledger clearly fits), marked "Shared: check" and never ticked.
+- **Who sees it:** everyone gets shared suggestions on their imports; only the owner sees the full list (What it learned → Shared on this site),
+  with Remove and Put back. Removing stops it being suggested to anyone and leaves people's own knowledge alone.
+- **Not built: narration patterns.** `ruleWordsOf` already picks the payee part of NEFT, UPI and IMPS narrations, and with no real statements
+  there is nothing to show where it goes wrong. Worth building when real files show it picking the wrong part.
+- On the laptop there is one person, so nothing is shared.
 
 ## The database
 

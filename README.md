@@ -72,7 +72,8 @@ On the server, in a container (the `Dockerfile` here, Node 26):
    Change it later in Settings; `npm run set-password` on the server resets it.
 3. Other people: in Settings → **People**, press **Invite someone** and send the link to that one person. It works once, for 7 days. They choose
    their own sign-in name and password, pair their own computer, and so reach their own Tally, with their own AI key, settings and learned
-   knowledge. The owner can remove them, which deletes all of theirs.
+   knowledge. The owner can remove them, which deletes all of theirs. Statement layouts and payee words that 3 people agree on are suggested
+   to everyone (never ticked); the owner sees them in What it learned → Shared on this site and can remove any.
 4. AI key: each person saves their own in Settings, as on the laptop. It is kept in `/data`, readable only by the app. A key given as the server setting
    `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY` is used for the owner until one is saved in Settings (**Replace key**); only the server can remove that setting.
 

@@ -3,11 +3,13 @@
 import { dateProblem, type Edition } from '../entries.ts';
 import type { Company, Ledger, Voucher } from '../tally/client.ts';
 import { clear, fit, LEARN, learnedKey, type Match, type Trust } from '../knowledge/learn.ts';
+import type { SharedPayee } from '../knowledge/shared.ts';
+import { placeKind } from './ask.ts';
 import type { Line } from './lines.ts';
 
 export type BankType = 'Receipt' | 'Payment' | 'Contra';
 export type Rule = { contains: string; ledgerGuid: string; ledgerName: string };
-export type How = 'rule' | 'learned' | 'transfer' | 'name' | 'keyword' | 'ai' | 'none';
+export type How = 'rule' | 'learned' | 'transfer' | 'name' | 'keyword' | 'shared' | 'ai' | 'none';
 export type Suggested = Line & {
   type: BankType;
   /** The other side: the party, expense or income ledger, or for a contra the cash or other bank ledger. '' when the person must choose. */
@@ -35,6 +37,13 @@ export type Facts = {
   learned?: Map<string, Match[]>;
   /** How often the person changed lines the app was sure of (knowledge/learn.ts). */
   trust?: Trust;
+  /** Payee words enough people on the site agree on, by `direction|key` (knowledge/shared.ts). Used only when nothing else placed a line. */
+  shared?: Map<string, SharedPayee>;
+};
+
+const KIND_WORDS: Record<SharedPayee['kind'], string> = {
+  party: 'a customer or supplier', expense: 'an expense', income: 'an income', cash: 'cash', 'own-account': 'another of their bank accounts',
+  'bank-charges': 'bank charges', tax: 'a tax ledger', interest: 'interest', salary: 'salary', loan: 'a loan',
 };
 
 /** Words in a narration that say nothing about who or what. */
@@ -169,6 +178,12 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
       const bank = !party.length && has(n, TRANSFER) ? inNarration(n, banks, true) : [];
       if (bank.length) { s.type = 'Contra'; one(bank, 'transfer'); }
       else one(party, 'name');
+    }
+    const common = s.how === 'none' && s.key ? f.shared?.get(`${line.direction}|${s.key}`) : undefined;
+    if (common) {
+      const placed = placeKind(common.kind, s.key, line.direction, f.ledgers, f.bank.guid, `${common.people} people on this site posted "${s.key}" to ${KIND_WORDS[common.kind]}.`);
+      if (placed.type) s.type = placed.type;
+      s.counterGuid = placed.counterGuid; s.how = 'shared'; s.note = placed.note;
     }
     if (!s.counterGuid && !s.note) s.note = line.direction === 'in' ? 'Choose who paid, or what it is for.' : 'Choose who was paid, or what it was for.';
 

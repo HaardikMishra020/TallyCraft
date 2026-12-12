@@ -45,11 +45,11 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const [aiNote, setAiNote] = useState('');
   const [learnNote, setLearnNote] = useState('');
   /** Layouts the person confirmed, then the ones the app starts with; and the banks it knows. */
-  const [layouts, setLayouts] = useState<{ mine: Layout[]; builtIn: Layout[]; banks: { code: string; name: string }[] }>({ mine: [], builtIn: [], banks: [] });
+  const [layouts, setLayouts] = useState<{ mine: Layout[]; shared: (Layout & { people: number })[]; builtIn: Layout[]; banks: { code: string; name: string }[] }>({ mine: [], shared: [], builtIn: [], banks: [] });
   const loadLayouts = () => api<typeof layouts>('bank/layouts').then(setLayouts, () => {});
   useEffect(() => { void loadLayouts(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** The layout this file's heading row matched, if any. */
-  const [known, setKnown] = useState<Layout | null>(null);
+  const [known, setKnown] = useState<(Layout & { people?: number }) | null>(null);
   const [bankPick, setBankPick] = useState<string | null>(null);
   const [proposedBy, setProposedBy] = useState<'ai' | null>(null);
   const [showColumns, setShowColumns] = useState(true);
@@ -82,7 +82,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
       const { rowsOf } = await import('../../server/bank/file.ts'); // the spreadsheet reader loads only when needed
       const all = rowsOf(new Uint8Array(await f.arrayBuffer()));
       // A heading row the person confirmed before (or one the app starts with) gives the columns; otherwise they are guessed.
-      const match = findLayout(all, [...layouts.mine, ...layouts.builtIn]);
+      const match = findLayout(all, [...layouts.mine, ...layouts.shared, ...layouts.builtIn]);
       const header = match?.at ?? findHeader(all);
       const at = header >= 0 ? header : 0;
       setFile({ name: f.name, rows: all, header: at });
@@ -123,7 +123,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const picked = rows.filter((r) => r.pick && !r.done && r.state !== 'date' && r.counterGuid);
   const unclear = rows.filter((r) => !r.done && r.state === 'needs' && !r.counterGuid);
   /** Suggested from names or keywords, not yet ticked: the person may tick them all at once after reading them. */
-  const untickedReady = rows.filter((r) => !r.done && !r.pick && r.state === 'ready' && r.counterGuid && r.how !== 'ai');
+  const untickedReady = rows.filter((r) => !r.done && !r.pick && r.state === 'ready' && r.counterGuid && r.how !== 'ai' && r.how !== 'shared');
   const blocked = result && (result.problems.length > 0 || result.balance?.brokenAt != null);
   const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
   const working = !!busy || rows.some((r) => r.done === 'checking' || r.done === 'posting');
@@ -233,7 +233,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
   const bankCode = bankPick ?? detected?.code ?? '';
   const pickRow = (h: number) => {
     const row = file!.rows[h] ?? [];
-    const k = [...layouts.mine, ...layouts.builtIn].find((l) => l.fingerprint && l.fingerprint === fingerprintOf(row)) ?? null;
+    const k = [...layouts.mine, ...layouts.shared, ...layouts.builtIn].find((l) => l.fingerprint && l.fingerprint === fingerprintOf(row)) ?? null;
     setFile({ ...file!, header: h }); setKnown(k); setProposedBy(null); setColumnsNote('');
     setColumns(k?.columns ?? guessColumns(row));
   };
@@ -276,6 +276,7 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
           <h2>Columns in {file.name}</h2>
           {own
             ? <p>Your layout{known.bank ? ` for ${bankName(known.bank)}` : ''}, read cleanly {known.times === 1 ? 'once' : `${known.times} times`} before. The columns are as you had them.</p>
+            : known?.people ? <p>{known.people} people on this site read statements with these headings{known.bank ? ` from ${bankName(known.bank)}` : ''}, with the columns below. Check them against the rows: once a statement reads cleanly, the layout is yours.</p>
             : known ? <p>This looks like a {bankName(known.bank)} download. Check which column holds what: once a statement reads cleanly, the layout is yours and remembered.</p>
             : <p>A layout the app has not seen. Check which column holds what: once a statement reads cleanly, the layout is remembered for next time.</p>}
           <div className="tools">
@@ -376,8 +377,8 @@ export function BankImport({ company, ledgers, offline, ai, onPosted }: {
                         {r.done === 'posted' ? <span className="pill good">Posted</span> : r.done === 'failed' ? <span className="pill bad">Not posted</span>
                           : r.done ? <span className="pill">{r.done === 'checking' ? 'Checking…' : 'Posting…'}</span>
                           : r.state === 'entered' ? <span className="pill warn">Already in Tally</span> : r.state === 'date' ? <span className="pill bad">Date not allowed</span>
-                          : r.counterGuid ? <span className={r.how === 'ai' ? 'pill warn' : r.changed || r.tick ? 'pill good' : 'pill'} title={r.sure != null && r.how === 'learned' ? `${Math.round(r.sure * 100)}% sure` : undefined}>
-                              {r.changed ? 'Chosen' : r.how === 'ai' ? 'AI: check' : r.how === 'rule' ? 'Rule' : r.how === 'learned' ? (r.tick ? 'Sure' : 'Learned: check') : 'Suggested'}</span>
+                          : r.counterGuid ? <span className={r.how === 'ai' || r.how === 'shared' ? 'pill warn' : r.changed || r.tick ? 'pill good' : 'pill'} title={r.sure != null && r.how === 'learned' ? `${Math.round(r.sure * 100)}% sure` : undefined}>
+                              {r.changed ? 'Chosen' : r.how === 'ai' ? 'AI: check' : r.how === 'shared' ? 'Shared: check' : r.how === 'rule' ? 'Rule' : r.how === 'learned' ? (r.tick ? 'Sure' : 'Learned: check') : 'Suggested'}</span>
                           : <span className="pill warn">Needs you</span>}
                         <small className={r.message ? 'bad' : ''}>{r.message || r.issues.filter((i) => i.level === 'warning').map((i) => i.message).join(' ') || r.note}</small>
                       </td>
