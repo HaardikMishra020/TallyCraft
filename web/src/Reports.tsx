@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { fromInput, money, showDate, useData, type Group, type OpenCompany, type Report, type ReportLine, type StockLine } from './api.ts';
 import { Key, useKeys } from './keys.tsx';
 import { moveRows, Period, periods, ReadAt } from './Lists.tsx';
+import { usePages } from './Pages.tsx';
 
 type Kind = 'balance' | 'profit' | 'trial' | 'ratios' | 'cash' | 'receivables' | 'payables' | 'stock' | 'categories' | 'godowns';
 export const REPORTS: Record<Kind, { title: string; about: string }> = {
@@ -120,15 +121,17 @@ const sum = (lines: ReportLine[]) => lines.reduce((t, l) => t + l.paise, 0);
 
 function Balances({ lines }: { lines: ReportLine[] }) {
   const dr = lines.reduce((t, l) => t + Math.max(0, -l.paise), 0), cr = lines.reduce((t, l) => t + Math.max(0, l.paise), 0);
+  const pages = usePages(lines, { what: 'lines' });
   return (
     <div className="sheet" onKeyDown={moveRows}>
-      <table>
+      <div className="scroll" ref={pages.box}><table>
         <thead><tr><th>Particulars</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
         <tbody>
-          {lines.length ? lines.map((l) => <tr key={l.name}><td><Name line={l} /></td><td className="num dr">{l.paise < 0 && money(l.paise)}</td><td className="num cr">{l.paise > 0 && money(l.paise)}</td></tr>) : nothing(3)}
-          {lines.length > 1 && <tr className="sumline"><td>Total</td><td className="num dr">{money(dr)}</td><td className="num cr">{money(cr)}</td></tr>}
+          {lines.length ? pages.shown.map((l) => <tr key={l.name}><td><Name line={l} /></td><td className="num dr">{l.paise < 0 && money(l.paise)}</td><td className="num cr">{l.paise > 0 && money(l.paise)}</td></tr>) : nothing(3)}
         </tbody>
-      </table>
+        {lines.length > 1 && <tfoot><tr className="sumline"><td>Total</td><td className="num dr">{money(dr)}</td><td className="num cr">{money(cr)}</td></tr></tfoot>}
+      </table></div>
+      {pages.pager}
     </div>
   );
 }
@@ -181,17 +184,19 @@ function ProfitLoss({ r }: { r: Extract<Report, { kind: 'profit' }> }) {
 function StockTable({ lines, place }: { lines: StockLine[]; place: boolean }) {
   const href = (l: StockLine) => (!l.open ? '' : 'stockGroup' in l.open ? `#report/stock-group/${encodeURIComponent(l.open.stockGroup)}` : `#report/stock-category/${encodeURIComponent(l.open.stockCategory)}`);
   const total = lines.reduce((t, l) => t + l.paise, 0);
+  const pages = usePages(lines, { what: 'lines' });
   return (
     <div className="sheet" onKeyDown={moveRows}>
-      <table>
+      <div className="scroll" ref={pages.box}><table>
         <thead><tr><th>{place ? 'Godown' : 'Particulars'}</th><th className="num">Quantity</th><th className="num">Rate</th><th className="num">Value</th></tr></thead>
         <tbody>
-          {lines.length ? lines.map((l) => (
+          {lines.length ? pages.shown.map((l) => (
             <tr key={l.name}><td>{href(l) ? <a className="link" href={href(l)}>{l.name}</a> : l.name}</td><td className="num">{l.quantity}</td><td className="num">{l.rate && l.quantity ? `₹${l.rate}` : ''}</td><td className="num">{l.paise ? money(l.paise) : ''}</td></tr>
           )) : <tr><td colSpan={4} className="none">No stock in this period</td></tr>}
-          {lines.length > 1 && <tr className="sumline"><td>Total</td><td /><td /><td className="num">{money(total)}</td></tr>}
         </tbody>
-      </table>
+        {lines.length > 1 && <tfoot><tr className="sumline"><td>Total</td><td /><td /><td className="num">{money(total)}</td></tr></tfoot>}
+      </table></div>
+      {pages.pager}
     </div>
   );
 }

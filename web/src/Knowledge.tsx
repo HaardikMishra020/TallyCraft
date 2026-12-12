@@ -1,6 +1,7 @@
 // What the bank import has learned in one company: from lines the person posted, and from Tally's past vouchers if they asked.
 // Everything here can be explained and undone. It changes only suggestions: nothing on this page reaches Tally.
 import { useEffect, useRef, useState } from 'react';
+import { usePages } from './Pages.tsx';
 import { bankName, type Layout } from '../../server/bank/layouts.ts';
 import { COLUMN_NAMES, type Columns } from '../../server/bank/lines.ts';
 import type { Rule } from '../../server/bank/suggest.ts';
@@ -99,6 +100,12 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
   });
 
   const shown = (data?.matches ?? []).filter((m) => !find || m.key.includes(find.toUpperCase()) || m.candidates.some((c) => c.ledgerName.toUpperCase().includes(find.toUpperCase())));
+  const payees = usePages(shown, { size: 25, reset: `${company.guid}|${find}`, what: 'payees' });
+  const ruleList = usePages(data?.rules ?? [], { size: 25, reset: company.guid, what: 'rules' });
+  const layoutList = usePages(layouts, { size: 10, what: 'layouts' });
+  const sharedPayees = usePages(shared?.payees ?? [], { size: 25, what: 'shared payees' });
+  const sharedLayouts = usePages(shared?.layouts ?? [], { size: 10, what: 'shared layouts' });
+  const recent = usePages(data?.recent ?? [], { size: 25, reset: company.guid, what: 'recent learning' });
   const poor = data && (['learned', 'rule'] as const).filter((w) => data.trust[w].level === 'poor');
   const empty = data && !data.counts.posted && !data.counts.history && !data.rules.length && !layouts.length && !shared?.payees.length && !shared?.layouts.length && !shared?.removed.length;
 
@@ -145,9 +152,9 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
           <section>
             <div className="row"><h2>Payees it knows ({data.matches.length})</h2>
               <input type="search" aria-label="Find a payee or ledger" placeholder="Find a payee or ledger" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-            <div className="sheet"><table>
+            <div className="sheet"><div className="scroll" ref={payees.box}><table>
               <thead><tr><th>Words in the narration</th><th>Ledger</th><th>Next time</th><th className="num">Usual amount</th><th>Last</th><th><span className="sr">Actions</span></th></tr></thead>
-              <tbody>{shown.map((m) => {
+              <tbody>{payees.shown.map((m) => {
                 const [top, ...rest] = m.candidates;
                 const s = stateOf(m.candidates, data.trust);
                 return (
@@ -165,13 +172,13 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                   </tr>
                 );
               })}</tbody>
-            </table>{!shown.length && <p className="empty">No payees here.</p>}</div>
+            </table></div>{!shown.length && <p className="empty">No payees here.</p>}{payees.pager}</div>
           </section>
 
           {data.rules.length > 0 && (
             <section className="rules">
               <h2>Your rules ({data.rules.length})</h2>
-              <ul>{data.rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" disabled={!!busy} onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
+              <div className="sheet"><div className="scroll" ref={ruleList.box}><ul>{ruleList.shown.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" disabled={!!busy} onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul></div>{ruleList.pager}</div>
             </section>
           )}
 
@@ -179,9 +186,9 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
             <section>
               <h2>Statement layouts ({layouts.length})</h2>
               <p className="hint">Kept for you in every company: a bank's download looks the same everywhere. Only the column headings are kept, never a statement.</p>
-              <div className="sheet"><table>
+              <div className="sheet"><div className="scroll" ref={layoutList.box}><table>
                 <thead><tr><th>Bank</th><th>Columns</th><th className="num">Statements read</th><th>Last</th><th><span className="sr">Delete</span></th></tr></thead>
-                <tbody>{layouts.map((l) => {
+                <tbody>{layoutList.shown.map((l) => {
                   const heads = l.fingerprint.split('|');
                   return (
                     <tr key={l.fingerprint}>
@@ -194,7 +201,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                     </tr>
                   );
                 })}</tbody>
-              </table></div>
+              </table></div>{layoutList.pager}</div>
             </section>
           )}
 
@@ -204,17 +211,17 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
               <p className="hint">What at least 3 people agree on, worked out from everyone&rsquo;s own choices. It holds no names, amounts or ledgers: only payee words and
                 the kind of ledger, or a statement&rsquo;s headings and columns. A shared payee is suggested only when nothing of someone&rsquo;s own placed a line, and
                 never ticked. Only you see this list, as the owner; others see shared knowledge only where it is used on their own imports. Remove stops it being suggested to anyone.</p>
-              {shared.payees.length > 0 && <div className="sheet"><table>
+              {shared.payees.length > 0 && <div className="sheet"><div className="scroll" ref={sharedPayees.box}><table>
                 <thead><tr><th>Payee words</th><th>Kind of ledger</th><th className="num">People</th>{shared.owner && <th><span className="sr">Remove</span></th>}</tr></thead>
-                <tbody>{shared.payees.map((p) => (
+                <tbody>{sharedPayees.shown.map((p) => (
                   <tr key={p.id}><td className="payee"><b>{p.key}</b><small>{p.direction === 'in' ? 'Money in' : 'Money out'}</small></td>
                     <td>{KINDS[p.kind] ?? p.kind}</td><td className="num">{p.people}<small>in {p.companies} companies</small></td>
                     {shared.owner && <td><button className="quiet" disabled={!!busy} onClick={() => void changeShared('remove', 'payee', p.id, `"${p.key}"`)}>Remove</button></td>}</tr>
                 ))}</tbody>
-              </table></div>}
-              {shared.layouts.length > 0 && <div className="sheet"><table>
+              </table></div>{sharedPayees.pager}</div>}
+              {shared.layouts.length > 0 && <div className="sheet"><div className="scroll" ref={sharedLayouts.box}><table>
                 <thead><tr><th>Statement layout</th><th>Columns</th><th className="num">People</th>{shared.owner && <th><span className="sr">Remove</span></th>}</tr></thead>
-                <tbody>{shared.layouts.map((l) => {
+                <tbody>{sharedLayouts.shown.map((l) => {
                   const heads = l.fingerprint.split('|');
                   return (
                     <tr key={l.id}><td className="payee">{bankName(l.bank) || 'Bank not known'}</td>
@@ -224,7 +231,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                       {shared.owner && <td><button className="quiet" disabled={!!busy} onClick={() => void changeShared('remove', 'layout', l.id, `The ${bankName(l.bank) || 'shared'} layout`)}>Remove</button></td>}</tr>
                   );
                 })}</tbody>
-              </table></div>}
+              </table></div>{sharedLayouts.pager}</div>}
               {shared.owner && shared.removed.length > 0 && (
                 <p className="hint">Removed by you: {shared.removed.map((r, i) => (
                   <span key={r.what + r.key}>{i > 0 && ' · '}{r.what === 'payee' ? `"${r.key.split('|')[0]}"` : `a layout (${r.key.split('\n')[0].split('|').slice(0, 3).join(', ')}…)`}{' '}
@@ -236,9 +243,9 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
 
           <section>
             <h2>Recent learning</h2>
-            {!data.recent.length ? <p className="hint">Nothing learned in {company.name} yet: post statement lines, or learn from past entries above.</p> : <div className="sheet"><table>
+            {!data.recent.length ? <p className="hint">Nothing learned in {company.name} yet: post statement lines, or learn from past entries above.</p> : <div className="sheet"><div className="scroll" ref={recent.box}><table>
               <thead><tr><th>When</th><th>From</th><th>Words</th><th>Ledger</th><th className="num">Amount</th><th><span className="sr">Undo</span></th></tr></thead>
-              <tbody>{data.recent.map((d) => (
+              <tbody>{recent.shown.map((d) => (
                 <tr key={d.id} className={d.undone ? 'undone' : ''}>
                   <td className="nowrap">{day(d.at)}{d.entryDate && d.source === 'posted' && <small>Entry of {showDate(d.entryDate)}</small>}</td>
                   <td>{d.source === 'posted' ? 'Posted here' : d.source === 'history' ? 'Read from Tally' : d.restores ? 'Restored' : 'Forgotten'}
@@ -250,7 +257,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                     : <button className="quiet" disabled={!!busy} onClick={() => void undo(d)}>{d.source === 'undo' && !d.restores ? 'Restore' : 'Undo'}</button>}</td>
                 </tr>
               ))}</tbody>
-            </table></div>}
+            </table></div>{recent.pager}</div>}
           </section>
 
           <section>

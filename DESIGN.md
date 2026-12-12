@@ -68,6 +68,9 @@ Flat. Only things that float (dropdown lists, dialogs) have a shadow.
   (each voucher type with its Tally key, then Ledger and Group, then All types); then two groups of pages apart by space alone, daily work
   (Write, Vouchers, Bank import with What it learned under it) and the books (Ledgers, Inventory, Reports); Activity, Settings, Go to and Keys
   at the foot. It fits a 768px-high screen without scrolling. A new page joins a group or the foot, never a new section with a label.
+- **Long lists** (`web/src/Pages.tsx`): anything that grows with time shows a page of rows (50, or 25 and 10 on What it learned) in a box
+  that scrolls under its own headings, with page buttons below that appear only past one page. A report's total stays in view at the
+  bottom of the box. Never let a list grow the page without end, and never page a balance sheet or profit and loss.
 - **Small screens** (900px and below): one slim bar with Menu, the company (or the problem with Tally) and New. Every other link is in the menu, never in the bar.
 - **Rosette**: the fine line pattern on a note. It stays clear of text. When a voucher is posted it becomes the seal, the one authored
   animation in the app.

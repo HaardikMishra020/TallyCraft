@@ -7,6 +7,7 @@ import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } 
 import { COLUMN_NAMES, findHeader, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
 import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
 import { api, money, showDate, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
+import { usePages } from './Pages.tsx';
 import { LedgerPicker } from './Picker.tsx';
 
 type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
@@ -121,6 +122,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const counterOptions = (r: Row) => (ledgers ?? []).filter((l) => l.group !== 'Primary' && (r.type === 'Contra' ? l.kind !== 'other' && l.guid !== bankGuid : l.kind === 'other'));
 
   const shown = rows.filter((r) => filter === 'all' || (filter === 'done' ? !!r.done && r.done !== 'checking' : !r.done && r.state === filter));
+  const pages = usePages(shown, { reset: `${file?.name}|${result ? result.lines.length : 0}|${filter}`, what: 'statement lines' });
   const count = (f: Filter) => rows.filter((r) => (f === 'all' ? true : f === 'done' ? !!r.done && r.done !== 'checking' : !r.done && r.state === f)).length;
   const picked = rows.filter((r) => r.pick && !r.done && r.state !== 'date' && r.counterGuid);
   const unclear = rows.filter((r) => !r.done && r.state === 'needs' && !r.counterGuid);
@@ -361,10 +363,10 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           {learnNote && <p className="alert plain" role="status">{learnNote}</p>}
 
           <div className="sheet lines">
-            <table>
+            <div className="scroll" ref={pages.box}><table>
               <thead><tr><th><span className="sr">Approve</span></th><th>Date</th><th>Narration</th><th className="num">In</th><th className="num">Out</th><th>Voucher</th><th>Other side</th><th>State</th></tr></thead>
               <tbody>
-                {shown.map((r) => {
+                {pages.shown.map((r) => {
                   const lock = !!r.done || working;
                   return (
                     <tr key={r.row} className={r.done === 'posted' ? 'posted' : r.message ? 'problem' : ''}>
@@ -401,8 +403,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
                   );
                 })}
               </tbody>
-            </table>
+            </table></div>
             {!shown.length && <p className="empty">No lines here.</p>}
+            {pages.pager}
           </div>
 
           <div className="approve row">

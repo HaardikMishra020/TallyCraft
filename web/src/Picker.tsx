@@ -77,7 +77,7 @@ export function Picker({ field, label, options, value, onChange, error, note, hi
           }}
         />
         {open && (
-          <div className="drop">
+          <div className="drop" ref={(el) => { el?.scrollIntoView({ block: 'nearest' }); }}>
             <ul id={`${id}-list`} role="listbox" aria-label={label}>
               {matches.map((l, i) => (
                 <li key={l.guid} id={`${id}-${i}`} role="option" aria-selected={i === active} className={i === active ? 'active' : ''}

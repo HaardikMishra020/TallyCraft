@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { balance, fromInput, inputDate, money, showDate, useData, type Group, type Ledger, type LogEntry, type OpenCompany, type Statement as Account, type Voucher } from './api.ts';
 import { VoucherDetail } from './Change.tsx';
 import { Key, useKeys } from './keys.tsx';
+import { usePages } from './Pages.tsx';
 import type { ChangeWork } from './work.ts';
 
 const readAt = (d: Date | null) => (d ? `Read from Tally at ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : '');
@@ -10,7 +11,7 @@ export const ReadAt = ({ at, busy, refresh }: { at: Date | null; busy: boolean; 
   <span className="read"><span role="status">{busy ? 'Reading from Tally…' : readAt(at)}</span><button disabled={busy} onClick={refresh}>Refresh</button></span>
 );
 export const matches = (q: string, ...fields: string[]) => q.toLowerCase().split(/\s+/).every((w) => fields.some((f) => f.toLowerCase().includes(w)));
-export const count = (n: number, what: string) => (n > 500 ? `First 500 of ${n}` : `${n} ${what}${n === 1 ? '' : 's'}`);
+export const count = (n: number, what: string) => `${n.toLocaleString('en-IN')} ${what}${n === 1 ? '' : 's'}`;
 
 /** Up and down move between rows, as in a Tally report. */
 export const moveRows = (e: KeyboardEvent<HTMLElement>) => {
@@ -60,6 +61,7 @@ export function Vouchers({ company, offline, start: startChange }: { company: Op
   const types = [...new Set([...(data ?? []).map((v) => v.type), ...(type ? [type] : [])])].sort();
   const shown = (data ?? []).filter((v) => (!type || v.type === type) && matches(query, v.party, v.number, v.narration, v.type));
   const open = shown.find((v) => v.guid === chosen);
+  const pages = usePages(shown, { reset: `${company.guid}|${from}|${to}|${type}|${query}`, what: 'vouchers' });
   const start = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -78,10 +80,10 @@ export function Vouchers({ company, offline, start: startChange }: { company: Op
       {error && !offline && <p className="alert bad" role="alert">{error}</p>}
       <div className={open ? 'split' : ''}>
         <div className="sheet" ref={list} onKeyDown={moveRows}>
-          <table>
+          <div className="scroll" ref={pages.box}><table>
             <thead><tr><th>Date</th><th>Type</th><th>No.</th><th>Party</th><th className="num">Amount</th></tr></thead>
             <tbody>
-              {shown.slice(0, 500).map((v) => (
+              {pages.shown.map((v) => (
                 <tr key={v.guid} className={v.guid === chosen ? 'pick chosen' : 'pick'} onClick={() => setChosen(v.guid === chosen ? '' : v.guid)}>
                   <td className="nowrap">{showDate(v.date)}</td><td><span className={`tag ${v.type}`}>{v.type}</span></td><td>{v.number}</td>
                   <td><button className="link" aria-expanded={v.guid === chosen} onKeyDown={enterAgain(v.guid === chosen)}>{v.party || v.lines?.[0]?.ledger || 'View'}</button></td>
@@ -89,9 +91,10 @@ export function Vouchers({ company, offline, start: startChange }: { company: Op
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           {!data && !error && <p className="empty">Loading vouchers from Tally…</p>}
           {data && !shown.length && <p className="empty">{data.length ? 'No voucher matches your filter.' : 'No vouchers in this period.'}</p>}
+          {pages.pager}
           {data && <p className="foot"><span>{count(shown.length, 'voucher')}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
         </div>
         {open && <VoucherDetail voucher={open} company={company} offline={offline} close={close} start={startChange} />}
@@ -121,7 +124,7 @@ export function Statement({ company, offline, guid, start: startChange, edit }: 
   const close = () => { list.current?.querySelector<HTMLElement>('tr.chosen button')?.focus(); setChosen(''); };
   const change = s && edit && !offline ? () => edit(s.ledger) : null;
   useKeys({ F2: () => start.current?.focus(), Escape: open ? close : () => { location.hash = 'ledgers'; }, 'Ctrl+Enter': change });
-  const rows = s?.rows.slice(-1000) ?? [];
+  const pages = usePages(s?.rows ?? [], { reset: `${guid}|${from}|${to}`, what: 'vouchers' });
   return (
     <>
       <div className="account">
@@ -139,22 +142,22 @@ export function Statement({ company, offline, guid, start: startChange, edit }: 
       {s?.agrees === false && <p className="alert warn">The vouchers read here do not add up to the {balance(s.ledger.balance)} that Tally shows for this ledger. Compare it in Tally before you rely on it.</p>}
       <div className={open ? 'split' : ''}>
         <div className="sheet statement" ref={list} onKeyDown={moveRows}>
-          <table>
+          <div className="scroll" ref={pages.box}><table>
             <thead><tr><th>Date</th><th>Particulars</th>{!open && <><th>Type</th><th>No.</th></>}<th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
             {s && <tbody>
-              <tr className="sumline"><td className="nowrap">{showDate(s.from)}</td><td className="what" colSpan={open ? 3 : 5}>Opening balance{s.since && s.since < s.from && `, counted from ${showDate(s.since)}`}</td><td className="num left">{balance(s.opening)}</td></tr>
-              {rows.length < s.rows.length && <tr><td colSpan={open ? 5 : 7}>The last 1,000 of {s.rows.length} vouchers. Choose a shorter period to see the others.</td></tr>}
-              {rows.map(({ voucher: v, ...r }) => (
+              {pages.first && <tr className="sumline"><td className="nowrap">{showDate(s.from)}</td><td className="what" colSpan={open ? 3 : 5}>Opening balance{s.since && s.since < s.from && `, counted from ${showDate(s.since)}`}</td><td className="num left">{balance(s.opening)}</td></tr>}
+              {pages.shown.map(({ voucher: v, ...r }) => (
                 <tr key={v.guid} className={v.guid === chosen ? 'pick chosen' : 'pick'} onClick={() => setChosen(v.guid === chosen ? '' : v.guid)}>
                   <td className="nowrap">{showDate(v.date)}</td><td className="what"><button className="link" aria-expanded={v.guid === chosen} onKeyDown={enterAgain(v.guid === chosen)}>{r.other}</button></td>
                   {!open && <><td className="kind"><span className={`tag ${v.type}`}>{v.type}</span></td><td className="kind">{v.number}</td></>}
                   <td className="num dr">{r.debit > 0 && money(r.debit)}</td><td className="num cr">{r.credit > 0 && money(r.credit)}</td><td className="num left">{balance(r.balance)}</td>
                 </tr>
               ))}
-              <tr className="sumline"><td className="nowrap">{showDate(s.to)}</td><td className="what" colSpan={open ? 1 : 3}>Total and closing balance</td><td className="num dr">{money(s.debit)}</td><td className="num cr">{money(s.credit)}</td><td className="num left">{balance(s.closing)}</td></tr>
+              {pages.last && <tr className="sumline"><td className="nowrap">{showDate(s.to)}</td><td className="what" colSpan={open ? 1 : 3}>Total and closing balance</td><td className="num dr">{money(s.debit)}</td><td className="num cr">{money(s.credit)}</td><td className="num left">{balance(s.closing)}</td></tr>}
             </tbody>}
-          </table>
+          </table></div>
           {!s && !error && <p className="empty">Loading this ledger from Tally…</p>}
+          {pages.pager}
           {s && <p className="foot"><span>{s.rows.length ? `${s.rows.length} voucher${s.rows.length === 1 ? '' : 's'}` : 'No vouchers in this period'}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
         </div>
         {open && <VoucherDetail voucher={open} company={company} offline={offline} close={close} start={startChange} />}
@@ -169,6 +172,8 @@ export function Ledgers({ company, offline, groups }: { company: OpenCompany; of
   const { data, error, at, refresh, busy } = useData<Ledger[]>(`companies/${company.guid}/ledgers`, `${company.masters}|${company.vouchers}`);
   const shown = (data ?? []).filter((l) => matches(query, l.name, l.group));
   const rows = tree(groups ?? []).filter((x) => matches(query, x.group.name));
+  const ledgerPages = usePages(shown, { reset: `${company.guid}|${query}`, what: 'ledgers' });
+  const groupPages = usePages(rows, { reset: `${company.guid}|${query}`, what: 'groups' });
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useKeys({ 'Ctrl+F': () => search.current?.focus(), Escape: leave });
@@ -185,25 +190,27 @@ export function Ledgers({ company, offline, groups }: { company: OpenCompany; of
       {error && !offline && <p className="alert bad" role="alert">{error}</p>}
       {view === 'groups' && (
         <div className="sheet">
-          <table>
+          <div className="scroll" ref={groupPages.box}><table>
             <thead><tr><th>Group</th><th>Under</th><th className="num">Ledgers in it</th></tr></thead>
-            <tbody>{rows.map(({ group: g, depth }) => (
+            <tbody>{groupPages.shown.map(({ group: g, depth }) => (
               <tr key={g.guid}><td style={{ paddingLeft: 16 + (query ? 0 : depth * 26) }}>{depth ? g.name : <b>{g.name}</b>}</td><td>{g.parent === 'Primary' ? '' : g.parent}</td><td className="num">{data?.filter((l) => l.group === g.name).length || ''}</td></tr>
             ))}</tbody>
-          </table>
+          </table></div>
           {!groups && <p className="empty">Loading groups from Tally…</p>}
           {groups && !rows.length && <p className="empty">No group matches your filter.</p>}
+          {groupPages.pager}
           {groups && <p className="foot"><span>{count(rows.length, 'group')}</span></p>}
         </div>
       )}
       <div className="sheet" hidden={view !== 'ledgers'} ref={list} onKeyDown={moveRows}>
-        <table>
+        <div className="scroll" ref={ledgerPages.box}><table>
           <thead><tr><th>Ledger</th><th>Group</th><th className="num">Balance</th></tr></thead>
-          <tbody>{shown.slice(0, 500).map((l) => l.group === 'Primary' ? <tr key={l.guid}><td><b>{l.name}</b></td><td>{l.group}</td><td className="num">{balance(l.balance)}</td></tr>
+          <tbody>{ledgerPages.shown.map((l) => l.group === 'Primary' ? <tr key={l.guid}><td><b>{l.name}</b></td><td>{l.group}</td><td className="num">{balance(l.balance)}</td></tr>
             : <tr key={l.guid} className="pick" onClick={() => { location.hash = `statement/${l.guid}`; }}><td><button className="link"><b>{l.name}</b></button></td><td>{l.group}</td><td className="num">{balance(l.balance)}</td></tr>)}</tbody>
-        </table>
+        </table></div>
         {!data && !error && <p className="empty">Loading ledgers from Tally…</p>}
         {data && !shown.length && <p className="empty">No ledger matches your filter.</p>}
+        {ledgerPages.pager}
         {data && <p className="foot"><span>{count(shown.length, 'ledger')}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
       </div>
     </>
@@ -219,22 +226,24 @@ const TONES: Partial<Record<LogEntry['event'], string>> = { posted: 'good', refu
 
 export function Activity({ version, companies }: { version: string; companies: OpenCompany[] }) {
   const { data, error } = useData<LogEntry[]>('activity', version);
+  const pages = usePages(data ?? [], { what: 'approvals' });
   useKeys({ Escape: leave });
   return (
     <>
       {error && <p className="alert bad" role="alert">{error}</p>}
       <div className="sheet">
-        <table>
+        <div className="scroll" ref={pages.box}><table>
           <thead><tr><th>Time</th><th>User</th><th>Company</th><th>Action</th><th>Result</th></tr></thead>
-          <tbody>{(data ?? []).map((e, i) => (
+          <tbody>{pages.shown.map((e, i) => (
             <tr key={i}>
               <td className="nowrap">{new Date(e.time).toLocaleString('en-IN')}</td><td>{e.user}</td>
               <td>{companies.find((c) => c.guid === e.company)?.name ?? 'Company not open'}</td>
               <td>{e.action[0].toUpperCase() + e.action.slice(1)}</td><td><span className={`pill ${TONES[e.event] ?? 'plain'}`}>{RESULTS[e.event]}</span></td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
         {data && !data.length && <p className="empty">Approvals and their results will appear here.</p>}
+        {pages.pager}
       </div>
     </>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useKeys } from './keys.tsx';
+import { usePages } from './Pages.tsx';
 import { api, signOut, type AiSetup, type Edition } from './api.ts';
 
 const EDITIONS: [Edition, string, string][] = [
@@ -168,6 +169,7 @@ const shortDay = (ms: number) => new Date(ms).toLocaleDateString('en-IN', { day:
 /** The owner's list of accounts: invite someone, cancel an invite, remove a person. */
 function People() {
   const [list, setList] = useState<PeopleList | null>(null);
+  const people = usePages(list?.people ?? [], { size: 25, what: 'people' });
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -184,9 +186,9 @@ function People() {
       <p>Each person signs in with their own name and password, pairs their own computer, and so reaches their own Tally. Their AI key, settings and what the
         bank import learned are theirs alone. There is no open sign-up: people join only by an invite link from you.</p>
       {list && (
-        <div className="sheet"><table>
+        <div className="sheet"><div className="scroll" ref={people.box}><table>
           <thead><tr><th>Sign-in name</th><th>Joined</th><th>Last signed in</th><th><span className="sr">Remove</span></th></tr></thead>
-          <tbody>{list.people.map((p) => (
+          <tbody>{people.shown.map((p) => (
             <tr key={p.id}>
               <td><b>{p.name}</b>{p.owner && <small>Owner (you)</small>}</td>
               <td className="nowrap">{shortDay(p.created)}</td>
@@ -194,7 +196,7 @@ function People() {
               <td>{!p.owner && <button type="button" className="quiet" disabled={busy} onClick={() => setRemoving(p)}>Remove</button>}</td>
             </tr>
           ))}</tbody>
-        </table></div>
+        </table></div>{people.pager}</div>
       )}
       {list && list.invites.length > 0 && (
         <p className="hint">{list.invites.length === 1 ? 'One invite has' : `${list.invites.length} invites have`} not been used yet.{' '}

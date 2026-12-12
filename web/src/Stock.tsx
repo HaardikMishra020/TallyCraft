@@ -6,6 +6,7 @@ import { Approval, useFlow } from './Approval.tsx';
 import { money, useData, type DraftView, type Inventory as Stock, type OpenCompany, type StockMaster, type StockMessage, type StockType } from './api.ts';
 import { Key, useKeys } from './keys.tsx';
 import { count, matches, moveRows, ReadAt } from './Lists.tsx';
+import { usePages } from './Pages.tsx';
 import { Picker } from './Picker.tsx';
 import { Rosette } from './Rosette.tsx';
 
@@ -215,20 +216,29 @@ export function Inventory({ company, offline }: { company: OpenCompany; offline:
   const masters = (all: StockMaster[]) => all.filter((x) => matches(query, x.name, x.under));
   const inGroup = (name: string, key: 'under' | 'category') => data?.items.filter((i) => i[key] === name).length || '';
   const empty = (what: string, n: number) => data && !n && <p className="empty">{query ? `No ${what} matches your filter.` : `There are no ${what}s yet.`}</p>;
-  const plain = (all: StockMaster[], what: string, key: 'under' | 'category' | null) => {
-    const shown = masters(all);
+  const reset = `${company.guid}|${view}|${query}`;
+  const pages = {
+    groups: usePages(masters(data?.groups ?? []), { reset, what: 'stock groups' }),
+    categories: usePages(masters(data?.categories ?? []), { reset, what: 'categories' }),
+    godowns: usePages(masters(data?.godowns ?? []), { reset, what: 'godowns' }),
+  };
+  const plain = (view: 'groups' | 'categories' | 'godowns', what: string, key: 'under' | 'category' | null) => {
+    const { shown, box, pager } = pages[view];
+    const all = masters(data?.[view] ?? []);
     return (
       <>
-        <table>
+        <div className="scroll" ref={box}><table>
           <thead><tr><th>{what[0].toUpperCase() + what.slice(1)}</th><th>Under</th>{key && <th className="num">Items in it</th>}</tr></thead>
           <tbody>{shown.map((x) => <tr key={x.guid}><td><b>{x.name}</b></td><td>{x.under || 'Primary'}</td>{key && <td className="num">{inGroup(x.name, key)}</td>}</tr>)}</tbody>
-        </table>
-        {empty(what, shown.length)}
-        {data && <p className="foot"><span>{count(shown.length, what)}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
+        </table></div>
+        {empty(what, all.length)}{pager}
+        {data && <p className="foot"><span>{count(all.length, what)}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>}
       </>
     );
   };
   const units = (data?.units ?? []).filter((u) => matches(query, u.name, u.formalName));
+  const itemPages = usePages(items, { reset, what: 'items' });
+  const unitPages = usePages(units, { reset, what: 'units' });
   const stock = (s: { quantity: string; paise: number | null }) => (s.paise === null ? 'Not readable' : s.quantity || s.paise ? `${s.quantity}` : '');
   return (
     <>
@@ -245,26 +255,26 @@ export function Inventory({ company, offline }: { company: OpenCompany; offline:
         <div className="sheet" onKeyDown={moveRows}>
           {view === 'items' ? (
             <>
-              <table>
+              <div className="scroll" ref={itemPages.box}><table>
                 <thead><tr><th>Item</th><th>Stock group</th><th>Category</th><th className="num">In stock</th><th className="num">Value</th></tr></thead>
-                <tbody>{items.slice(0, 500).map((i) => (
+                <tbody>{itemPages.shown.map((i) => (
                   <tr key={i.guid}><td><b>{i.name}</b>{i.batches && <small> Kept in batches</small>}</td><td>{i.under || 'Primary'}</td><td>{i.category}</td>
                     <td className="num">{stock(i.closing) || <span className="soft">None</span>}</td><td className="num">{i.closing.paise ? money(i.closing.paise) : ''}</td></tr>
                 ))}</tbody>
-              </table>
-              {empty('item', items.length)}
+              </table></div>
+              {empty('item', items.length)}{itemPages.pager}
               <p className="foot"><span>{count(items.length, 'item')}{items.length > 0 && `, worth ${money(items.reduce((t, i) => t + (i.closing.paise ?? 0), 0))}`}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>
             </>
           ) : view === 'units' ? (
             <>
-              <table>
+              <div className="scroll" ref={unitPages.box}><table>
                 <thead><tr><th>Symbol</th><th>Full name</th><th className="num">Decimals</th><th className="num">Items in it</th></tr></thead>
-                <tbody>{units.map((u) => <tr key={u.guid}><td><b>{u.name}</b>{!u.simple && <small> Made of two units</small>}</td><td>{u.formalName}</td><td className="num">{u.decimals}</td><td className="num">{data.items.filter((i) => i.unit === u.name).length || ''}</td></tr>)}</tbody>
-              </table>
-              {empty('unit', units.length)}
+                <tbody>{unitPages.shown.map((u) => <tr key={u.guid}><td><b>{u.name}</b>{!u.simple && <small> Made of two units</small>}</td><td>{u.formalName}</td><td className="num">{u.decimals}</td><td className="num">{data.items.filter((i) => i.unit === u.name).length || ''}</td></tr>)}</tbody>
+              </table></div>
+              {empty('unit', units.length)}{unitPages.pager}
               <p className="foot"><span>{count(units.length, 'unit')}</span><ReadAt at={at} busy={busy} refresh={refresh} /></p>
             </>
-          ) : view === 'groups' ? plain(data.groups, 'stock group', 'under') : view === 'categories' ? plain(data.categories, 'category', 'category') : plain(data.godowns, 'godown', null)}
+          ) : view === 'groups' ? plain('groups', 'stock group', 'under') : view === 'categories' ? plain('categories', 'category', 'category') : plain('godowns', 'godown', null)}
         </div>
       )}
       <p className="hint">Stock by group, category and godown, worked out by Tally, is in <a href="#reports">Reports</a>.</p>

@@ -223,7 +223,7 @@ export function bankRoutes(d: Deps) {
     });
     const byId = new Map(all.map((x) => [x.id, x]));
     // An undo of an undo puts a decision back: shown as "Restored".
-    const recent = all.slice(-60).reverse().map((x) => ({ ...x, undone: undone.has(x.id), restores: x.source === 'undo' && byId.get(x.undoes!)?.source === 'undo' }));
+    const recent = all.slice(-1000).reverse().map((x) => ({ ...x, undone: undone.has(x.id), restores: x.source === 'undo' && byId.get(x.undoes!)?.source === 'undo' }));
     return { matches, recent, ways, trust: trustOf(all), counts: { posted: posted.length, history: kept.filter((x) => x.source === 'history').length }, rules: d.knowledge.rules(guid) };
   }
 

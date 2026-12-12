@@ -194,7 +194,7 @@ export function createApp(config: Config, o: Options) {
         return status.value;
       }
       if (a === 'entries' && b && !c) return { draft: posting.get(b) };
-      if (a === 'activity') return log.entries().slice(-200).reverse();
+      if (a === 'activity') return log.entries().slice(-2000).reverse();
       if (a === 'companies' && c === 'ledgers') return client.ledgers(b);
       if (a === 'companies' && c === 'setup') return client.setup(b);
       if (a === 'companies' && c === 'inventory') return client.inventory(b);
