@@ -4,10 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Answer } from '../../server/bank/ask.ts';
 import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } from '../../server/bank/layouts.ts';
-import { COLUMN_NAMES, findHeader, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
+import { COLUMN_NAMES, findHeader, findPeriod, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
 import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
 import { api, money, showDate, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
 import { usePages } from './Pages.tsx';
+
+/** "a, b and c". */
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 import { LedgerPicker } from './Picker.tsx';
 
 type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
@@ -99,6 +102,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
   const readAgain = (confirm = false) => api<Result>('bank/read', {
     companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2,
+    // Only the period the title rows give, never the rows themselves: they hold the account's details.
+    period: findPeriod(file!.rows.slice(0, file!.header)),
     ...(confirm ? { header: file!.rows[file!.header] ?? [], bank: bankCode, proposedBy } : {}),
   });
   async function readStatement() {
@@ -334,12 +339,20 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
         <>
           <div className="summary">
             <p><b>{result.lines.length}</b> lines from {file?.name}{result.lines.length > 0 && <> · {showDate(result.lines[0].date)} to {showDate(result.lines[result.lines.length - 1].date)}</>}
-              {result.reversed && ' · newest first in the file, shown oldest first'}{result.skipped > 0 && ` · ${result.skipped} rows that were not transactions left out`}</p>
+              {result.reversed && ' · newest first in the file, shown oldest first'}</p>
             {result.balance && (result.balance.brokenAt === null
               ? <p className="pill good">Balance checked: {money(result.balance.opening)} to {money(result.balance.closing)}</p>
               : <p className="pill bad">The balance does not add up at row {result.balance.brokenAt}</p>)}
+            {result.summary && <p className="pill good">Matches the statement's own summary: {listed(result.summary)}</p>}
             <button onClick={() => { setResult(null); setRows([]); }} disabled={working}>Change the columns</button>
           </div>
+          {result.skipped > 0 && (
+            <details className="left-out">
+              <summary>{result.skipped} {result.skipped === 1 ? 'row was' : 'rows were'} left out as not transactions. See which</summary>
+              <div className="scroll"><ul>{(result.leftOut ?? []).map((l) => <li key={l.row}><b>Row {l.row}</b> <span>{l.why}</span><q>{l.text}</q></li>)}</ul></div>
+              {result.skipped > (result.leftOut ?? []).length && <p>And {result.skipped - result.leftOut.length} more.</p>}
+            </details>
+          )}
           {result.problems.length > 0 && <ul className="alert bad" role="alert">{result.problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{result.problems.length > 10 && <li>And {result.problems.length - 10} more.</li>}<li>Nothing can be approved until the file reads cleanly: check the columns, or download the statement again.</li></ul>}
           {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near row {result.balance.brokenAt}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { createApp } from '../server/app.ts';
 import { job, masked, placeAnswer } from '../server/bank/ask.ts';
 import { rowsOf } from '../server/bank/file.ts';
-import { findHeader, guessColumns, readDate, readLines, readMoney, type Line } from '../server/bank/lines.ts';
+import { findHeader, findPeriod, guessColumns, readDate, readLines, readMoney, summaryFigures, type Line } from '../server/bank/lines.ts';
 import { entryBody, inNarration, ruleText, ruleWordsOf, suggest, type Facts } from '../server/bank/suggest.ts';
 import type { Reader } from '../server/assistant/reader.ts';
 import type { Ledger, Voucher } from '../server/tally/client.ts';
@@ -18,7 +18,7 @@ const SAMPLES = path.join(import.meta.dirname, 'bank-samples');
 const readSample = (name: string) => {
   const rows = rowsOf(new Uint8Array(fs.readFileSync(path.join(SAMPLES, name))));
   const h = findHeader(rows);
-  return readLines(rows.slice(h + 1), guessColumns(rows[h]), h + 2);
+  return readLines(rows.slice(h + 1), guessColumns(rows[h]), h + 2, findPeriod(rows.slice(0, h)));
 };
 
 test('the six bank layouts give the same 79 lines, and their balances add up', () => {
@@ -32,6 +32,10 @@ test('the six bank layouts give the same 79 lines, and their balances add up', (
   const plain = (r: (typeof all)[number]) => r.lines.map((l) => [l.date, l.paise, l.direction, l.narration]);
   for (const r of all.slice(1)) assert.deepEqual(plain(r), plain(all[0]));
   assert.equal(all[4].reversed, true, 'Kotak is newest first, and is turned round');
+  // HDFC and SBI print a summary after the lines; SBI also its period above them. Both agree with what was read.
+  assert.deepEqual(all[0].summary, ['41 debits', '38 credits', 'total debits', 'total credits', 'opening balance', 'closing balance']);
+  assert.deepEqual([all[1].summary?.length, all[1].period], [6, { from: '20261031', to: '20261202' }]);
+  assert.deepEqual(all[1].leftOut.map((l) => l.why), ["the start of the statement's summary", "part of the statement's summary", "part of the statement's summary", 'a note', 'a note']);
   assert.deepEqual(all[0].lines[3], { row: 11, date: '20261031', narration: 'IGST ON SMS CHARGES', reference: '', paise: 270, direction: 'out', balance: 28498230 });
 });
 
@@ -69,6 +73,94 @@ test('a missing line shows as a balance that does not add up, and a broken row s
   assert.deepEqual(broken.problems, ['Row 4: the date "31/13/2026" could not be read.']);
   assert.equal(broken.skipped, 1, 'the closing balance row is not a transaction');
   assert.match(readLines([['01/11/2026', 'E', '5.00', '6.00', '']], c, 2).problems[0], /not clear whether money came in or went out/);
+});
+
+// A made-up statement in the layout of one Indian bank's download: account details, the lines, a blank row, a summary whose
+// figures sit under the date and amount columns, then notes.
+const HEAD = ['Date', 'Details', 'Ref No/Cheque No', 'Debit', 'Credit', 'Balance'];
+const C = guessColumns(HEAD);
+const LINES = [['03/11/2026', 'UPI A', '', '48.00', '', '1,000.00'], ['06/11/2026', 'NEFT B', '', '', '500.00', '1,500.00'], ['07/11/2026', 'ATM C', '', '200.00', '', '1,300.00']];
+const SUMMARY = (dr = '2', cr = '1', debits = '248.00', credits = '500.00', closing = '1,300.00CR') => [
+  ['', '', '', '', '', ''], ['Statement Summary : 01-11-2026  To  30-11-2026', '', '', '', '', ''],
+  ['Brought Forward (₹)', 'Dr Count', 'Cr Count', 'Total Debits (₹)', 'Total Credits (₹)', 'Closing Balance (₹)'],
+  ['1,048.00CR', dr, cr, debits, credits, closing], ['', '', '', '', '', ''],
+  ['Please do not share your PIN or OTP with anyone.'], ['This is a computer generated statement.']];
+
+test('the rows after the lines are read by the shape of the file: a summary ends the transactions, notes are left out', () => {
+  const top = [['Name value', 'Some Bank'], ['Date of Statement  :  12-12-2026', ''], ['Interest Rate  :  2.50 % p.a.', ''], ['Account Open Date  :  18/11/2020', ''],
+    ['Statement From  :  01-11-2026  to  30-11-2026', '']];
+  const file = [...top, HEAD, ...LINES, ...SUMMARY()];
+  const h = findHeader(file);
+  const period = findPeriod(file.slice(0, h));
+  assert.deepEqual([h, period], [5, { from: '20261101', to: '20261130' }], 'the open date and the statement date are not the period');
+  const r = readLines(file.slice(h + 1), C, h + 2, period);
+  assert.deepEqual([r.lines.map((l) => l.narration), r.problems, r.skipped], [['UPI A', 'NEFT B', 'ATM C'], [], 5]);
+  assert.deepEqual(r.summary, ['2 debits', '1 credit', 'total debits', 'total credits', 'opening balance', 'closing balance']);
+  assert.deepEqual(r.leftOut.map((l) => [l.row, l.why]), [[11, "the start of the statement's summary"], [12, "part of the statement's summary"],
+    [13, "part of the statement's summary"], [15, 'a note'], [16, 'a note']], 'blank rows are not listed');
+  assert.equal(r.leftOut[2].text, '1,048.00CR · 2 · 1 · 248.00 · 500.00 · 1,300.00CR', 'the row that once stopped an import');
+  // The summary's period counts when the title rows give none.
+  assert.deepEqual(readLines([...LINES, ...SUMMARY()], C, 2).period, { from: '20261101', to: '20261130' });
+});
+
+test("what was read must agree with the statement's own summary and period", () => {
+  const read = (rows: string[][], period: { from: string; to: string } | null = null) => readLines(rows, C, 2, period);
+  assert.deepEqual(read([...LINES, ...SUMMARY('3')]).problems, ["The statement's summary counts 3 debits, but 2 were read. A line may be missing or left out: check the file."]);
+  assert.match(read([...LINES, ...SUMMARY('2', '1', '248.00', '600.00')]).problems[0], /total credits of ₹600\.00, but the lines read add up to ₹500\.00/);
+  assert.match(read([...LINES, ...SUMMARY('2', '1', '248.00', '500.00', '9,999.00CR')]).problems[0], /closing balance of ₹9,999\.00, but the lines read end at ₹1,300\.00/);
+  assert.equal(read([...LINES, ...SUMMARY('3')]).summary, null, 'nothing is shown as agreeing when one figure does not');
+  // A summary figure that cannot be read (here hidden) is simply not checked.
+  assert.deepEqual(read([...LINES, ...SUMMARY('2', '1', '248.00', '500.00', '1,3xx.00CR')]).summary?.includes('closing balance'), false);
+  assert.deepEqual(read(LINES, { from: '20261101', to: '20261105' }).problems,
+    ["Row 3: it is dated 06/11/2026, outside the statement's period 01/11/2026 to 05/11/2026.", "Row 4: it is dated 07/11/2026, outside the statement's period 01/11/2026 to 05/11/2026."]);
+});
+
+test('a dated row after the summary stops the import, unless the balance shows the transactions simply go on', () => {
+  const after = ['08/11/2026', 'LATE D', '', '100.00', '', '5,000.00'];
+  assert.deepEqual(readLines([...LINES, ...SUMMARY().slice(0, 4), after], C, 2).problems,
+    ["Row 9: it looks like a transaction, but it comes after the statement's summary at row 6. Check the file, or download it again."]);
+  // A table of headings mid-way whose next line carries the balance on: the transactions go on.
+  const goesOn = readLines([...LINES, ['Opening Balance', 'Total Debit', 'Total Credit'], ['08/11/2026', 'NEXT E', '', '100.00', '', '1,200.00']], C, 2);
+  assert.deepEqual([goesOn.lines.length, goesOn.problems], [4, []]);
+  // The column headings again (a new page) bring the transactions back, whatever came between.
+  const page = readLines([...LINES, ['Page 1 of 2'], ['Statement Summary'], HEAD, ['08/11/2026', 'NEXT E', '', '100.00', '', '1,200.00']], C, 2);
+  assert.deepEqual([page.lines.length, page.problems, page.leftOut.map((l) => l.why)], [4, [], ['a note', "the start of the statement's summary", 'the column headings again']]);
+  // A second heading row right under the first is not a summary: no line has been read yet.
+  assert.equal(readLines([['', 'Particulars', '', 'Amount (INR)', 'Amount (INR)', 'Amount (INR)'], ...LINES], C, 2).lines.length, 3);
+});
+
+test('summary rows, rates and notes are never transactions, even with a date or an amount, and real lines stay', () => {
+  const head = ['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'];
+  const c = guessColumns(head);
+  const real = ['01/11/2026', 'UPI-SHOP', '100.00', '', '900.00'];
+  const cases: [string, string[][], string[], number][] = [
+    ['figures under the date', [real, ['4,75,399.62CR', 'Brought forward', '12,000.00', '15,500.00', ''], ['(1,250.00)', 'B/F', '1,250.00', '', '']], ['UPI-SHOP'], 2],
+    ['a rate under the date', [real, ['12.50', 'Rate of interest', '', '3.00', ''], ['7.5%', 'Interest rate', '', '3.00', '']], ['UPI-SHOP'], 2],
+    ['a dated total', [real, ['30/11/2026', 'Total', '100.00', '', ''], ['30/11/2026', 'Grand Total', '100.00', '50.00', '']], ['UPI-SHOP'], 2],
+    ['a dated balance brought forward', [['01/11/2026', 'Balance B/F', '', '1000.00', '1000.00'], ['01/11/2026', 'Opening Balance', '', '', '1000.00'], real], ['UPI-SHOP'], 2],
+    ['words that only start like a summary', [['01/11/2026', 'BALANCE TRANSFER TO SAVINGS', '100.00', '', '900.00'], ['01/11/2026', 'TOTALENERGIES FUEL', '50.00', '', '850.00']], ['BALANCE TRANSFER TO SAVINGS', 'TOTALENERGIES FUEL'], 0],
+  ];
+  for (const [name, rows, kept, left] of cases) {
+    const r = readLines(rows, c, 2);
+    assert.deepEqual([r.lines.map((l) => l.narration), r.problems, r.skipped], [kept, [], left], name);
+  }
+  // Without a balance column a dated total would have become a payment.
+  assert.deepEqual(readLines([['01/11/2026', 'UPI-SHOP', '100.00', ''], ['30/11/2026', 'Total', '100.00', '']], guessColumns(head.slice(0, 4)), 2).lines.length, 1);
+  // A real date that does not exist is still a problem, and so is a lost Excel date: neither is a summary figure.
+  assert.deepEqual(readLines([['31/13/2026', 'C', '5.00', '', '1.00'], ['46500', 'D', '5.00', '', '1.00']], c, 2).problems,
+    ['Row 2: the date "31/13/2026" could not be read.', 'Row 3: the date "46500" could not be read.']);
+});
+
+test('a CSV in UTF-8 keeps ₹ and names in other scripts as written', () => {
+  const rows = rowsOf(new TextEncoder().encode('\uFEFFDate,Details,Debit,Credit,Balance\n01/12/2026,UPI-राम ट्रेडर्स,48.00,,"₹1,000.00"\n'));
+  assert.deepEqual(rows.slice(0, 2), [['Date', 'Details', 'Debit', 'Credit', 'Balance'], ['01/12/2026', 'UPI-राम ट्रेडर्स', '48.00', '', '₹1,000.00']]);
+});
+
+test('summary figures are found as headings over figures, as a label beside its figure, or as "label : figure"', () => {
+  assert.deepEqual(summaryFigures([['Opening Balance', 'Dr Count', 'Cr Count', 'Debits', 'Credits', 'Closing Bal'], ['250000', '48', '31', '100.50', '20', '1,000.00 Dr']]),
+    { opening: 25000000, outCount: 48, inCount: 31, outTotal: 10050, inTotal: 2000, closing: -100000 });
+  assert.deepEqual(summaryFigures([['Total Withdrawals', '', '1,234.00'], ['No. of Deposits', '7'], ['Closing Balance : 5,000.00 CR']]), { outTotal: 123400, inCount: 7, closing: 500000 });
+  assert.deepEqual(summaryFigures([['Please read the terms. Balance enquiries: call us.']]), {}, 'a note is not a figure');
 });
 
 const led = (name: string, kind: Ledger['kind'] = 'other', builtIn = ''): Ledger =>

@@ -523,6 +523,16 @@ dialog[open] { display: grid; gap: 14px; align-content: start; }
 .columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 14px; }
 .bank .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .bank .summary p:first-child { margin-right: auto; }
+.bank .left-out { margin: 0 0 14px; font-size: 14px; color: var(--soft); }
+.bank .left-out > summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.bank .left-out > summary:hover { color: var(--ink); }
+.bank .left-out .scroll { --scroll: 260px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.bank .left-out ul { list-style: none; margin: 0; padding: 4px 0; }
+.bank .left-out li { display: grid; grid-template-columns: 76px minmax(150px, 220px) 1fr; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.bank .left-out li:last-child { border-bottom: 0; }
+.bank .left-out li b { color: var(--ink); font-weight: 600; }
+.bank .left-out q { quotes: none; color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 900px) { .bank .left-out li { grid-template-columns: 1fr; gap: 2px; } }
 .bank ul.alert { display: grid; gap: 4px; padding-left: 36px; }
 .bank .segments { flex-wrap: wrap; }
 .bank .segments small { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .8; }

@@ -11,7 +11,14 @@ export function rowsOf(bytes: Uint8Array): string[][] {
   if (bytes.length > MAX_BYTES) throw new Error('This file is over 10 MB. Download a shorter period.');
   let book;
   // raw: text files are not interpreted, so 05/12/2026 stays as written and is read day first later.
-  try { book = read(bytes, { type: 'array', raw: true, cellNF: true, dense: false }); } catch (e) {
+  // A text file (CSV, or text saved as .xls) in UTF-8 is read as UTF-8, so ₹ and names in Hindi or other scripts stay as written.
+  // Excel's own files (zip or OLE) carry their encoding, and plain ASCII reads the same either way.
+  const binary = (bytes[0] === 0x50 && bytes[1] === 0x4b) || (bytes[0] === 0xd0 && bytes[1] === 0xcf);
+  let text: string | null = null;
+  if (!binary && bytes.some((b) => b > 0x7f)) {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); } catch { text = null; } // not UTF-8: left to the reader
+  }
+  try { book = text !== null ? read(text, { type: 'string', raw: true, cellNF: true, dense: false }) : read(bytes, { type: 'array', raw: true, cellNF: true, dense: false }); } catch (e) {
     throw new Error(/password|encrypt/i.test(String((e as Error)?.message)) ? 'This file is protected by a password. Open it, save a copy without the password, and choose that.' : 'This file could not be read. Download the statement as Excel or CSV.');
   }
   const sheets = book.SheetNames.map((n) => sheetRows(book.Sheets[n]));

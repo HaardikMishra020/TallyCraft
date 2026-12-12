@@ -68,6 +68,9 @@ const lines = rows.map(([d, m, narration, ref, amount]) => {
   balance = Math.round((balance + amount) * 100) / 100;
   return { d, m, narration, ref, out: amount < 0 ? -amount : 0, in: amount > 0 ? amount : 0, balance };
 });
+// The figures a statement's own summary prints, so the import can check what it read against them.
+const outs = lines.filter((l) => l.out), ins = lines.filter((l) => l.in);
+const total = (ls: typeof lines, k: 'out' | 'in') => Math.round(ls.reduce((s, l) => s + l[k], 0) * 100) / 100;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const p2 = (n: number) => String(n).padStart(2, '0');
 const money = (n: number) => (n ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
@@ -78,16 +81,22 @@ const csv = (table: (string | number)[][]) => table.map((r) => r.map((c) => (/["
   const t: (string | number)[][] = [['HDFC BANK Ltd.'], ['TALLY CRAFT DEMO'], ['Statement of accounts'], ['Account No :50100000000001'], [],
     ['Date', 'Narration', 'Chq./Ref.No.', 'Value Dt', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance'], ['********', '********', '********', '********', '********', '********', '********'],
     ...lines.map((l) => [`${p2(l.d)}/${p2(l.m)}/26`, l.narration, l.ref, `${p2(l.d)}/${p2(l.m)}/26`, l.out || '', l.in || '', l.balance]),
-    [], ['STATEMENT SUMMARY :-'], ['Opening Balance', 'Dr Count', 'Cr Count', 'Debits', 'Credits', 'Closing Bal'], [250000, 0, 0, 0, 0, balance]];
+    [], ['STATEMENT SUMMARY :-'], ['Opening Balance', 'Dr Count', 'Cr Count', 'Debits', 'Credits', 'Closing Bal'], [250000, outs.length, ins.length, total(outs, 'out'), total(ins, 'in'), balance]];
   const book = utils.book_new();
   utils.book_append_sheet(book, utils.aoa_to_sheet(t), 'Sheet1');
   fs.writeFileSync(path.join(out, 'hdfc.xls'), write(book, { type: 'buffer', bookType: 'biff8' }));
 }
-// SBI style: a text file with tabs saved as .xls, dates like "1 Nov 2026", amounts with commas.
+// SBI style: a text file with tabs saved as .xls, dates like "1 Nov 2026", amounts with commas. After the lines, a summary
+// whose figures sit under the date and amount columns, then notes: the layout that once stopped an import.
 {
-  const t = [['Account Name', ':', 'TALLY CRAFT DEMO'], ['Account Number', ':', '_00000000001'], [],
+  const t = [['Account Name', ':', 'TALLY CRAFT DEMO'], ['Account Number', ':', '_00000000001'], ['Interest Rate  :  2.50 % p.a.'],
+    ['Statement From  :  31-10-2026  to  02-12-2026'], [],
     ['Txn Date', 'Value Date', 'Description', 'Ref No./Cheque No.', 'Debit', 'Credit', 'Balance'],
     ...lines.map((l) => [`${l.d} ${MON[l.m - 1]} 2026`, `${l.d} ${MON[l.m - 1]} 2026`, l.narration, l.ref, money(l.out), money(l.in), money(l.balance)]),
+    [], ['Statement Summary : 31-10-2026  To  02-12-2026'],
+    ['Brought Forward (₹)', 'Dr Count', 'Cr Count', 'Total Debits (₹)', 'Total Credits (₹)', 'Closing Balance (₹)'],
+    [`${money(250000)}CR`, outs.length, ins.length, money(total(outs, 'out')), money(total(ins, 'in')), `${money(balance)}CR`], [],
+    ['Please do not share your card number, PIN or OTP with anyone. The bank never asks for them.'],
     ['**This is a computer generated statement**']];
   fs.writeFileSync(path.join(out, 'sbi.xls'), t.map((r) => r.join('\t')).join('\n') + '\n');
 }
