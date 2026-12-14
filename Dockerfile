@@ -18,6 +18,9 @@ RUN curl -fsSL -o /tmp/ollama.tar.zst "https://github.com/ollama/ollama/releases
  && test -x /ollama/bin/ollama && test -d /ollama/lib/ollama
 
 FROM node:26-slim
+# The system's certificate list, from the stage above. Node has its own copy, but Ollama uses the system's to check the model
+# registry's HTTPS certificate: without it, downloading the model fails with "certificate signed by unknown authority".
+COPY --from=ollama /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Ollama finds its libraries in ../lib/ollama beside the program.
 COPY --from=ollama /ollama/bin/ollama /usr/local/bin/ollama
 COPY --from=ollama /ollama/lib/ollama /usr/local/lib/ollama

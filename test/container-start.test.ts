@@ -132,3 +132,13 @@ test('a failing download says so with the end of its output, and the app still s
   assert.doesNotMatch(states[3], /\x1b/, 'no terminal codes');
   assert.equal(states.length, 4, 'not "ready"');
 });
+
+test('the image the app runs in has the system certificate list, which Ollama needs to download the model', () => {
+  const file = fs.readFileSync(path.resolve(import.meta.dirname, '../Dockerfile'), 'utf8');
+  const stages = file.split(/^FROM /m);
+  const final = stages.at(-1)!;
+  assert.match(final, /^node:26-slim/, 'the last stage is the one that runs');
+  assert.match(final, /^COPY --from=ollama \/etc\/ssl\/certs\/ca-certificates\.crt \/etc\/ssl\/certs\/ca-certificates\.crt$/m);
+  const build = stages.find((s) => /^\S+ AS ollama$/m.test(s.split('\n')[0]))!;
+  assert.match(build, /apt-get install[^\n]*\bca-certificates\b/, 'the build stage installs the list it copies');
+});
