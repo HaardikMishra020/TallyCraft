@@ -21,7 +21,7 @@ export const isMaster = (m: Message): m is MasterMessage => m.type === 'Ledger' 
 export const isStock = (m: Message): m is StockMessage => (STOCK_TYPES as readonly string[]).includes(m.type);
 export type EntryDraft = DraftView<EntryMessage>;
 export type OpenCompany = Company;
-export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; saved: boolean; /** Server mode: the key in use comes from this server setting. */ fromSetting?: string }[] };
+export type AiSetup = { provider: ProviderId | null; keysOnServer?: boolean; providers: { id: ProviderId; name: string; about: string; keyPage: string; /** false for the local model, which runs on the server. */ needsKey: boolean; saved: boolean; /** Server mode: the key in use comes from this server setting. */ fromSetting?: string }[] };
 export type Status = {
   tally: 'ready' | 'blocked' | 'closed' | 'offline' | 'error' | 'app'; problem: string; edition: Edition; assistant: AiSetup;
   /** Server mode: the connector on the user's computer. */
@@ -38,6 +38,9 @@ export async function signOut() {
   await fetch('/auth/sign-out', { method: 'POST', headers: { 'x-app-token': token } }).catch(() => {});
   location.reload();
 }
+
+/** A provider that can be used now: its key is saved, or it needs none (the local model). */
+export const usable = (p: AiSetup['providers'][number]) => p.saved || !p.needsKey;
 
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;

@@ -91,8 +91,29 @@ export function bankRoutes(d: Deps) {
     const { ledgers, bank } = await bankLedger(guid, body?.bankGuid); // first, so nothing is sent to the AI when Tally cannot be read
     const { reader, key } = await d.ai(body?.provider);
     const narrations = lines.map((l: any) => String(l.narration));
-    const raw = await reader.ask(key, job(narrations));
+    const raw = await askInGroups(reader, key, narrations);
     return placeAnswer(raw, narrations, lines.map((l: any) => l.direction), ledgers, bank.guid);
+  }
+
+  /**
+   * All narrations in one question, or for a model with a small context (`reader.batch`), a few at a time, each group numbered from 1
+   * and its answers moved back to their place. A group that fails leaves only its own lines for the person; if every group fails, the
+   * person is told why.
+   */
+  async function askInGroups(reader: Reader, key: string, narrations: string[]): Promise<{ lines: unknown[] }> {
+    const size = reader.batch;
+    if (!size) return reader.ask(key, job(narrations)) as Promise<{ lines: unknown[] }>;
+    const lines: unknown[] = [];
+    let failed: unknown = null, answered = 0;
+    for (let from = 0; from < narrations.length; from += size) {
+      try {
+        const raw: any = await reader.ask(key, { ...job(narrations.slice(from, from + size)), maxTokens: 512 });
+        for (const x of Array.isArray(raw?.lines) ? raw.lines : []) if (Number.isInteger(x?.n) && x.n >= 1 && x.n <= size) lines.push({ ...x, n: x.n + from });
+        answered++;
+      } catch (e) { failed ??= e; }
+    }
+    if (!answered) throw failed;
+    return { lines };
   }
 
   async function saveRule(body: any) {

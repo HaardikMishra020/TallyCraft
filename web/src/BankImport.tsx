@@ -6,8 +6,9 @@ import type { Answer } from '../../server/bank/ask.ts';
 import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } from '../../server/bank/layouts.ts';
 import { COLUMN_NAMES, findHeader, findPeriod, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
 import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
-import { api, money, showDate, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
+import { api, money, showDate, usable, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
 import { usePages } from './Pages.tsx';
+import { SlowWait } from './Slow.tsx';
 
 /** "a, b and c". */
 const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -44,6 +45,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const [rows, setRows] = useState<Row[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [busy, setBusy] = useState('');
+  /** The local model is being asked: it can take minutes. */
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<Row[] | null>(null);
   const [rules, setRules] = useState<Rule[]>([]);
@@ -80,7 +83,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       setLearnedSome(true);
       setLearnNote(r.learned ? `Learned from ${r.learned} of ${r.vouchers} past entries of ${bank.name}. See What it learned.` : `No past entries of ${bank.name} had words to learn from.`);
       if (result && file) { const fresh = await readAgain(); setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
   async function choose(f: File) {
@@ -98,7 +101,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       setColumns(match?.layout.columns ?? guessColumns(all[at] ?? []));
       setShowColumns(!match || !layouts.mine.includes(match.layout));
       if (header < 0) setError('The column headings were not found. Choose the heading row and the columns below.');
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
   /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
@@ -118,7 +121,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       setResult(r);
       setRows(r.lines.map(rowOf));
       setFilter('all');
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
   const set = (row: number, f: (r: Row) => Row) => setRows((all) => all.map((r) => (r.row === row ? f(r) : r)));
@@ -137,7 +140,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   /** Suggested from names or keywords, not yet ticked: the person may tick them all at once after reading them. */
   const untickedReady = rows.filter((r) => !r.done && !r.pick && r.state === 'ready' && r.counterGuid && r.how !== 'ai' && r.how !== 'shared');
   const blocked = result && (result.problems.length > 0 || result.balance?.brokenAt != null);
-  const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
+  const provider = ai.providers.find((p) => p.id === ai.provider && usable(p));
   const working = !!busy || rows.some((r) => r.done === 'checking' || r.done === 'posting');
 
   // Leaving the page after posting from a statement puts it away, so the page is ready for the next file on return. A statement with lines
@@ -154,7 +157,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   async function askAi() {
     if (!bank || !provider) return;
     const ask = unclear.slice(0, 100);
-    setBusy(`Asking ${provider.name} about ${ask.length} narration${ask.length === 1 ? '' : 's'}…`); setError(''); setAiNote('');
+    setBusy(`Asking ${provider.name} about ${ask.length} narration${ask.length === 1 ? '' : 's'}…`); setAsking(!provider.needsKey); setError(''); setAiNote('');
     try {
       const answers = await api<Answer[]>('bank/ask', { companyGuid: company.guid, bankGuid: bank.guid, provider: provider.id, lines: ask.map((r) => ({ narration: r.narration, direction: r.direction })) });
       const placed = answers.filter((a) => a?.counterGuid).length;
@@ -166,7 +169,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
         return { ...next, how: 'ai', note: a.note, changed: false, pick: false }; // ticked only by the person, after checking
       }));
       setAiNote(`${provider.name} suggested a ledger for ${placed} of ${ask.length}. They are marked “AI: check” and not ticked: check each one, then tick it.`);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
   async function saveRule() {
@@ -263,12 +266,12 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   };
   async function askColumns() {
     if (!provider || !file) return;
-    setBusy(`Asking ${provider.name} which column is which…`); setError(''); setColumnsNote('');
+    setBusy(`Asking ${provider.name} which column is which…`); setAsking(!provider.needsKey); setError(''); setColumnsNote('');
     try {
       const c = await api<Columns>('bank/columns', { provider: provider.id, header: file.rows[file.header] ?? [] });
       setColumns(c); setProposedBy('ai'); setShowColumns(true);
       setColumnsNote(`${provider.name} proposed these from the headings alone.${enough(c) ? '' : ' It could not tell some of them: choose those yourself.'} Check each column against the rows below, then read the statement.`);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
   const totals = (list: Row[]) => list.reduce((t, r) => (r.direction === 'in' ? { ...t, in: t.in + r.paise } : { ...t, out: t.out + r.paise }), { in: 0, out: 0 });
@@ -294,6 +297,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       {!result && learnNote && <p className="alert plain" role="status">{learnNote}</p>}
       {!file && doneNote && <p className="alert good" role="status">{doneNote}</p>}
       {busy && <p className="alert plain" role="status">{busy}</p>}
+      {busy && asking && <SlowWait />}
       {error && <p className="alert bad" role="alert">{error}</p>}
 
       {file && !result && (

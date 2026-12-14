@@ -72,7 +72,8 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
-| An AI provider | Write a `Reader`, then list it in `server/assistant/providers.ts` |
+| An AI provider | Write a `Reader`, then list it in `server/assistant/providers.ts` (`needsKey: false` for one with no key, `batch` for a small context) |
+| The local model | `server/assistant/ollama.ts` (one at a time, waits for a quiet server), `tools/container-start.sh`, the Ollama stage of the `Dockerfile`, `test/local-ai.test.ts` with `test/fake-ollama.ts` |
 | What the AI is asked, and how its answer fills a form | `SCHEMA` and `SYSTEM` in `server/assistant/reader.ts`, `server/assistant/forms.ts`, `web/src/Tasks.tsx` |
 
 Amounts are whole paise everywhere. As in Tally, a debit is negative and a credit is positive. Dates are `YYYYMMDD`.
@@ -81,7 +82,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 251 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 259 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -101,6 +102,7 @@ Tally (only Education mode was used); books with thousands of vouchers; vouchers
 - **An edit replaces all lines.** Anything the form cannot show would be lost, so such vouchers are refused. Do not loosen this.
 - **Education mode reads most dates as blank**, even in filters.
 - **A voucher this app made is found by Tally only by the app's own ID**, which Tally never reports (R30). The approval log keeps it. Do not delete `data/approvals.jsonl`.
+- **The local model is slow and shares the server.** Keep it one at a time, one thread, `keep_alive: 0` and behind the quiet-server wait. Its address comes only from the server setting, on this machine; never from the browser or Settings.
 - **AI answers vary.** Groq once left out the old amount of an edit and once copied the amount into the voucher number. `forms.ts` handles both; try new wording with real answers, not only canned ones.
 - **The tab keeps drafts across updates.** After adding a field to `DraftView`, give it a default in `whole()` in `web/src/work.ts`. Forgetting this once left a page blank.
 
@@ -125,6 +127,10 @@ Statement layouts are remembered per person once a file reads cleanly, the bank 
 headings alone. Phase 4: accounts on the server; the owner invites people, and each has their own connector, Tally, settings, key and knowledge.
 Phase 5: layouts and payee words 3 people agree on are suggested to everyone on the site (never ticked); the owner sees and can remove them.
 Not yet tried on the real Tally, a real bank's file or the live site. Shared narration patterns were left out until real files show the need.
+
+**Local model (Ollama, Qwen 2.5 3B), code done, not yet run with a real Ollama:** `server/assistant/ollama.ts`, tested on a pretend Ollama
+(`test/local-ai.test.ts`). Off unless `TALLY_CRAFT_LOCAL_AI=1` (README, "The local model"). Not yet tried: building the image (the Ollama
+download and its checksum), a real answer through the app, and the Hindi miss measured on the server ("Sharma ji ko 5000 cash diye" came back as an edit).
 
 **Possible next:** creating a company from the app. The request works but Tally then waits for Ctrl+A on its own screen (R25).
 

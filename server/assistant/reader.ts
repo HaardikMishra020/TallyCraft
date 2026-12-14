@@ -7,6 +7,8 @@ export type Reader = {
   read(key: string, words: string, today: string): Promise<unknown>;
   /** Any other question with an exact answer format, such as reading bank narrations (server/bank/ask.ts). */
   ask(key: string, job: Job): Promise<unknown>;
+  /** Bank narrations are sent this many at a time (server/bank/routes.ts), for a model with a small context. Unset: all at once. */
+  batch?: number;
 };
 export type Job = { name: string; system: string; schema: object; content: string; maxTokens: number };
 export class AiProblem extends Error {}

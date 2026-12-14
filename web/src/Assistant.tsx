@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, figure, money, showDate, toPaise, useData, type AiSetup, type DraftView, type Edition, type EntryType, type Field, type Ledger, type OpenCompany, type Setup, type Task, type Voucher } from './api.ts';
+import { api, figure, usable, money, showDate, toPaise, useData, type AiSetup, type DraftView, type Edition, type EntryType, type Field, type Ledger, type OpenCompany, type Setup, type Task, type Voucher } from './api.ts';
 import { Entry, WORDS } from './Entry.tsx';
 import { Key, useKeys } from './keys.tsx';
 import { Rosette } from './Rosette.tsx';
+import { SlowWait } from './Slow.tsx';
 import { taskGaps, taskLabel, taskLine, TaskForm } from './Tasks.tsx';
 import { cardDraft, finished, gaps, isEntryCard, sameForm, toCard, today, type Card, type FormCard, type Work } from './work.ts';
 
@@ -26,7 +27,7 @@ export function Assistant({ company, edition, offline, ai, visible, ledgers, led
   const [removed, setRemoved] = useState<{ card: Card; at: number } | null>(null);
   const stop = useRef<AbortController | null>(null);
   const ask = useRef<HTMLTextAreaElement>(null);
-  const provider = ai.providers.find((p) => p.id === ai.provider && p.saved);
+  const provider = ai.providers.find((p) => p.id === ai.provider && usable(p));
 
   const set = (change: Partial<Work>) => update((w) => ({ ...w, ...change }));
   const change = (key: string, f: (c: Card) => Card) => update((w) => ({ ...w, cards: w.cards.map((c) => (c.key === key ? f(c) : c)) }));
@@ -148,6 +149,7 @@ export function Assistant({ company, edition, offline, ai, visible, ledgers, led
       <p className="sr" role="status">{said}</p>
       {error && <p className="alert bad" role="alert">{error}</p>}
       {busy && <div className="note wait Receipt"><Rosette /><p>Reading your words…</p></div>}
+      {busy && provider && !provider.needsKey && <SlowWait />}
       {removed && <p className="alert plain" role="status"><span>Removed: {describe(removed.card)}.</span> <button onClick={restore}>Undo</button></p>}
       {!busy && !card && declined.map((d) => (
         <p className="alert plain" key={d.key}><span><b>Not prepared{d.quote && <>: “{d.quote}”</>}</b> {d.reason}</span>

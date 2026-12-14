@@ -23,8 +23,9 @@ turned out wrong, some of which froze Tally.
   hidden, and a statement's heading row.
 - Never trust an AI answer. `server/assistant/drafts.ts` (receipts and payments) and `forms.ts` (everything else) keep a value only if the user
   wrote it, and match ledgers, items, groups, bills and saved vouchers locally. When unsure, leave the field empty and say why. Only the connectors in
-  `server/assistant/` (`claude.ts`, `groq.ts`) call an AI.
-- Users bring their own AI key. Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
+  `server/assistant/` (`claude.ts`, `groq.ts`, `ollama.ts`) call an AI. The local one (`ollama.ts`) keeps everything on the server: its address comes
+  only from the server setting `TALLY_CRAFT_OLLAMA_URL` and must be this machine. It takes one request at a time for the whole site and waits for a quiet server.
+- Users bring their own AI key (the local model needs none). Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
   To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.
 - Bank import (`server/bank/`) only reads Tally and suggests. Each line the person approves goes through `/api/entries` like a typed entry, one at a time,
   stopping at the first that is not confirmed. Never post a line the person did not tick, never split a line into a guessed tax, and keep the statement in memory only.

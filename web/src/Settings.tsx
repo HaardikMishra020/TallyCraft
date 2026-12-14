@@ -60,16 +60,19 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
   return (
     <form className="settings" onSubmit={(e: FormEvent) => { e.preventDefault(); if (chosen) void send('assistant/key', { provider: chosen.id, key }); }}>
       <h2 id="ai">AI assistant</h2>
-      <p>Use your own key from one of these providers. When you press Prepare, the words you typed and today’s date go to the one you choose. Your ledgers, bills and balances do not.</p>
+      {chosen && !chosen.needsKey
+        ? <p>When you press Prepare, the words you typed and today’s date stay on this server: the {chosen.name.toLowerCase()} reads them here. Your ledgers, bills and balances are not given to it.</p>
+        : <p>Use your own key from one of these providers. When you press Prepare, the words you typed and today’s date go to the one you choose. Your ledgers, bills and balances do not.</p>}
       <div className="choices" role="radiogroup" aria-labelledby="ai">
         {ai.providers.map((p) => (
           <label key={p.id} className="choice">
             <input type="radio" name="provider" checked={p.id === ai.provider} disabled={disabled || busy} onChange={() => { setReplacing(false); void send('settings', { provider: p.id }); }} />
-            <span>{p.name}<small>{p.about}{p.saved && '. Key saved'}</small></span>
+            <span>{p.name}<small>{p.about}{p.needsKey && p.saved && '. Key saved'}</small></span>
           </label>
         ))}
       </div>
-      {chosen?.saved && !replacing && (<>
+      {chosen && !chosen.needsKey && <LocalState id={chosen.id} name={chosen.name} />}
+      {chosen?.needsKey && chosen.saved && !replacing && (<>
         <div className="row"><span>Your {chosen.name} key is saved.</span>
           <button type="button" disabled={disabled || busy} onClick={() => { setError(''); setReplacing(true); }}>Replace key</button>
           {!chosen.fromSetting && <button type="button" disabled={disabled || busy} onClick={() => void send('assistant/key', { provider: chosen.id, key: null })}>Remove key</button>}
@@ -77,7 +80,7 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
         {chosen.fromSetting && <p className="hint">This key is set in the server&rsquo;s settings (<code>{chosen.fromSetting}</code>). A key saved here replaces it.
           To remove it completely, remove that setting on the server.</p>}
       </>)}
-      {chosen && (!chosen.saved || replacing) && (
+      {chosen?.needsKey && (!chosen.saved || replacing) && (
         <div className="field">
           <label htmlFor="ai-key">{replacing ? `New ${chosen.name} API key` : `${chosen.name} API key`}</label>
           <div className="inline">
@@ -91,6 +94,25 @@ function Ai({ ai, disabled, onSaved }: { ai: AiSetup; disabled: boolean; onSaved
       {error && <p className="alert bad" role="alert">{error}</p>}
     </form>
   );
+}
+
+const LOCAL_STATE = {
+  ready: ['good', 'Ready.'], downloading: ['warn', 'Downloading the model… This can take a while the first time. Try again later.'], offline: ['bad', 'Not answering. It may be starting, or turned off on this server.'],
+} as const;
+/** A provider without a key: whether it can answer now, looked at again every minute while Settings is open. */
+function LocalState({ id, name }: { id: string; name: string }) {
+  const [state, setState] = useState<keyof typeof LOCAL_STATE | null>(null);
+  useEffect(() => {
+    let on = true;
+    const look = () => api<{ state: keyof typeof LOCAL_STATE }>(`assistant/state/${id}`).then((r) => { if (on) setState(r.state); }, () => { if (on) setState('offline'); });
+    void look();
+    const t = setInterval(look, 60_000);
+    return () => { on = false; clearInterval(t); };
+  }, [id]);
+  return (<>
+    <p className={state ? `alert ${LOCAL_STATE[state][0]}` : 'alert'} role="status">{name}: {state ? LOCAL_STATE[state][1] : 'looking…'}</p>
+    <p className="hint">It needs no key. It shares this server with other work, so it answers one request at a time and waits while the server is busy: an answer takes a few minutes. Keep this tab open while it answers.</p>
+  </>);
 }
 
 /** Server mode: the computer where Tally runs connects through Tally Craft Connector. */

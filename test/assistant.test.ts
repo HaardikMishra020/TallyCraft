@@ -288,7 +288,7 @@ async function online<T>(reply: () => Response, job: () => Promise<T>) {
 }
 const json = (body: unknown, code = 200, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json', ...headers } });
 const groqSays = (content: unknown, finish_reason = 'stop') => () => json({ choices: [{ finish_reason, message: { role: 'assistant', content } }] });
-const readGroq = () => PROVIDERS.groq.reader.read(GROQ, 'Paid Sharma 500', '2026-12-10');
+const readGroq = () => PROVIDERS.groq!.reader.read(GROQ, 'Paid Sharma 500', '2026-12-10');
 
 test('Groq is asked for an exact format, at its own address only', async () => {
   process.env.GROQ_BASE_URL = 'https://example.test';
@@ -300,10 +300,10 @@ test('Groq is asked for an exact format, at its own address only', async () => {
     assert.equal(sent[0].headers.get('authorization'), `Bearer ${GROQ}`);
     assert.equal(sent[0].body.response_format.json_schema.strict, true);
     assert.match(sent[0].body.messages[1].content, /Thursday, 2026-12-10[^]*Paid Sharma 500/);
-    const check = await online(() => json({ data: [{ id: 'openai/gpt-oss-120b' }] }), () => PROVIDERS.groq.reader.check(GROQ));
+    const check = await online(() => json({ data: [{ id: 'openai/gpt-oss-120b' }] }), () => PROVIDERS.groq!.reader.check(GROQ));
     assert.equal(check.result, undefined);
     assert.deepEqual(check.sent.map((s) => s.url), ['https://api.groq.com/openai/v1/models']);
-    assert.match((await online(() => json({ data: [{ id: 'other' }] }), () => PROVIDERS.groq.reader.check(GROQ))).result.message, /not allowed/);
+    assert.match((await online(() => json({ data: [{ id: 'other' }] }), () => PROVIDERS.groq!.reader.check(GROQ))).result.message, /not allowed/);
   } finally { delete process.env.GROQ_BASE_URL; }
 });
 

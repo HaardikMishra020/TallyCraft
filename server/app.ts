@@ -9,7 +9,7 @@ import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
 import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
 import type { Config, Secrets } from './config.ts';
 import { INVITE_DAYS, joinPage, nameOf, SignIn, setupPage, signInPage } from './signin.ts';
-import { isProvider, keyProblem, PROVIDERS, type ProviderId } from './assistant/providers.ts';
+import { isProviderIn, keyProblem, PROVIDERS, type ProviderId, type Providers } from './assistant/providers.ts';
 import { AiProblem, type Reader } from './assistant/reader.ts';
 import { copyOf, openVoucher, targetOf } from './changes.ts';
 import { ApprovalLog } from './log.ts';
@@ -34,7 +34,9 @@ const REPORT_NAMES: Record<string, ReportName> = Object.assign(Object.create(nul
 
 export type { Config };
 type Options = {
-  webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Record<ProviderId, Reader>;
+  webDir: string; logFile: string; settingsFile: string; keyDir: string; tallyTimeoutMs?: number; readers?: Partial<Record<ProviderId, Reader>>;
+  /** The AI providers offered. Default: from the server settings (providers.ts). */
+  providers?: Providers;
   /** Server mode only: the password hash made by `npm run set-password`. */
   signInFile?: string; now?: () => number;
   /** Server mode only: the password hash and AI keys from hidden settings. */
@@ -49,8 +51,12 @@ export function createApp(config: Config, o: Options) {
   const token = randomBytes(32).toString('hex');
   const onServer = config.mode === 'server';
   const relayed = (config.tally ?? (config.mode === 'server' ? 'connector' : 'direct')) === 'connector' || process.env.TALLY_CRAFT_VIA_CONNECTOR === '1';
-  const ids = Object.keys(PROVIDERS) as ProviderId[];
-  const reader = (id: ProviderId) => o.readers?.[id] ?? PROVIDERS[id].reader;
+  const list = o.providers ?? PROVIDERS;
+  const ids = Object.keys(list) as ProviderId[];
+  const isProvider = (x: unknown): x is ProviderId => isProviderIn(list, x);
+  const reader = (id: ProviderId) => o.readers?.[id] ?? list[id]!.reader;
+  /** The local model needs no key: it runs on this server. */
+  const needsKey = (id: ProviderId) => list[id]!.needsKey;
   const dataDir = path.dirname(o.settingsFile);
   const knowledge = new Knowledge(path.join(dataDir, 'tally-craft.db'), { now: o.now, keepBackups: onServer ? 14 : 3, rulesFile: path.join(dataDir, 'bank-rules.json') });
   knowledge.backupIfDue();
@@ -81,7 +87,7 @@ export function createApp(config: Config, o: Options) {
   const relay = relayed ? new Relay(path.join(place.keyDir, 'connector-pairing'), o.tallyTimeoutMs, o.now) : null;
   const client = new TallyClient(relay ?? new Transport(config.tallyPort, o.tallyTimeoutMs));
   const log = new ApprovalLog(place.logFile);
-  const saved = readSettings(place.settingsFile);
+  const saved = readSettings(place.settingsFile, isProvider);
   const settings: Settings = { edition: saved.edition };
   let provider = saved.provider;
   const saveSettings = (edition: Edition, chosen: ProviderId | null) => {
@@ -93,9 +99,18 @@ export function createApp(config: Config, o: Options) {
   };
   const posting = new Posting(client, log, settings);
 
-  const keys = Object.fromEntries(ids.map((id) => [id, onServer ? new ServerKeyFile(path.join(place.keyDir, `server-key-${id}`), place.secretKeys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(place.keyDir, `ai-key-${id}`))])) as Record<ProviderId, KeyStore | ServerKeyFile>;
-  const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => ({ id, name: PROVIDERS[id].name, about: PROVIDERS[id].about, keyPage: PROVIDERS[id].keyPage, saved: keys[id].saved,
-    ...(keys[id] instanceof ServerKeyFile && keys[id].fromSetting ? { fromSetting: keys[id].setting } : {}) })) });
+  const keys = Object.fromEntries(ids.filter(needsKey).map((id) => [id, onServer ? new ServerKeyFile(path.join(place.keyDir, `server-key-${id}`), place.secretKeys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(place.keyDir, `ai-key-${id}`))])) as Partial<Record<ProviderId, KeyStore | ServerKeyFile>>;
+  const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => {
+    const k = keys[id];
+    return { id, name: list[id]!.name, about: list[id]!.about, keyPage: list[id]!.keyPage, needsKey: needsKey(id), saved: k?.saved ?? false,
+      ...(k instanceof ServerKeyFile && k.fromSetting ? { fromSetting: k.setting } : {}) };
+  }) });
+  /** The chosen provider's key, '' for one that needs none. Refused when it needs one that is not saved. */
+  const keyFor = async (chosen: ProviderId | null) => {
+    const key = chosen ? (needsKey(chosen) ? await keys[chosen]?.get() : '') : null;
+    if (!chosen || key === null || key === undefined || (needsKey(chosen) && !key)) throw new Refused('Choose an AI provider and add your key in Settings first.');
+    return key;
+  };
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
   async function assist(body: any) {
     const guid = String(body?.companyGuid ?? '');
@@ -104,11 +119,10 @@ export function createApp(config: Config, o: Options) {
     if (words.length > 2000) throw new Refused('Keep the request under 2,000 characters.');
     const ledgers = await client.ledgers(guid); // first, so nothing is sent to the AI when Tally cannot be read
     const chosen = provider;
-    const key = chosen && await keys[chosen].get();
-    if (!chosen || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
+    const key = await keyFor(chosen);
     if (body?.provider !== chosen) throw new Refused('The AI provider was changed. Check the new one, then try again.');
     const today = localToday();
-    const answer = await reader(chosen).read(key, words, iso(today));
+    const answer = await reader(chosen!).read(key, words, iso(today));
     const tasks = await draftTasks(answer, words, {
       edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today),
       setup: () => client.setup(guid), inventory: () => client.inventory(guid), vouchers: (from, to) => client.vouchers(guid, from, to),
@@ -172,10 +186,9 @@ export function createApp(config: Config, o: Options) {
     client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id), shared,
     sharing: { owner: !!signIn && user === OWNER, removed: () => knowledge.sharedRemoved(), remove: (w, k) => knowledge.removeShared(w, k), restore: (w, k) => knowledge.restoreShared(w, k) },
     ai: async (chosen) => {
-      const key = provider && await keys[provider].get();
-      if (!provider || !key) throw new Refused('Choose an AI provider and add your key in Settings first.');
+      const key = await keyFor(provider);
       if (chosen !== provider) throw new Refused('The AI provider was changed. Check the new one, then try again.');
-      return { reader: reader(provider), key };
+      return { reader: reader(provider!), key };
     },
   });
 
@@ -193,6 +206,8 @@ export function createApp(config: Config, o: Options) {
         if (!status || Date.now() - status.at > 2000) status = { at: Date.now(), value: readStatus() };
         return status.value;
       }
+      // Whether a provider without a key can answer now: for Settings. Only a look at what is downloaded; nothing is asked of the model.
+      if (a === 'assistant' && b === 'state' && isProvider(c) && list[c]!.state) return { state: await list[c]!.state!() };
       if (a === 'entries' && b && !c) return { draft: posting.get(b) };
       if (a === 'activity') return log.entries().slice(-2000).reverse();
       if (a === 'companies' && c === 'ledgers') return client.ledgers(b);
@@ -228,13 +243,15 @@ export function createApp(config: Config, o: Options) {
     if (method === 'POST' && a === 'assistant' && b === 'key') {
       if (!isProvider(body?.provider)) throw new Refused('Choose an AI provider.');
       const id: ProviderId = body.provider;
-      if (body.key === null) keys[id].clear();
+      const store = keys[id];
+      if (!store) throw new Refused(keyProblem(id, '', list));
+      if (body.key === null) store.clear();
       else {
         const key = typeof body.key === 'string' ? body.key.trim() : '';
-        const wrong = keyProblem(id, key);
+        const wrong = keyProblem(id, key, list);
         if (wrong) throw new Refused(wrong);
         await reader(id).check(key);
-        await keys[id].set(key);
+        await store.set(key);
       }
       status = null;
       return assistant();
@@ -298,6 +315,8 @@ export function createApp(config: Config, o: Options) {
     (signIn ? knowledge.people().map((p) => deskFor(p.id)) : [deskFor(OWNER)]).find((d) => d.relay?.owns(authorization)) ?? deskFor(OWNER);
 
   const hosts = new Set<string>();
+  // An answer from the local model can take up to 10 minutes (assistant/ollama.ts). Node's requestTimeout and headersTimeout only cover
+  // receiving the request, and there is no socket time limit, so a slow answer is never cut here. AI calls never go through the relay.
   const server = http.createServer(async (req, res) => {
     const reply = (code: number, body: string | Buffer, type = 'application/json') => {
       res.writeHead(code, {
@@ -435,7 +454,7 @@ export function createApp(config: Config, o: Options) {
 }
 
 /** Anything but a clear "full" means Education mode, which is the safer of the two. No provider is used until one is chosen. */
-function readSettings(file: string): { edition: Edition; provider: ProviderId | null } {
+function readSettings(file: string, isProvider: (x: unknown) => x is ProviderId): { edition: Edition; provider: ProviderId | null } {
   let x: any;
   try { x = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not saved yet */ }
   return { edition: x?.edition === 'full' ? 'full' : 'education', provider: isProvider(x?.provider) ? x.provider : null };

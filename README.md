@@ -76,6 +76,25 @@ On the server, in a container (the `Dockerfile` here, Node 26):
    to everyone (never ticked); the owner sees them in What it learned → Shared on this site and can remove any.
 4. AI key: each person saves their own in Settings, as on the laptop. It is kept in `/data`, readable only by the app. A key given as the server setting
    `TALLY_CRAFT_GROQ_KEY` or `TALLY_CRAFT_CLAUDE_KEY` is used for the owner until one is saved in Settings (**Replace key**); only the server can remove that setting.
+5. The local model (optional, off unless asked for): give the container `TALLY_CRAFT_LOCAL_AI=1`. It then also runs
+   [Ollama](https://ollama.com) with **Qwen 2.5 3B**, an open model, on the same server, and Settings offers **Local model** beside Claude and Groq.
+   It needs no key, and the typed words and bank narrations stay on the server. Details below.
+
+#### The local model
+
+- **Turning it on:** `TALLY_CRAFT_LOCAL_AI=1` on the container. The start script (`tools/container-start.sh`) starts Ollama in the background at the
+  lowest priority, listening on `127.0.0.1` inside the container only, and downloads the model (about 2 GB) into `/data/ollama` the first time.
+  The app starts at once and never waits for it: until the download ends, Settings says "Downloading the model…". `TALLY_CRAFT_OLLAMA_MODEL`
+  picks another model (default `qwen2.5:3b`). Outside a container, set `TALLY_CRAFT_OLLAMA_URL` to an Ollama on the same machine
+  (only `127.0.0.1`, `localhost` or `[::1]`; any other address stops the app at start-up). Without either setting it is not offered at all.
+- **What it costs the server:** it is made to stay out of other people's way, not to be fast. One answer at a time for the whole site, on one CPU
+  thread, and only while the server is quiet (1-minute load under 1.5 and at least 4 GB of memory free; otherwise it waits, and gives up after
+  20 minutes). While answering it uses about 2.4 GB of memory and one CPU; the model is unloaded after each answer, so between answers it uses almost none.
+  The image grows by about 80 MB (only Ollama's CPU parts are kept), and `/data` by the model's 2 GB.
+- **How slow:** measured on a small shared server, a sentence in Write took about 2 minutes, and asking the column names of a statement about
+  30 seconds. Bank narrations go 5 at a time. An answer is stopped after 10 minutes. The page shows how long it has been and stays usable.
+- **How good:** a small model is wrong more often than Claude or Groq. As with them, its answer only fills in a form that you check, and
+  values you did not write are dropped.
 
 On your computer, Tally must answer on its port (9000 unless changed): in TallyPrime, **Exchange (Alt+Z) → Data Synchronisation**,
 set "TallyPrime acts as" to Both or Server, "Enable ODBC" to Yes and the port, then restart Tally. Then run a connector, in one of two ways.
