@@ -87,6 +87,14 @@ On the server, in a container (the `Dockerfile` here, Node 26):
   The app starts at once and never waits for it: until the download ends, Settings says "Downloading the model…". `TALLY_CRAFT_OLLAMA_MODEL`
   picks another model (default `qwen2.5:3b`). Outside a container, set `TALLY_CRAFT_OLLAMA_URL` to an Ollama on the same machine
   (only `127.0.0.1`, `localhost` or `[::1]`; any other address stops the app at start-up). Without either setting it is not offered at all.
+- **In the app's log:** each step at start-up is a line starting `local model: ` (`off`, `starting Ollama`, `Ollama answering after 3 s`,
+  `downloading qwen2.5:3b`, `downloaded …` or `download failed (exit …): …`, `ready (qwen2.5:3b)`), and Ollama's own lines start `[ollama] `.
+  Download progress is left out. Ollama's debug output stays off even if `OLLAMA_DEBUG` is set, so what people type never reaches the log.
+- **Turning it off and freeing the disk:** the model stays in the data folder, which nobody can reach from outside. To delete it:
+  1. remove `TALLY_CRAFT_LOCAL_AI`, and set `TALLY_CRAFT_LOCAL_AI_REMOVE=1`;
+  2. redeploy: the log says `local model: removed /data/ollama (1.9G)`, or `nothing to remove`;
+  3. remove `TALLY_CRAFT_LOCAL_AI_REMOVE` again.
+  Only the `ollama` folder inside the data folder is ever deleted, and nothing while `TALLY_CRAFT_LOCAL_AI=1` is also set. The app starts as usual either way.
 - **What it costs the server:** it is made to stay out of other people's way, not to be fast. One answer at a time for the whole site, on one CPU
   thread, and only while the server is quiet (1-minute load under 1.5 and at least 4 GB of memory free; otherwise it waits, and gives up after
   20 minutes). While answering it uses about 2.4 GB of memory and one CPU; the model is unloaded after each answer, so between answers it uses almost none.
