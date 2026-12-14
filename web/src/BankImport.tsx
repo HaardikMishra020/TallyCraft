@@ -7,6 +7,7 @@ import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } 
 import { COLUMN_NAMES, findHeader, findPeriod, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
 import { entryBody, ruleText, type BankType, type Rule, type Suggested } from '../../server/bank/suggest.ts';
 import { api, money, showDate, usable, type AiSetup, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
+import { isLocked } from '../../server/bank/locked.ts';
 import { usePages } from './Pages.tsx';
 import { SlowWait } from './Slow.tsx';
 
@@ -66,6 +67,17 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const [showColumns, setShowColumns] = useState(true);
   const [columnsNote, setColumnsNote] = useState('');
   const picker = useRef<HTMLInputElement>(null);
+  /**
+   * A file locked with a password, waiting for it. The file and the password stay in this page's memory only: never sent, never put in the
+   * tab's saved work, and forgotten once the file opens, on Cancel, on choosing another file, and on leaving the page.
+   */
+  const [locked, setLocked] = useState<{ name: string; bytes: Uint8Array; wrong: boolean } | null>(null);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordBox = useRef<HTMLInputElement>(null);
+  const forgetLocked = () => { setLocked(null); setPassword(''); setShowPassword(false); };
+  useEffect(() => { if (!visible) forgetLocked(); }, [visible]);
+  useEffect(() => { if (locked && !busy) passwordBox.current?.focus(); }, [locked, busy]); // after "Opening…", when the box can be typed in again
 
   useEffect(() => { if (bankGuid) keep(`bank-ledger:${company.guid}`, bankGuid); }, [bankGuid, company.guid]);
   useEffect(() => { api<Rule[]>(`bank/rules?company=${encodeURIComponent(company.guid)}`).then(setRules, () => {}); }, [company.guid]);
@@ -87,11 +99,24 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   }
 
   async function choose(f: File) {
+    forgetLocked();
+    await open(f.name, new Uint8Array(await f.arrayBuffer()));
+  }
+  /** Reads a chosen file; a locked one waits for its password, which is used for this one try and then forgotten. */
+  async function open(name: string, bytes: Uint8Array, pw?: string) {
     setError(''); setResult(null); setRows([]); setFile(null); setDoneNote('');
-    setBusy('Reading the file…');
+    setBusy(pw ? 'Opening the file…' : 'Reading the file…');
     try {
       const { statementRows } = await import('../../server/bank/file.ts'); // the file readers load only when needed
-      const { rows: all, places } = await statementRows(new Uint8Array(await f.arrayBuffer()));
+      let read;
+      try { read = await statementRows(bytes, pw); } catch (e) {
+        if (!isLocked(e)) throw e;
+        setLocked({ name, bytes, wrong: e.wrong }); setPassword('');
+        return;
+      }
+      forgetLocked();
+      const { rows: all, places } = read;
+      const f = { name };
       // A heading row the person confirmed before (or one the app starts with) gives the columns; otherwise they are guessed.
       const match = findLayout(all, [...layouts.mine, ...layouts.shared, ...layouts.builtIn]);
       const header = match?.at ?? findHeader(all);
@@ -170,6 +195,13 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       }));
       setAiNote(`${provider.name} suggested a ledger for ${placed} of ${ask.length}. They are marked “AI: check” and not ticked: check each one, then tick it.`);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
+  }
+
+  function unlock() {
+    if (!locked || !password) return;
+    const pw = password;
+    setPassword(''); // not kept in the box while it is tried, nor after
+    void open(locked.name, locked.bytes, pw);
   }
 
   async function saveRule() {
@@ -299,6 +331,26 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {busy && asking && <SlowWait />}
       {error && <p className="alert bad" role="alert">{error}</p>}
+
+      {locked && !file && (
+        <form className="columns-step locked-step" onSubmit={(e) => { e.preventDefault(); unlock(); }} aria-labelledby="locked-title">
+          <h2 id="locked-title">{locked.name} is protected by a password</h2>
+          <p>Banks often send statements this way. Type the file&rsquo;s password to open it here, then carry on as usual.</p>
+          <div className="field">
+            <label htmlFor="bank-file-password">Password of the file</label>
+            <div className="inline">
+              <input id="bank-file-password" ref={passwordBox} type={showPassword ? 'text' : 'password'} autoComplete="off" spellCheck={false} autoCapitalize="off"
+                value={password} onChange={(e) => setPassword(e.target.value)} disabled={working} aria-invalid={locked.wrong} aria-describedby="bank-file-password-hint" />
+              <button type="button" onClick={() => setShowPassword(!showPassword)} aria-pressed={showPassword} disabled={working}>{showPassword ? 'Hide' : 'Show'}</button>
+              <button className="primary" disabled={!password || working}>Open</button>
+              <button type="button" onClick={() => { forgetLocked(); setError(''); }} disabled={working}>Cancel</button>
+            </div>
+            <p className="hint" id="bank-file-password-hint">The password is used only in this browser to open the file. It is not sent to the server or saved.
+              It is usually given in the email the statement came with, often made of part of the account holder&rsquo;s name and date of birth.</p>
+          </div>
+          {locked.wrong && <p className="alert bad" role="alert">That password did not open the file. Check it, including capital letters, and try again.</p>}
+        </form>
+      )}
 
       {file && !result && (
         <section className="columns-step">

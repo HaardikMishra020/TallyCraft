@@ -29,6 +29,8 @@ turned out wrong, some of which froze Tally.
   To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.
 - Bank import (`server/bank/`) only reads Tally and suggests. Each line the person approves goes through `/api/entries` like a typed entry, one at a time,
   stopping at the first that is not confirmed. Never post a line the person did not tick, never split a line into a guessed tax, and keep the statement in memory only.
+  A statement file's password (`server/bank/locked.ts`) is used only in the browser to open the file: never send it, save it, log it, put it in a message
+  or in the tab's saved work, and forget it once the file opens.
   Statements in tests are made up (`tools/bank-samples.ts`): never commit a real one.
 - The bank import learns only from lines Tally confirmed: `/api/bank/learn` takes what was posted from the draft, never from the browser.
   The database keeps payee words, the chosen ledger, amount and day, and statement column headings;

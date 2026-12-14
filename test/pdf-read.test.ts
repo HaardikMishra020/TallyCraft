@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { degrees, PDFDocument, StandardFonts } from 'pdf-lib';
+import { isLocked } from '../server/bank/locked.ts';
 import { pagesOf, readPdf } from '../server/bank/pdf-read.ts';
 import type { PdfItem, PdfPage } from '../server/bank/pdf-types.ts';
 
@@ -21,7 +22,6 @@ const A4 = { width: 595.28, height: 841.89 };
 
 const SCANNED = 'This PDF is a scanned image, so its text cannot be read. Download the statement from net banking as Excel, CSV or PDF.';
 const UNREADABLE = 'This PDF could not be read. Download the statement again, or as Excel or CSV.';
-const PASSWORD = 'This PDF is protected by a password. Open it, save a copy without the password, and choose that.';
 
 function sane(pages: PdfPage[]) {
   for (const p of pages) {
@@ -118,11 +118,11 @@ test('a document already opened by pdf.js reads the same through pagesOf', async
   }
 });
 
-test('a scanned statement, something not a PDF, and a password are refused with plain words', async () => {
+test('a scanned statement and something not a PDF are refused with plain words, and a locked one asks for its password', async () => {
   await assert.rejects(read('scanned.pdf'), { message: SCANNED });
   await assert.rejects(readPdf(pdfjs, new TextEncoder().encode('Date,Narration,Amount\r\n01/11/2026,RENT,-25000\r\n')), { message: UNREADABLE });
   await assert.rejects(readPdf(pdfjs, new Uint8Array(0)), { message: UNREADABLE });
-  await assert.rejects(readPdf(pdfjs, encrypted()), { message: PASSWORD });
+  await assert.rejects(readPdf(pdfjs, encrypted()), (e) => isLocked(e) && !e.wrong, 'a password is asked for (test/pdf-password.test.ts)');
 });
 
 test('more than 100 pages is refused', async () => {

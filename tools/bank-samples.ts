@@ -1,11 +1,14 @@
 // Writes made-up bank statements in the layouts of six common Indian banks, for tests and for trying the import on the practice app.
 // Every name, number and amount here is invented. Never put a real statement in the repository.
-// It also writes text PDFs laid out like those banks' own (sbi.pdf, hdfc.pdf, kotak.pdf, centred.pdf) and a PDF with no text (scanned.pdf).
+// It also writes text PDFs laid out like those banks' own (sbi.pdf, hdfc.pdf, kotak.pdf, centred.pdf) and a PDF with no text (scanned.pdf),
+// and locked copies (tools/pdf-lock.ts), as banks email them: see tools/locked-samples.ts for their made-up passwords.
 // node tools/bank-samples.ts   (writes test/bank-samples/)
 import fs from 'node:fs';
 import path from 'node:path';
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 import { utils, write } from 'xlsx';
+import { LOCKED } from './locked-samples.ts';
+import { lockPdf } from './pdf-lock.ts';
 
 const out = path.resolve(import.meta.dirname, '../test/bank-samples');
 fs.mkdirSync(out, { recursive: true });
@@ -122,6 +125,7 @@ fs.writeFileSync(path.join(out, 'kotak.csv'), csv([['Sl. No.', 'Transaction Date
 fs.writeFileSync(path.join(out, 'generic.csv'), csv([['Date', 'Description', 'Amount', 'Balance'],
   ...lines.map((l) => [`2026-${p2(l.m)}-${p2(l.d)}`, l.narration, (l.in - l.out).toFixed(2), l.balance.toFixed(2)])]));
 console.log(`${lines.length} lines in 6 files in ${out}; closing balance ${balance}`);
+
 await pdfs();
 
 // Text PDFs from the same lines, each piece of text placed where a bank's own PDF puts it (standard Helvetica, so no rupee sign).
@@ -384,6 +388,9 @@ async function pdfs() {
     files.push(['scanned.pdf', await doc.save()]);
   }
 
+  // Locked copies of three of them. The passwords are made up for the tests, in the shapes banks use.
+  for (const [name, from, lock] of LOCKED) files.push([name, await lockPdf(files.find(([n]) => n === from)![1], lock)]);
   for (const [name, bytes] of files) fs.writeFileSync(path.join(out, name), bytes);
   console.log(`${files.length} PDFs in ${out}: ${files.map(([n]) => n).join(', ')}`);
 }
+

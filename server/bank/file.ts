@@ -6,13 +6,16 @@ import { findHeader } from './lines.ts';
 export const FILE_TYPES = '.xls,.xlsx,.csv,.txt,.pdf';
 export const MAX_BYTES = 10 * 1024 * 1024;
 
-/** A statement file's rows, and for a PDF where each row is in it. A PDF is read only when one is chosen: pdf.js is large. */
-export async function statementRows(bytes: Uint8Array): Promise<{ rows: string[][]; places: string[] | null }> {
+/**
+ * A statement file's rows, and for a PDF where each row is in it. A PDF is read only when one is chosen: pdf.js is large.
+ * A locked PDF throws FileLocked (locked.ts) until the right `password` is given. It is used here only, and not kept.
+ */
+export async function statementRows(bytes: Uint8Array, password?: string): Promise<{ rows: string[][]; places: string[] | null }> {
   if (bytes.length > MAX_BYTES) throw new Error('This file is over 10 MB. Download a shorter period.');
   const pdf = bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // %PDF
   if (!pdf) return { rows: rowsOf(bytes), places: null };
   const [{ pdfPages }, { rowsFromPages }] = await Promise.all([import('./pdf-read.ts'), import('./pdf.ts')]);
-  return rowsFromPages(await pdfPages(bytes)); // without a heading row found, the person chooses it, as for a spreadsheet
+  return rowsFromPages(await pdfPages(bytes, password)); // without a heading row found, the person chooses it, as for a spreadsheet
 }
 
 /** Every sheet's rows; the one holding the statement first. Throws a plain message when the file cannot be read. */
