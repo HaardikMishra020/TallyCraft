@@ -5,7 +5,8 @@ import { explain, note, SCHEMA, SYSTEM, unfinished, type AgentJob, type Job, typ
 /** One of the few Groq models that can be held to an exact answer format. */
 const MODEL = 'openai/gpt-oss-120b';
 
-// A fixed address, for the same reason as in claude.ts. No retries: after a limit, the wait can be a minute, so the user is told instead.
+// A fixed address, for the same reason as in claude.ts. No retries here: after a limit, the wait can be a minute, so the user is told instead.
+// Only reconciling's "Ask the AI" waits out a short limit Groq named (MAX_WAIT in reconcile/routes.ts), in the page, with a countdown and Stop.
 const connect = (apiKey: string) => new Groq({ apiKey, baseURL: 'https://api.groq.com', timeout: 45_000, maxRetries: 0, logLevel: 'off' });
 
 export const groq: Reader = {

@@ -91,6 +91,9 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   const [restored, setRestored] = useState<{ n: number; at: number } | null>(null);
   const [savedNote, setSavedNote] = useState('');
   const [aiNote, setAiNote] = useState('');
+  /** Asking the AI, which the person can stop between lines and while waiting out a limit. */
+  const [asking, setAsking] = useState(false);
+  const stopAsking = useRef(false);
   /** Choices changed since the last save, so going back keeps them. */
   const dirty = useRef(false);
   const ids = { companyGuid: company.guid, bankGuid: bank.guid };
@@ -136,15 +139,32 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   /** Sends only these lines, and what the tools find for them, to the provider chosen. Nothing changes in Tally. */
   async function askAi() {
     if (!data || !ai?.agent || !askable.length) return;
-    const ids = askable.slice(0, 20).map((it) => it.id);
-    setError(''); setAiNote(''); setBusy(`Asking ${ai.name} about ${ids.length} line${ids.length === 1 ? '' : 's'}, one at a time. This can take a minute each…`);
+    const all = askable.slice(0, 20).map((it) => it.id);
+    let left = all, looked = 0, found = 0, problem = '', idle = 0;
+    stopAsking.current = false;
+    setError(''); setAiNote(''); setAsking(true);
     try {
-      const r = await api<{ items: Started['items']; problem: string; asked: number }>('reconcile/ask', { ...ids_(), provider: ai.id, ids });
-      const by = new Map(r.items.map((it) => [it.id, it]));
-      setData((d) => (d ? { ...d, items: d.items.map((it) => by.get(it.id) ?? it) } : d));
-      const found = r.items.filter((it) => it.proposal).length;
-      setAiNote(`${ai.name} looked at ${r.items.length} of ${r.asked}: a suggestion for ${found}. Each is marked “Unsure” and checked by the app; nothing is chosen for you.${r.problem ? ` ${r.problem}` : ''}`);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+      // One request for the lines left. After a short limit the provider named (Groq's free plan allows a few lines a minute), the page waits
+      // it out and asks about the rest, until all are answered, the person stops, or two rounds in a row answer nothing.
+      while (left.length && !stopAsking.current) {
+        setBusy(`Asking ${ai.name} about ${left.length} line${left.length === 1 ? '' : 's'}, one at a time. This can take a minute each…`);
+        const r = await api<{ items: Started['items']; problem: string; asked: number; wait: number }>('reconcile/ask', { ...ids_(), provider: ai.id, ids: left });
+        const by = new Map(r.items.map((it) => [it.id, it]));
+        setData((d) => (d ? { ...d, items: d.items.map((it) => by.get(it.id) ?? it) } : d));
+        looked += r.items.length; found += r.items.filter((it) => it.proposal).length;
+        left = left.filter((id) => !by.has(id));
+        idle = r.items.length ? 0 : idle + 1;
+        problem = r.problem;
+        if (!left.length || !r.wait || idle >= 2) break;
+        for (let s = r.wait; s > 0 && !stopAsking.current; s--) {
+          setBusy(`${ai.name}'s limit was reached after ${looked} of ${all.length}. Going on with the other ${left.length} in ${s} second${s === 1 ? '' : 's'}…`);
+          await new Promise((ok) => setTimeout(ok, 1000));
+        }
+        problem = '';
+      }
+      const stopped = stopAsking.current && left.length ? ` You stopped it: ${left.length} not asked about.` : '';
+      setAiNote(`${ai.name} looked at ${looked} of ${all.length}: a suggestion for ${found}. Each is marked “Unsure” and checked by the app; nothing is chosen for you.${stopped}${problem ? ` ${problem}` : ''}`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
   const ids_ = () => ({ ...ids, runId: data!.runId });
 
@@ -357,7 +377,8 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
         return g === 'matched'
           ? <details key={g} className="recon-group"><summary><h3>{title} <small>{items.length}</small></h3><span className="hint">{about} All are accepted: open to check or untick any.</span></summary>{body}</details>
           : <div key={g} className="recon-group"><h3>{title} <small>{items.length}</small></h3><p className="hint">{about}</p>
-            {g === 'unsure' && askable.length > 0 && <AskBox ai={ai} count={Math.min(askable.length, 20)} busy={!!busy || offline} ask={() => void askAi()} />}
+            {g === 'unsure' && askable.length > 0 && !asking && <AskBox ai={ai} count={Math.min(askable.length, 20)} busy={!!busy || offline} ask={() => void askAi()} />}
+            {g === 'unsure' && asking && <div className="row"><button onClick={() => { stopAsking.current = true; }}>Stop asking</button></div>}
             {g === 'unsure' && aiNote && <p className="alert plain" role="status">{aiNote}</p>}
             {body}</div>;
       })}

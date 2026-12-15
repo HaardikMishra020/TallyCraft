@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../server/app.ts';
-import type { AgentCall, AgentChat, AgentJob, Reader } from '../server/assistant/reader.ts';
+import { explain, type AgentCall, type AgentChat, type AgentJob, type Reader } from '../server/assistant/reader.ts';
 import { guessColumns, type Line } from '../server/bank/lines.ts';
 import type { Item, Loaded } from '../server/reconcile/graph.ts';
 import { askAgent, itemFrom, jobFor, MAX_CALLS, runTool, type Context } from '../server/reconcile/agent.ts';
@@ -156,5 +156,49 @@ test('Ask the AI through the web service: only the lines asked about, only with 
     const after = (await call(`reconcile/trail?run=${r.body.runId}&company=${G}&bank=${BANK}`)).body.trail.filter((t: any) => t.item === 'row:2').map((t: any) => t.decision);
     assert.deepEqual(after, ['suggested', 'suggested', 'accepted']);
     assert.match((await call('reconcile/ask', { ...ids, provider: 'groq', ids: ['row:3'] })).body.error, /no longer open/, 'not after the review');
+  } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a provider\'s short limit part-way: what was answered is kept, the wait is passed on, and asking about the rest goes on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-agent-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '');
+  let calls = 0, wait = 6;
+  const base = { check: async () => {}, read: async () => ({ tasks: [] }), ask: async () => ({}) };
+  // The second line hits Groq's limit once, as its free plan does after a few lines a minute.
+  const limited = { ...base, model: 'Pretend Model', agent: () => {
+    calls++;
+    if (calls === 2) return { send: async () => { throw explain('Groq', 429, wait); } };
+    return scripted([[answer({ action: 'new_voucher', ledger: 'Walk-in' })]]).chat;
+  } } as unknown as Reader;
+  const tally = new FakeTally();
+  const app = createApp({ tallyPort: await tally.start(), appPort: 0 }, { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250, readers: { claude: base as unknown as Reader, groq: limited } });
+  const url = `http://127.0.0.1:${await app.listen()}`;
+  const call = async (u: string, body?: unknown) => {
+    const r = await fetch(`${url}/api/${u}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, body: await r.json() as any };
+  };
+  const G = 'aaaaaaaa-0000-0000-0000-000000000001', BANK = `${G}-2`;
+  try {
+    await call('settings', { edition: 'full', provider: 'groq' });
+    await call('assistant/key', { provider: 'groq', key: 'gsk_' + 'k'.repeat(40) });
+    const rows = [['02/12/2026', 'UPI/MR WALK SHOP/A', '450.00', '', '99550.00'], ['02/12/2026', 'UPI/MR WALK SHOP/B', '460.00', '', '99090.00'], ['02/12/2026', 'UPI/MR WALK SHOP/C', '470.00', '', '98620.00']];
+    const r = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
+    const ids = { companyGuid: G, bankGuid: BANK, runId: r.body.runId };
+    const all = ['row:2', 'row:3', 'row:4'];
+
+    const first = (await call('reconcile/ask', { ...ids, provider: 'groq', ids: all })).body;
+    assert.deepEqual([first.items.map((it: any) => it.id), first.wait, first.asked], [['row:2'], 6, 3]);
+    assert.match(first.problem, /reached its limit\. Try again in 6 seconds\. The first was answered\./);
+    // The page waits, then asks about the ones not answered: this time all go through.
+    const rest = (await call('reconcile/ask', { ...ids, provider: 'groq', ids: all.filter((id) => id !== 'row:2') })).body;
+    assert.deepEqual([rest.items.map((it: any) => it.id), rest.wait, rest.problem], [['row:3', 'row:4'], 0, '']);
+
+    // A long wait is not waited out by the page: it is only said.
+    calls = 1; wait = 300;
+    const r2 = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows: [rows[0]], columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
+    const long = (await call('reconcile/ask', { companyGuid: G, bankGuid: BANK, runId: r2.body.runId, provider: 'groq', ids: ['row:2'] })).body;
+    assert.deepEqual([long.items.length, long.wait], [0, 0]);
+    assert.match(long.problem, /Try again in about 5 minutes/);
+    assert.equal(tally.writes.length, 0);
   } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

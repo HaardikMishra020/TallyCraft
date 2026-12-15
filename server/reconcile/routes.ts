@@ -26,6 +26,8 @@ type Deps = {
   meantFor?: (companyGuid: string, texts: string[]) => Promise<Map<string, Closeness[]> | null>;
 };
 
+/** The longest wait after a provider's limit that the page waits out by itself before asking about the rest. */
+export const MAX_WAIT = 60;
 const shift = (date: string, n: number) => {
   const d = new Date(Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6) + n));
   return d.toISOString().slice(0, 10).replaceAll('-', '');
@@ -174,7 +176,7 @@ export function reconcileRoutes(d: Deps) {
     const learnedNow = learned(d.knowledge.decisions(String(body?.companyGuid ?? '')), Date.now());
     const claimed = new Set(items.flatMap((it) => (it.proposal && it.proposal.action !== 'post' ? [it.proposal.guid] : [])));
     const done: Item[] = [];
-    let problem = '';
+    let problem = '', wait = 0;
     for (const it of targets) {
       const line = loaded.lines.find((l) => l.row === it.row)!;
       const context = { line, loaded, learned: learnedNow, claimed };
@@ -186,7 +188,9 @@ export function reconcileRoutes(d: Deps) {
       } catch (e) {
         // A provider's limit or failure stops the rest: what was answered so far is kept.
         if (!(e instanceof AiProblem)) throw e;
-        problem = `${e.message} ${done.length ? `The first ${done.length} were answered.` : 'None were answered.'}`;
+        problem = `${e.message} ${done.length === 1 ? 'The first was answered.' : done.length ? `The first ${done.length} were answered.` : 'None were answered.'}`;
+        // A short wait the provider named is passed on: the page waits it out and asks about the rest (never a write, and only when the person asked).
+        wait = e.wait > 0 && e.wait <= MAX_WAIT ? Math.ceil(e.wait) : 0;
         break;
       }
     }
@@ -194,7 +198,7 @@ export function reconcileRoutes(d: Deps) {
       await graph.amend(thread, done);
       write(run.id, { items: done, decisions: [], results: [] });
     }
-    return { items: done.map((it) => ({ ...it, before: null, saved: null })), problem, asked: targets.length };
+    return { items: done.map((it) => ({ ...it, before: null, saved: null })), problem, asked: targets.length, wait };
   }
 
   /** Earlier runs of this bank ledger, newest first, each at a glance, and how often the person kept what the app called likely. */

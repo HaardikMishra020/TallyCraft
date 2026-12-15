@@ -63,6 +63,6 @@ function problem(e: unknown) {
   if (e instanceof Anthropic.APIConnectionTimeoutError) return explain('Claude', 'timeout');
   if (e instanceof Anthropic.APIConnectionError) return explain('Claude', 'offline');
   if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) return explain('Claude', 402);
-  if (e instanceof Anthropic.APIError && e.status) return explain('Claude', e.status);
+  if (e instanceof Anthropic.APIError && e.status) return explain('Claude', e.status, Number(e.headers?.get('retry-after')) || 0);
   return explain('Claude', 'unreadable');
 }

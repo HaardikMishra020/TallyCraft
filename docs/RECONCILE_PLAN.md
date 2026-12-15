@@ -366,3 +366,11 @@ Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` 
 - The trail records a corrected line as cleared and a deleted entry as posted, so neither comes back as a choice on the same file.
 - Tested in `test/reconcile.test.ts` (both through the web service on the pretend Tally, read back) and tried in the practice app. Not yet tried on
   the real Tally.
+
+## As built (Ask the AI after a provider's limit)
+
+- Groq's free plan allows only a few lines a minute, so a run of 20 used to stop at the first limit. Now, when the provider names a wait of up to a
+  minute (`MAX_WAIT` in `routes.ts`, from its `retry-after`), the reply carries it and the page counts it down, then asks about the lines not yet
+  answered, until all are answered, two rounds in a row answer nothing, or the person presses "Stop asking". A longer wait is only said. Asking is
+  a read: nothing in Tally is touched, and the rule against retrying writes is unchanged. Tested in `test/agent.test.ts`, tried in the practice app.
+

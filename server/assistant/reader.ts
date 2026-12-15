@@ -28,7 +28,11 @@ export type AgentChat = {
   send(next?: { results?: { id: string; content: string }[]; text?: string }): Promise<{ calls: AgentCall[] }>;
 };
 export type Job = { name: string; system: string; schema: object; content: string; maxTokens: number };
-export class AiProblem extends Error {}
+/** `wait`: after a provider's limit, the seconds it said to wait, when it said (0 when not known). */
+export class AiProblem extends Error {
+  readonly wait: number;
+  constructor(message: string, wait = 0) { super(message); this.wait = wait; }
+}
 
 const text = { type: ['string', 'null'] } as const;
 const SIDE = { type: 'string', enum: ['debit', 'credit', 'unsaid'] } as const;
@@ -125,7 +129,7 @@ export function explain(name: string, failure: number | 'timeout' | 'offline' | 
   if (failure === 402) return say(`Your ${name} account has a billing problem. Check its credits.`);
   if (failure === 403 || failure === 404) return say(`Your ${name} key is not allowed to use the AI model this app needs.`);
   if (failure === 413) return say(`This is too long for your ${name} plan. Try a shorter request.`);
-  if (failure === 429) return say(`Your ${name} account has reached its limit. ${waitSeconds > 90 ? `Try again in about ${Math.ceil(waitSeconds / 60)} minutes.` : waitSeconds > 0 ? `Try again in ${Math.ceil(waitSeconds)} seconds.` : 'Wait a minute and try again.'}`);
+  if (failure === 429) return new AiProblem(`Your ${name} account has reached its limit. ${waitSeconds > 90 ? `Try again in about ${Math.ceil(waitSeconds / 60)} minutes.` : waitSeconds > 0 ? `Try again in ${Math.ceil(waitSeconds)} seconds.` : 'Wait a minute and try again.'}`, Math.max(0, waitSeconds));
   if (failure >= 400 && failure < 498) return say(`${name} could not accept this request.`);
   return say(`${name} has a problem. Try again in a minute.`);
 }
