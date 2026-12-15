@@ -416,6 +416,7 @@ export function createApp(config: Config, o: Options) {
       return reply(200, fs.readFileSync(file), type);
     } catch (e) {
       const m = (e as Error).message;
+      if (e instanceof Refused && e.reply) return reply(409, JSON.stringify({ ...e.reply, error: m }));
       if (e instanceof Refused || e instanceof CompanyUnavailable || e instanceof KeyFileOpen) return fail(409, m);
       if (e instanceof AiProblem) return fail(502, m);
       if (e instanceof NotSent || e instanceof NoReply) return fail(503, m);

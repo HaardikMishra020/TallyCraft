@@ -564,6 +564,7 @@ dialog[open] { display: grid; gap: 14px; align-content: start; }
 .lines .rule label { flex-basis: 100%; font-size: 14px; color: var(--soft); }
 .lines .rule input { flex: 1 1 100%; min-width: 0; min-height: 38px; font-size: 15px; }
 .lines .rule button { min-height: 38px; padding: 0 10px; font-size: 15px; }
+.lines .rule .rule-warn { flex-basis: 100%; font-size: 14px; line-height: 1.4; color: var(--bad); }
 .lines td.counter button.link { margin-top: 4px; font-size: 14px; }
 .bank .approve { position: sticky; bottom: 0; z-index: 4; padding: 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -8px 24px rgb(43 16 48 / .08); }
 .rules ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }

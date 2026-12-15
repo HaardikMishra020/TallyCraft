@@ -1,5 +1,6 @@
 // Suggests a voucher for each statement line, and finds lines already in Tally. Everything here is a suggestion: the person checks every
 // line, and each approved one goes through posting.ts like a typed entry. When unsure, the ledger is left empty and the reason given.
+import { isBusinessWord, tooBroad } from './payee.ts';
 import { dateProblem, type Edition } from '../entries.ts';
 import type { Company, Ledger, Voucher } from '../tally/client.ts';
 import { clear, fit, LEARN, learnedKey, type Match, type Trust } from '../knowledge/learn.ts';
@@ -104,7 +105,8 @@ export function suggest(lines: Line[], f: Facts): Suggested[] {
   const parties = f.ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary');
   const cash = f.ledgers.filter((l) => l.kind === 'cash');
   const banks = f.ledgers.filter((l) => l.kind === 'bank' && l.guid !== f.bank.guid);
-  const rules = [...f.rules].sort((a, b) => b.contains.length - a.contains.length);
+  // A rule of business words alone ("TRADERS") would catch every trader: kept on the list to be deleted, but not used.
+  const rules = f.rules.filter((r) => !tooBroad(r.contains)).sort((a, b) => b.contains.length - a.contains.length);
   const taken = new Set<string>();
 
   return lines.map((line): Suggested => {
@@ -218,23 +220,40 @@ function findTwin(line: Line, f: Facts, taken: Set<string>): Voucher | null {
 export function ruleWordsOf(narration: string): string {
   // Banks put the other party's name in the first part that holds plain words: "NEFT CR-IFSC-SHARMA TRADERS-OUR NAME-UTR".
   // A run of plain words inside one part, so that the rule is found in the narration again.
+  // For each part, also whether its run fills it from the start and to the end: only then can a name go on into the next part.
   const runs = narration.toUpperCase().split(/[/\-|:]+/).map((part) => {
-    let best: string[] = [], run: string[] = [];
-    for (const t of [...part.split(/\s+/), '']) {
-      if (/^[A-Z&.]{2,}$/.test(t) && !RUN_NOISE.has(t.toLowerCase())) { run.push(t); continue; }
-      if (run.join(' ').length > best.join(' ').length) best = run;
-      run = [];
-    }
-    return best.slice(0, 3).join(' ');
+    const tokens = part.split(/\s+/).filter(Boolean);
+    let best = { words: [] as string[], from: 0 }, run: string[] = [];
+    tokens.forEach((t, i) => {
+      if ((/^[A-Z&.]{2,}$/.test(t) || (t === '&' && run.length)) && !RUN_NOISE.has(t.toLowerCase())) run.push(t); // "RAJ & SONS" is one name
+      else run = [];
+      if (run.join(' ').length > best.words.join(' ').length) best = { words: [...run], from: i - run.length + 1 };
+    });
+    return { words: best.words, fromStart: best.from === 0, toEnd: best.from + best.words.length === tokens.length };
   });
-  return runs.find((r) => r.length >= 5 && !/\bBANK\b/.test(r)) ?? runs.sort((a, b) => b.length - a.length)[0] ?? '';
+  // Some banks split the name itself: "UPI/ACME/TRADERS/4839…", "UPI-4839-RAVI-KUMAR". A short part, or one followed by a part of business
+  // words only, is joined with the part right after it, never across a number or a bank's code, and to at most 3 words.
+  const joined: string[][] = [];
+  for (let i = 0; i < runs.length; i++) {
+    let words = runs[i].words;
+    const next = () => runs[i + 1];
+    while (words.length && words.length < 3 && runs[i].toEnd && next()?.words.length && next().fromStart && !next().words.some(isBankWord)
+      && (words.join(' ').length < 5 || next().words.every(isBusinessWord))) words = [...words, ...runs[++i].words];
+    joined.push(words.slice(0, 3));
+  }
+  // A bank's code ("OKAXIS", "ICIC") is never the payee, nor business words alone.
+  const names = joined.map((w) => (w.at(-1) === '&' ? w.slice(0, -1) : w)).filter((w) => w.length && !w.every(isBankWord)).map((w) => w.join(' ')).filter((r) => !tooBroad(r));
+  return names.find((r) => r.length >= 5 && !/\bBANK\b/.test(r)) ?? names.sort((a, b) => b.length - a.length)[0] ?? '';
 }
 const RUN_NOISE = new Set(['upi', 'neft', 'imps', 'rtgs', 'cr', 'dr', 'by', 'to', 'from', 'pos', 'ach', 'nach', 'ecs', 'inb', 'mb', 'ib', 'txn', 'chq', 'clg', 'trf', 'tfr', 'ft', 'ref', 'no', 'payment', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']);
+/** Banks' names and the first letters of their IFSC codes, which follow the name in UPI and NEFT lines: never joined to a name. */
+const BANK_CODES = new Set(['sbin', 'hdfc', 'icic', 'utib', 'kkbk', 'barb', 'punb', 'cnrb', 'ubin', 'ioba', 'idib', 'mahb', 'yesb', 'indb', 'fdrl', 'ratn', 'idfb', 'aubl', 'bkid', 'cbin', 'ucba', 'psib', 'jaka', 'kvbl', 'sibl', 'tmbl', 'csbk', 'dbss', 'scbl', 'hsbc', 'citi', 'ybl', 'paytm', 'okaxis', 'oksbi', 'okicici', 'okhdfcbank']);
+const isBankWord = (w: string) => BANK_CODES.has(w.toLowerCase()) || BANKS.has(w.toLowerCase());
 
 /** The payee words a line is learned by: the same words a rule would start from. */
 export function keyOf(narration: string) {
   const k = ruleText(ruleWordsOf(narration));
-  return k.length >= 3 ? k : '';
+  return k.length >= 3 && !tooBroad(k) ? k : '';
 }
 
 /** Text as rules compare it: capitals, and letters and digits only, so "SHARMA TRADERS" is found in "-SHARMA TRADERS-". */

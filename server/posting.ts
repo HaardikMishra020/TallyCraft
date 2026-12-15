@@ -65,7 +65,11 @@ type Draft = DraftView & {
 export type Settings = { edition: Edition };
 
 /** The request cannot be carried out. The message is for the user. */
-export class Refused extends Error {}
+/** A request the app will not carry out, with a plain reason. `reply` adds fields to the answer, such as `wide` for a rule that may be saved anyway. */
+export class Refused extends Error {
+  readonly reply?: Record<string, unknown>;
+  constructor(message: string, reply?: Record<string, unknown>) { super(message); this.reply = reply; }
+}
 
 export const localToday = () => {
   const d = new Date();

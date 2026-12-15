@@ -5,6 +5,7 @@
 //     tax...), and at least 3 in 4 of the people who used those words agree. Only the words and the kind are shared: never whose books,
 //     the ledger names, amounts or dates. In someone else's company the kind is placed on a ledger there, as an AI answer would be, and never ticked.
 // On the laptop there is one person, so nothing is ever shared.
+import { tooBroad } from '../bank/payee.ts';
 import type { Layout } from '../bank/layouts.ts';
 import type { Columns } from '../bank/lines.ts';
 import type { Ledger } from '../tally/client.ts';
@@ -42,7 +43,7 @@ export function sharedPayees(books: { user: number; company: string; decisions: 
   const all = new Map<string, { users: Set<number>; kinds: Map<Kind, { users: Set<number>; companies: Set<string> }> }>();
   for (const b of books) {
     for (const d of effective(b.decisions).kept) {
-      if (!d.key || !d.kind || (d.source !== 'posted' && d.source !== 'history')) continue;
+      if (!d.key || tooBroad(d.key) || !d.kind || (d.source !== 'posted' && d.source !== 'history')) continue;
       const id = `${d.key}|${d.direction}`;
       let w = all.get(id);
       if (!w) all.set(id, w = { users: new Set(), kinds: new Map() });

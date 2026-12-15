@@ -1,5 +1,6 @@
 // What the bank import has learned in one company: from lines the person posted, and from Tally's past vouchers if they asked.
 // Everything here can be explained and undone. It changes only suggestions: nothing on this page reaches Tally.
+import { tooBroad } from '../../server/bank/payee.ts';
 import { useEffect, useRef, useState } from 'react';
 import { usePages } from './Pages.tsx';
 import { bankName, type Layout } from '../../server/bank/layouts.ts';
@@ -81,8 +82,15 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
     const r = await api<{ forgotten: number }>('bank/forget', { companyGuid: company.guid, key, direction });
     return `Forgot "${key}" (${r.forgotten} decision${r.forgotten === 1 ? '' : 's'}). Undo it in Recent learning below.`;
   });
-  const always = (key: string, ledgerGuid: string) => act('Saving the rule…', async () => {
-    await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: key, ledgerGuid });
+  /** A rule that would also catch past lines that went elsewhere waits here to be saved anyway. */
+  const [wide, setWide] = useState<{ key: string; ledgerGuid: string; text: string } | null>(null);
+  const always = (key: string, ledgerGuid: string, sure = false) => act('Saving the rule…', async () => {
+    setWide(null);
+    try { await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: key, ledgerGuid, sure }); } catch (e) {
+      if ((e as { reply?: { wide?: boolean } }).reply?.wide !== true) throw e;
+      setWide({ key, ledgerGuid, text: (e as Error).message });
+      return '';
+    }
     return `Saved: every narration containing "${key}" goes to ${nameOf(ledgerGuid)}.`;
   });
   const undo = (d: Decision & { undone: boolean; restores: boolean }) => act('Undoing…', async () => {
@@ -114,6 +122,10 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
       <p className="lede">What the bank import has learned in {company.name} from lines you posted. It only changes suggestions: you still check and approve every line, and anything here can be undone.</p>
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}
+      {wide && (
+        <div className="alert warn" role="alert"><span>{wide.text}</span>
+          <span className="inline"><button onClick={() => void always(wide.key, wide.ledgerGuid, true)} disabled={!!busy}>Save anyway</button><button className="quiet" onClick={() => setWide(null)}>Cancel</button></span></div>
+      )}
       {note && <p className="alert good" role="status">{note}</p>}
 
       <section>
@@ -178,7 +190,7 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
           {data.rules.length > 0 && (
             <section className="rules">
               <h2>Your rules ({data.rules.length})</h2>
-              <div className="sheet"><div className="scroll" ref={ruleList.box}><ul>{ruleList.shown.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" disabled={!!busy} onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul></div>{ruleList.pager}</div>
+              <div className="sheet"><div className="scroll" ref={ruleList.box}><ul>{ruleList.shown.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}{tooBroad(r.contains) && <> <span className="pill bad" title="Words like these are in many businesses' names, so the rule is not used. Delete it, and make one with the name.">Too broad: not used</span></>}</span><button className="quiet" disabled={!!busy} onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul></div>{ruleList.pager}</div>
             </section>
           )}
 

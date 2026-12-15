@@ -38,6 +38,7 @@ turned out wrong, some of which froze Tally.
   numbers or keys. Decisions are only added (an undo is a new one), and knowledge is worked out from them (`learn.ts`). A schema change is a new
   step at the end of `MIGRATIONS` in `server/knowledge/db.ts`; never edit a released one. Only the person's own decisions or rules may tick a line,
   and only while their record of being kept is good (`trustOf`). The head start from past vouchers only reads Tally.
+  Payee words of business words alone (`tooBroad` in `server/bank/payee.ts`) are never learned from, shared or made a rule.
   Shared knowledge (`server/knowledge/shared.ts`) is worked out from everyone's own on each read, never stored, and never ticks a line: it may hold
   only payee words with a kind of ledger, and statement headings with columns, never names, ledgers, amounts or companies.
 - Never add automatic retries to a write.

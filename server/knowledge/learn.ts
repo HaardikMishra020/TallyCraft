@@ -1,5 +1,6 @@
 // What the bank import has learned, worked out from the person's own decisions every time it is needed, so it can always be explained
 // and rebuilt. A decision is a line the person posted: its payee words, money in or out, and the ledger they chose. Nothing here posts.
+import { tooBroad } from '../bank/payee.ts';
 import type { BankType } from '../bank/suggest.ts';
 
 export type Source = 'posted' | 'history' | 'undo';
@@ -71,7 +72,7 @@ export const learnedKey = (direction: 'in' | 'out', key: string) => `${direction
 export function learned(decisions: Decision[], now: number): Map<string, Match[]> {
   const groups = new Map<string, Decision[]>();
   for (const d of effective(decisions).kept) {
-    if (!d.key) continue;
+    if (!d.key || tooBroad(d.key)) continue; // learned before business words alone were left out ("TRADERS")
     const k = learnedKey(d.direction, d.key);
     groups.set(k, [...(groups.get(k) ?? []), d]);
   }

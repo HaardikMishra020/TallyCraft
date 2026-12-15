@@ -1,6 +1,7 @@
 // Bank statement import: the file is read here in the browser, the app suggests a voucher for each line, the person checks them all,
 // and each approved line is posted through the same prepare and approve steps as a typed entry, one at a time. Lines Tally confirmed are
 // then reported to the server, which learns from them; lines the app is sure of come ticked next time.
+import { tooBroad } from '../../server/bank/payee.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Answer } from '../../server/bank/ask.ts';
 import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } from '../../server/bank/layouts.ts';
@@ -51,7 +52,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<Row[] | null>(null);
   const [rules, setRules] = useState<Rule[]>([]);
-  const [ruleFor, setRuleFor] = useState<{ row: number; contains: string } | null>(null);
+  /** A rule being written for a line; `warn` when it would also catch lines set to other ledgers, and whether it may be saved anyway. */
+  const [ruleFor, setRuleFor] = useState<{ row: number; contains: string; warn?: string; anyway?: boolean } | null>(null);
   const [aiNote, setAiNote] = useState('');
   const [learnNote, setLearnNote] = useState('');
   /** What happened to the last statement, once it was put away. */
@@ -204,20 +206,35 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
     void open(locked.name, locked.bytes, pw);
   }
 
-  async function saveRule() {
+  async function saveRule(sure = false) {
     if (!ruleFor) return;
     const r = rows.find((x) => x.row === ruleFor.row);
     if (!r?.counterGuid) return;
     setError('');
+    const words = ruleText(ruleFor.contains);
+    if (tooBroad(words)) {
+      setRuleFor({ ...ruleFor, anyway: false, warn: `"${words}" alone would catch every business with ${words.includes(' ') ? 'these words' : 'that word'} in its name. Add the name, such as "${r.ruleWords && !tooBroad(r.ruleWords) ? r.ruleWords : `ACME ${words}`}".` });
+      return;
+    }
+    // Lines of this statement set to another ledger that the rule would catch too.
+    const others = [...new Set(rows.filter((x) => x.row !== r.row && x.counterGuid && x.counterGuid !== r.counterGuid && ` ${ruleText(x.narration)} `.includes(` ${words} `))
+      .map((x) => (ledgers ?? []).find((l) => l.guid === x.counterGuid)?.name ?? ''))].filter(Boolean);
+    if (!sure && others.length) {
+      setRuleFor({ ...ruleFor, anyway: true, warn: `"${words}" is also in lines of this statement set to ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more` : ''}. Add more of the name, or save it anyway.` });
+      return;
+    }
     try {
-      const saved = await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: ruleFor.contains, ledgerGuid: r.counterGuid });
+      const saved = await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains: ruleFor.contains, ledgerGuid: r.counterGuid, sure });
       setRules(saved);
       const rule = saved.find((x) => x.ledgerGuid === r.counterGuid && ruleText(ruleFor.contains) === x.contains);
       // The other lines it fits, that nobody has chosen yet, take it now.
       if (rule) setRows((all) => all.map((x) => (!x.done && !x.counterGuid && ` ${ruleText(x.narration)} `.includes(` ${rule.contains} `)
         ? { ...choice(x, rule.ledgerGuid, r.type), how: 'rule', note: `Your rule: "${rule.contains}".`, changed: false } : x)));
       setRuleFor(null);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      // Shown by the rule, where the words can be changed: too broad, or also in past lines that went elsewhere (that one may be saved anyway).
+      setRuleFor({ ...ruleFor, warn: (e as Error).message, anyway: (e as { reply?: { wide?: boolean } }).reply?.wide === true });
+    }
   }
   async function deleteRule(contains: string) {
     try { setRules(await api<Rule[]>('bank/rules', { companyGuid: company.guid, contains, ledgerGuid: null })); } catch (e) { setError((e as Error).message); }
@@ -458,8 +475,10 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
                           : <LedgerPicker field={`bank-${r.row}`} label={`Other side, ${placeOf(r.row)}`} inRow ledgers={counterOptions(r)} value={r.counterGuid}
                               onChange={(g) => { set(r.row, (x) => choice(x, g)); setRuleFor(null); }} />}
                         {r.changed && r.counterGuid && !r.done && (ruleFor?.row === r.row
-                          ? <span className="rule"><label htmlFor={`rule-${r.row}`}>For every narration containing</label><input id={`rule-${r.row}`} value={ruleFor.contains} onChange={(e) => setRuleFor({ row: r.row, contains: e.target.value })} />
-                              <button onClick={() => void saveRule()} disabled={ruleFor.contains.trim().length < 3}>Save rule</button><button className="quiet" onClick={() => setRuleFor(null)}>Cancel</button></span>
+                          ? <span className="rule"><label htmlFor={`rule-${r.row}`}>For every narration containing</label><input id={`rule-${r.row}`} value={ruleFor.contains} onChange={(e) => setRuleFor({ row: r.row, contains: e.target.value })}
+                                aria-invalid={!!ruleFor.warn} aria-describedby={ruleFor.warn ? `rule-warn-${r.row}` : undefined} />
+                              {ruleFor.warn && <span className="rule-warn" id={`rule-warn-${r.row}`} role="alert">{ruleFor.warn}</span>}
+                              <button onClick={() => void saveRule(!!ruleFor.anyway)} disabled={ruleFor.contains.trim().length < 3 || (!!ruleFor.warn && !ruleFor.anyway)}>{ruleFor.anyway ? 'Save anyway' : 'Save rule'}</button><button className="quiet" onClick={() => setRuleFor(null)}>Cancel</button></span>
                           : <button className="link" onClick={() => setRuleFor({ row: r.row, contains: r.ruleWords })}>Always use for this narration…</button>)}
                       </td>
                       <td className="state">
@@ -487,7 +506,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
 
           {rules.length > 0 && (
             <details className="rules"><summary>Your rules for {company.name} ({rules.length})</summary>
-              <ul>{rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}</span><button className="quiet" onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
+              <ul>{rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}{tooBroad(r.contains) && <> <span className="pill bad" title="Words like these are in many businesses' names, so the rule is not used. Delete it, and make one with the name.">Too broad: not used</span></>}</span><button className="quiet" onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
             </details>
           )}
         </>

@@ -155,14 +155,15 @@ On a test company only, on the 1st, 2nd or 31st (Education mode):
    lump sums then fall back to "on account".
 Each new request goes into `catalog.ts` and `fromRelay`, then `npm run test:connector`, and a new connector app build.
 
-### Before Part A: fix the payee words
+### Before Part A: fix the payee words (1, 2 and 4 done)
 
-`ruleWordsOf` in `server/bank/suggest.ts` takes the first piece of 5 letters or more between separators, so `UPI/ACME/TRADERS/4839…`
-gives "TRADERS" and a decision for *ACME TRADERS* is learned against every "… TRADERS". Part A depends on these words, so first:
-1. join neighbouring plain-word pieces across `/` and `-` ("ACME" + "TRADERS");
-2. never a key of business words alone (TRADERS, ENTERPRISES, STORES, AGENCIES, SERVICES, INDUSTRIES, SONS, BROTHERS…);
-3. weigh rare words above common ones, from the person's own history;
-4. when a rule is saved, show the other lines and ledgers it would catch.
+`ruleWordsOf` in `server/bank/suggest.ts` took the first piece of 5 letters or more between separators, so `UPI/ACME/TRADERS/4839…`
+gave "TRADERS" and a decision for *ACME TRADERS* was learned against every "… TRADERS". Part A depends on these words, so first:
+1. Done: neighbouring plain-word pieces are joined across `/` and `-` ("ACME" + "TRADERS"), never across a number or onto a bank's code;
+2. Done: never a key or rule of business words alone (`server/bank/payee.ts`); ones learned or saved before are not used;
+3. Left for Part A's text matching: weigh rare words above common ones, from the person's own history (the bank import matches payee
+   words exactly today, so there is nothing to weigh yet);
+4. Done: before a rule is saved, the lines it would also catch that went to other ledgers are shown, and it is saved only on "Save anyway".
 
 ---
 

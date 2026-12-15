@@ -82,7 +82,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 270 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 273 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -129,6 +129,10 @@ Statement layouts are remembered per person once a file reads cleanly, the bank 
 headings alone. Phase 4: accounts on the server; the owner invites people, and each has their own connector, Tally, settings, key and knowledge.
 Phase 5: layouts and payee words 3 people agree on are suggested to everyone on the site (never ticked); the owner sees and can remove them.
 Not yet tried on the real Tally, a real bank's file or the live site. Shared narration patterns were left out until real files show the need.
+Payee words (`ruleWordsOf`) keep a name whole when the bank splits it (`UPI/ACME/TRADERS/…`); business words alone ("TRADERS", `server/bank/payee.ts`)
+are never learned from or made a rule, and ones from before are not used (marked "Too broad: not used" in the rule lists). A rule that would also catch
+lines that went to other ledgers is shown with them first, and saved only on "Save anyway". Changing how payee words are picked starts new keys
+for names banks split: what was learned for those under the old words is not found again and is learned anew.
 
 **Local model (Ollama, Qwen 2.5 3B), code done, not yet run with a real Ollama:** `server/assistant/ollama.ts`, tested on a pretend Ollama
 (`test/local-ai.test.ts`). Off unless `TALLY_CRAFT_LOCAL_AI=1` (README, "The local model"); `TALLY_CRAFT_LOCAL_AI_REMOVE=1` deletes the downloaded model, and Ollama's lines are in the app's log. Not yet tried: building the image (the Ollama

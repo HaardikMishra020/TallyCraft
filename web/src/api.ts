@@ -55,7 +55,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   }
   const data = await r.json();
   if (r.status === 401 && data.signIn) { location.reload(); throw new Error(data.error); } // server mode: the sign-in page
-  if (!r.ok) throw new Error(data.error);
+  if (!r.ok) throw Object.assign(new Error(data.error), { reply: data as Record<string, unknown> });
   return data;
 }
 

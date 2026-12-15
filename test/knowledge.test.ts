@@ -39,6 +39,14 @@ test('one choice is suggested, three in a row are sure, and a correction takes t
   assert.deepEqual([top(back)[0].ledgerName, top(back)[0].streak >= 3, top(back)[0].sure >= 0.7], ['Fuel', true, true], 'a change of mind wins after a few choices');
 });
 
+test('payee words of business words alone, learned before they were left out, do not count', () => {
+  const list = [dec('Staff Welfare', { key: 'TRADERS' }), dec('Fuel')];
+  const all = learned(list, NOW);
+  assert.equal(all.has(learnedKey('out', 'TRADERS')), false);
+  assert.equal(top(list)[0].ledgerName, 'Fuel');
+  assert.equal(keyOf('UPI/ACME/TRADERS/483920112345'), 'ACME TRADERS');
+});
+
 test('old decisions fade, decisions read from history count half, and an undo removes one', () => {
   const old = [dec('Vehicle', { at: NOW - 400 * DAY }), dec('Vehicle', { at: NOW - 399 * DAY }), dec('Vehicle', { at: NOW - 398 * DAY })];
   assert.ok(top(old)[0].sure < 0.7 && top(old, NOW - 397 * DAY)[0].sure >= 0.7);
@@ -225,6 +233,34 @@ test('a posted line is learned and used for the next line at once; nothing is le
     const after = await read();
     assert.deepEqual([after.lines[1].state, after.lines[1].counterGuid], ['entered', ''], 'after a change of mind it asks again');
     assert.ok(fs.readdirSync(path.join(dir, 'backups')).length >= 1);
+  } finally { stop(); }
+});
+
+test('words that would catch other ledgers\' lines: a rule of business words alone is refused, a wider one is warned of first', async () => {
+  // What was learned before the payee words were fixed: "TRADERS" for a line of ACME TRADERS.
+  const k = new Knowledge(path.join(dir, 'tally-craft.db'));
+  k.record(G, [decision('d1', { key: 'SHARMA TRADERS', direction: 'in', type: 'Receipt', ledgerGuid: SHARMA, ledgerName: 'Sharma Traders' }),
+    decision('d2', { key: 'TRADERS', ledgerGuid: WALKIN, ledgerName: 'Walk-in' })]);
+  k.close();
+  await start();
+  try {
+    const rule = (contains: string, ledgerGuid: string, sure?: boolean) => call('bank/rules', { companyGuid: G, contains, ledgerGuid, sure });
+    const broad = await rule('traders', WALKIN);
+    assert.equal(broad.code, 409);
+    assert.match(broad.body.error, /"TRADERS" alone would catch every business .* Add the name, such as "ACME TRADERS"/);
+    assert.equal(broad.body.wide, undefined, 'never saved, not even anyway');
+    assert.equal((await rule('TRADERS', WALKIN, true)).code, 409);
+
+    const wide = await rule('SHARMA', WALKIN);
+    assert.equal(wide.code, 409);
+    assert.equal(wide.body.wide, true);
+    assert.match(wide.body.error, /"SHARMA" is also in past lines that went to Sharma Traders\. The rule would send those to Walk-in too\./);
+    assert.deepEqual((await call(`bank/rules?company=${G}`)).body, [], 'not saved until the person says so');
+    assert.equal((await rule('SHARMA', WALKIN, true)).code, 200, 'saved anyway');
+    assert.equal((await rule('SHARMA TRADERS', SHARMA)).code, 200, 'the same ledger: no warning');
+
+    const view = (await call(`bank/knowledge?company=${G}`)).body;
+    assert.deepEqual(view.matches.map((m: any) => m.key), ['SHARMA TRADERS'], '"TRADERS" learned before no longer counts');
   } finally { stop(); }
 });
 

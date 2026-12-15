@@ -1,6 +1,7 @@
 // The bank statement import's part of the web service. It only reads Tally and suggests: each line the person approves is posted by the
 // browser through /api/entries, like a typed entry. The statement is held in memory for one request and never written anywhere.
 // After posting, the browser reports which drafts were bank lines; only drafts Tally confirmed are learned from (knowledge/).
+import { tooBroad } from './payee.ts';
 import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
 import type { Mine, NewDecision } from '../knowledge/db.ts';
@@ -121,8 +122,18 @@ export function bankRoutes(d: Deps) {
     const contains = ruleText(String(body?.contains ?? ''));
     if (body?.ledgerGuid === null) { d.knowledge.deleteRule(guid, contains); return d.knowledge.rules(guid); }
     if (contains.length < 3 || contains.length > 60) throw new Refused('A rule needs 3 to 60 letters from the narration.');
+    if (tooBroad(contains)) throw new Refused(`"${contains}" alone would catch every business with ${contains.includes(' ') ? 'these words' : 'that word'} in its name, such as Sharma Traders and Verma Traders. Add the name, such as "ACME ${contains}".`);
     const ledger = (await d.client.ledgers(guid)).find((l) => l.guid === body?.ledgerGuid);
     if (!ledger) throw new Refused('Choose a ledger for this rule.');
+    // Lines learned before whose payee words hold these words but went to another ledger: the rule would send those here too.
+    if (body?.sure !== true) {
+      const others = [...new Set(effective(d.knowledge.decisions(guid)).kept
+        .filter((x) => x.ledgerGuid !== ledger.guid && ` ${x.key} `.includes(` ${contains} `)).map((x) => x.ledgerName))];
+      if (others.length) {
+        const named = others.length > 3 ? `${others.slice(0, 3).join(', ')} and ${others.length - 3} more` : others.join(others.length === 2 ? ' and ' : ', ');
+        throw new Refused(`"${contains}" is also in past lines that went to ${named}. The rule would send those to ${ledger.name} too. Add more of the name, or save it anyway.`, { wide: true });
+      }
+    }
     const mine = d.knowledge.rules(guid);
     if (mine.length >= 500 && !mine.some((r) => r.contains === contains)) throw new Refused('A company can have at most 500 rules. Delete some first.');
     d.knowledge.saveRule(guid, { contains, ledgerGuid: ledger.guid, ledgerName: ledger.name });

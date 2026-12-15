@@ -9,7 +9,8 @@ import { createApp } from '../server/app.ts';
 import { job, masked, placeAnswer } from '../server/bank/ask.ts';
 import { rowsOf } from '../server/bank/file.ts';
 import { findHeader, findPeriod, guessColumns, readDate, readLines, readMoney, summaryFigures, type Line } from '../server/bank/lines.ts';
-import { entryBody, inNarration, ruleText, ruleWordsOf, suggest, type Facts } from '../server/bank/suggest.ts';
+import { tooBroad } from '../server/bank/payee.ts';
+import { entryBody, inNarration, keyOf, ruleText, ruleWordsOf, suggest, type Facts } from '../server/bank/suggest.ts';
 import type { Reader } from '../server/assistant/reader.ts';
 import type { Ledger, Voucher } from '../server/tally/client.ts';
 import { FakeTally } from './fake-tally.ts';
@@ -255,6 +256,26 @@ test('rules come first, and match whatever separates the words', () => {
   assert.equal(ruleWordsOf('NEFT CR-KKBK0000958-SHARMA TRADERS-TALLY CRAFT DEMO-KKBKN30310001'), 'SHARMA TRADERS');
   assert.equal(ruleWordsOf('RENT NOV 2026 - KAPOOR PROPERTIES'), 'KAPOOR PROPERTIES');
   assert.deepEqual(inNarration('UPI-HDFC-x@okhdfcbank', LEDGERS.filter((l) => l.kind === 'other')), [], 'a bank name never names a party');
+});
+
+test('a name split by the bank stays whole, and business words alone never say who', () => {
+  // Some banks put a / or - inside the name itself. "ACME" was dropped as too short, so "TRADERS" was learned for ACME TRADERS.
+  for (const n of ['UPI/ACME/TRADERS/483920112345', 'UPI-483920112345-ACME-TRADERS', 'UPI/DR/483920112345/ACME/TRADERS/HDFC', 'UPI/CR/41234/M/S ACME/TRADERS/SBIN',
+    'UPI/483920112345/ACME TRADERS', 'NEFT CR-HDFC0001234-ACME TRADERS-OUR CO-UTR123']) assert.equal(keyOf(n), 'ACME TRADERS', n);
+  assert.equal(ruleWordsOf('UPI/RAVI/KUMAR/412345678901/SBIN'), 'RAVI KUMAR', 'a short first name goes on into the next part');
+  assert.equal(ruleWordsOf('IMPS/P2A/412345/RAJ & SONS/ICIC'), 'RAJ & SONS', 'an & inside a name');
+  // Never across a number or onto a bank's code, and the old shapes are as they were.
+  assert.equal(ruleWordsOf('RENT NOV 2026 - KAPOOR PROPERTIES'), 'KAPOOR PROPERTIES');
+  assert.equal(ruleWordsOf('UPI/AMIT/SBIN/412345678901'), 'AMIT');
+  assert.equal(ruleWordsOf('UPI/CR/412345678901/ACME TRAD/SBIN/acme@oksbi/Payment'), 'ACME TRAD');
+  assert.equal(ruleWordsOf('NEFT CR-KKBK0000958-SHARMA TRADERS-TALLY CRAFT DEMO-KKBKN30310001'), 'SHARMA TRADERS');
+  // Business words alone, or a bank's code, are no payee: nothing is learned from such a line.
+  for (const n of ['UPI/412345678901/TRADERS/okaxis', 'UPI-412345678901-ENTERPRISES', 'IMPS/412345/& SONS/ICIC']) assert.equal(keyOf(n), '', n);
+  assert.deepEqual(['TRADERS', 'traders', 'M/S TRADERS & SONS', 'Enterprises Pvt Ltd', ''].map(tooBroad), [true, true, true, true, true]);
+  assert.deepEqual(['ACME TRADERS', 'SHARMA', 'BAJAJ FINANCE LTD'].map(tooBroad), [false, false, false]);
+  // A rule saved before this (business words alone) is not used: Verma & Sons is found by its name instead.
+  const rules = [{ contains: 'SONS', ledgerGuid: 'g-Salary', ledgerName: 'Salary' }];
+  assert.deepEqual([one('UPI/412345/VERMA & SONS/ICIC', -500, facts({ rules })).how, one('UPI/412345/VERMA & SONS/ICIC', -500, facts({ rules })).ledger], ['name', 'Verma & Sons']);
 });
 
 test('the AI gets only narrations, numbers hidden, and its answer is kept only where the narration says it', () => {
