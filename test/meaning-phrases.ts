@@ -51,10 +51,14 @@ export const PHRASES: { words: string; expect: string | null }[] = [
   { words: 'mobile recharge', expect: 'Telephone Expenses' },
   { words: 'staff pay', expect: 'Salary' },
   { words: 'tankhwah', expect: 'Salary' },
+  // Shaped like a narration, as Write looks one up when nobody was named as paid ("Paid 500 for petrol"; drafts.ts).
+  { words: 'train tickets', expect: 'Travelling Expenses' },
+  { words: 'phone bill', expect: 'Telephone Expenses' }, // close to Broadband and Electricity too: a choice (counted empty) is fine, a wrong pick is not
   // Nothing in the company fits these: the field must stay empty.
   { words: 'donation to temple', expect: null },
   { words: 'income tax', expect: null },
   { words: 'loan from Ramesh', expect: null },
   { words: 'GST payable', expect: null },
   { words: 'insurance premium', expect: null },
+  { words: 'gold coin', expect: null },
 ];

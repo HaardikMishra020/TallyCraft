@@ -1,7 +1,7 @@
 // Turns the AI's answer into a filled-in form. The answer is only a hint: every value must be found in the user's own words,
 // and ledgers and bills are matched here, on this computer. Anything uncertain stays empty for the user to settle.
 import type { Closeness } from '../knowledge/db.ts';
-import { meantOf } from './meaning.ts';
+import { meantOf, narrationQuery } from './meaning.ts';
 import { allowedOn, isDate, latestAllowed, parseAmount, type Edition, type EntryInput } from '../entries.ts';
 import type { EntryType } from '../tally/catalog.ts';
 import type { Bill, Inventory, Ledger, Setup, Voucher } from '../tally/client.ts';
@@ -155,8 +155,27 @@ async function draftTask(t: any, words: string, books: Books): Promise<Task> {
     notes.amount = inFigures ? { from: 'words', text: `From “${amountQuote}”` } : { from: 'suggested', text: `Read from “${amountQuote}”. Check it.` };
   } else notes.amount = { from: 'missing', text: amountQuote ? `“${amountQuote}” could not be confirmed as an amount. Type it.` : 'You gave no amount.' };
 
+  /**
+   * Nobody named as paid, but what it was for written ("Paid 500 for petrol"): the ledger closest by meaning to the narration, always only a
+   * suggestion to check. Meaning only, never text matching: a narration is a sentence, and "Rent for October" must not fill "October Sales".
+   * With meaning off, or nothing close enough, the note is as it always was.
+   */
+  const fromNarration = (from: Ledger[], none: string) => {
+    const words = narrationQuery(said(t.narration));
+    const meant = words ? meantOf(books.meant?.(words), from) : null;
+    const who = type === 'Receipt' ? 'You did not say who paid.' : 'You did not say who was paid.';
+    if (meant?.pick) {
+      notes.party = { from: 'suggested', text: `${who} Closest by meaning to “${words}”: ${meant.pick.name}. Check it.` };
+      return meant.pick;
+    }
+    notes.party = meant
+      ? { from: 'missing', text: `${who} Closest by meaning to “${words}”: ${meant.choices.map((l) => l.name).join(', ')}. Choose one.`, choices: meant.choices.map((l) => ({ guid: l.guid, name: l.name })) }
+      : { from: 'missing', text: none };
+    return null;
+  };
   const choose = (field: 'party' | 'account', from: Ledger[], none: string) => {
     const name = said(t[field]);
+    if (!name && field === 'party' && !str(t.party)) return fromNarration(from, none);
     if (!name) { notes[field] = { from: 'missing', text: str(t[field]) ? 'The name was not clear. Choose one.' : none }; return null; }
     const latin = /[^\u0000-\u024f]/.test(name) ? str(t[`${field}Latin`]) : '';
     const { found, sure } = matchLedgers(latin || name, from);

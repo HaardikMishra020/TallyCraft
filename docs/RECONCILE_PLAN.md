@@ -333,6 +333,12 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   record is called that (`matchNames` found nothing), the closest record the field can take is at least `FLOOR` close, and `LEAD` ahead of the next:
   "No ledger is called “tea and snacks”. Closest by meaning: Staff Welfare. Check it." Otherwise up to three are offered to choose from, or the
   field stays empty as before. `FLOOR` 0.6 and `LEAD` 0.05 were then confirmed by the measurement with bge-m3 (below).
+- **What it was for, when nobody was named** (added 16 Dec 2026, from the meaning demo): "Paid 500 for petrol" comes back with no party and
+  the narration "petrol", a fair reading of the prompt. For a receipt or payment whose party the AI left empty, the narration (numbers out,
+  at most 80 characters: `narrationQuery`) is looked up too, and the closest ledger is filled in only as a suggestion: "You did not say who
+  was paid. Closest by meaning to “petrol”: Vehicle Running Expenses. Check it." (bge-m3 on the demo company: 0.67, next 0.46). Several close:
+  a choice; none: the old note. By meaning only, never text matching ("Rent for October" must not fill "October Sales"); never when the AI
+  gave a party, never for the cash or bank side, journals or other voucher types; with meaning off, exactly as before.
 - **The measurement** (`tools/measure-meaning.ts`, phrases in `test/meaning-phrases.ts`): 23 phrases with a ledger, English, Hinglish and Devanagari,
   and 5 with none, on a made-up company. It counts right, wrong and empty by text alone and with meaning for a range of floors and leads, prints the
   three closest for each phrase, and passes only with at least 5 more right than text alone and at most 1 wrong. Nothing is kept.

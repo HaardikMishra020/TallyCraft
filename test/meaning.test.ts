@@ -26,6 +26,7 @@ const MEANINGS: string[][] = [
   ['internet', 'broadband', 'wifi', 'fibre'],
   ['petrol', 'diesel', 'van', 'vehicle'],
   ['rent', 'kiraya'],
+  ['interest'],
 ];
 /** A vector with one place for each meaning, and a little of everything so that no vector is all zeros. */
 export function vectorOf(text: string): number[] {
@@ -226,18 +227,18 @@ test('the embedder: the local Ollama only, in parts, one request at a time with 
   await assert.rejects(ollamaEmbedder({ base: 'http://127.0.0.1:9', model: 'bge-m3' }).embed(['tea']), /not answering/);
 });
 
-const books = (meant?: Books['meant']): Books => ({
-  edition: 'full', today: '20261210', ledgers: LEDGERS, openBills: async () => [], meant,
+const books = (meant?: Books['meant'], ledgers = LEDGERS): Books => ({
+  edition: 'full', today: '20261210', ledgers, openBills: async () => [], meant,
   setup: async () => ({ types: [{ guid: 't-s', name: 'Sales', base: 'Sales', own: false, active: true, numbering: 'Automatic', optional: false }], groups: [], items: [], godowns: [] }),
   inventory: async () => { throw new Error('not read'); }, vouchers: async () => { throw new Error('not read'); },
 });
 const payment = (party: string) => ({ tasks: [{ kind: 'payment', quote: '', party, partyLatin: null, account: null, accountLatin: null, mode: 'cash', amount: '500', amountQuote: '500',
   date: null, dateQuote: null, reference: null, bills: [], narration: null }] });
 /** Scores as the app works them out, from the pretend vectors. */
-async function scored(names: string[]) {
+async function scored(names: string[], ledgers = LEDGERS) {
   const k = new Knowledge(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tally-meaning-')), 'tally-craft.db'));
   const m = new Meaning(pretend());
-  await m.refresh('1', k, 'c1', LEDGERS, async () => ({ items: [], vouchers: [] }));
+  await m.refresh('1', k, 'c1', ledgers, async () => ({ items: [], vouchers: [] }));
   const map = await m.closest(k, 'c1', names);
   k.close();
   return (name: string) => map.get(name);
@@ -259,6 +260,63 @@ test('on the Write page: the closest ledger by meaning is filled in only as a su
   const [s] = await draftTasks(sale, 'Sold 900 to Sharma for wifi', books(await scored(['Sharma', 'wifi']))) as any[];
   assert.equal(s.values.lines[0].ledgerGuid, 'g-Broadband Charges');
   assert.deepEqual(s.notes.find((n: any) => n.label === 'Ledger'), { label: 'Ledger', from: 'suggested', text: 'No ledger is called “wifi”. Closest by meaning: Broadband Charges. Check it.' });
+});
+
+// "Paid 500 for petrol": the AI reads "petrol" as what it was for, not who was paid. The narration is then looked up by meaning.
+const forWhat = (kind: 'payment' | 'receipt', party: string | null, narration: string | null, amount = '500') => ({ tasks: [{ kind, quote: '', party, partyLatin: null,
+  account: null, accountLatin: null, mode: 'cash', amount, amountQuote: amount, date: null, dateQuote: null, reference: null, bills: [], narration }] });
+
+test('what is looked up: a receipt\'s or payment\'s narration only when no party was given, without its numbers', () => {
+  assert.deepEqual(namesIn(forWhat('payment', null, 'petrol 500')), ['petrol']);
+  assert.deepEqual(namesIn(forWhat('receipt', '  ', 'bank interest')), ['bank interest'], 'blank is no party');
+  assert.deepEqual(namesIn(forWhat('payment', 'Sharma', 'petrol')), ['Sharma'], 'a party was named: only the name');
+  assert.deepEqual(namesIn({ tasks: [{ kind: 'voucher', voucherType: 'journal', party: null, narration: 'petrol' }, { kind: 'stockItem', name: 'Shirt', narration: 'petrol' }] }), [],
+    'not for journals or other kinds');
+  assert.deepEqual(namesIn(forWhat('payment', null, `petrol ${'and more '.repeat(12)}`)), [], 'too long for a name');
+});
+
+test('on the Write page: nobody named as paid, so what it was for suggests the ledger by meaning, never by text and never as the person\'s words', async () => {
+  const meant = await scored(['petrol', 'petrol and wifi', 'gold coin', 'Gupta']);
+  const [p] = await draftTasks(forWhat('payment', null, 'petrol'), 'Paid 500 cash for petrol', books(meant)) as any[];
+  assert.equal(p.values.partyGuid, 'g-Vehicle Running Expenses');
+  assert.deepEqual(p.notes.party, { from: 'suggested', text: 'You did not say who was paid. Closest by meaning to “petrol”: Vehicle Running Expenses. Check it.' });
+  assert.equal(p.values.narration, 'petrol', 'the narration keeps the words');
+
+  const [two] = await draftTasks(forWhat('payment', null, 'petrol and wifi'), 'Paid 500 cash for petrol and wifi', books(meant)) as any[];
+  assert.equal(two.values.partyGuid, '');
+  assert.equal(two.notes.party.from, 'missing');
+  assert.match(two.notes.party.text, /^You did not say who was paid\. Closest by meaning to “petrol and wifi”: .+\. Choose one\.$/);
+  assert.deepEqual(two.notes.party.choices.map((c: any) => c.name).sort(), ['Broadband Charges', 'Vehicle Running Expenses']);
+
+  // Nothing at FLOOR or above (the pretend vectors cannot say "unrelated", so the scores are given as a real model would).
+  const far = (name: string) => (name === 'gold coin' ? LEDGERS.map((l) => ({ ref: l.guid, kind: 'ledger' as const, score: FLOOR - 0.1 })) : meant(name));
+  const [gold] = await draftTasks(forWhat('payment', null, 'gold coin'), 'Bought a gold coin for 500 cash', books(far)) as any[];
+  assert.deepEqual([gold.values.partyGuid, gold.notes.party], ['', { from: 'missing', text: 'You did not say who or what was paid.' }], 'nothing close: as before');
+
+  const [named] = await draftTasks(forWhat('payment', 'Gupta', 'petrol'), 'Paid 500 cash to Gupta for petrol', books(meant)) as any[];
+  assert.equal(named.values.partyGuid, '', 'a name given: the narration is no second try');
+  assert.match(named.notes.party.text, /^No ledger is called “Gupta”/);
+  assert.ok(!/petrol|Vehicle/.test(named.notes.party.text), named.notes.party.text);
+
+  const [unclear] = await draftTasks(forWhat('payment', 'Mehta', 'petrol'), 'Paid 500 cash for petrol', books(meant)) as any[];
+  assert.deepEqual([unclear.values.partyGuid, unclear.notes.party.text], ['', 'The name was not clear. Choose one.'], 'a name the person never wrote: as before');
+  assert.equal(unclear.values.accountGuid, 'g-Cash', 'the cash side as before, never from the narration');
+
+  const [off] = await draftTasks(forWhat('payment', null, 'petrol'), 'Paid 500 cash for petrol', books()) as any[];
+  assert.deepEqual([off.values.partyGuid, off.notes.party], ['', { from: 'missing', text: 'You did not say who or what was paid.' }], 'meaning off: as before');
+
+  // Text matching is never tried on a narration: "Rent for October" must not fill a ledger that merely shares a word.
+  const october = [...LEDGERS, led('October Sales', 'Sales Accounts')];
+  const [rent] = await draftTasks(forWhat('payment', null, 'October'), 'Paid 500 cash for October', books(undefined, october)) as any[];
+  assert.equal(rent.values.partyGuid, '');
+});
+
+test('a receipt with nobody named: "Received 1,873 bank interest" suggests Interest Received, and the note says who paid', async () => {
+  const ledgers = [...LEDGERS, led('Interest Received', 'Indirect Incomes')];
+  const meant = await scored(['bank interest'], ledgers);
+  const [r] = await draftTasks(forWhat('receipt', null, 'bank interest', '1,873'), 'Received 1,873 cash bank interest', books(meant, ledgers)) as any[];
+  assert.equal(r.values.partyGuid, 'g-Interest Received');
+  assert.deepEqual(r.notes.party, { from: 'suggested', text: 'You did not say who paid. Closest by meaning to “bank interest”: Interest Received. Check it.' });
 });
 
 test('through the web service: the vectors are made in the background from Tally, used on the next request, and the AI never sees a ledger', async () => {

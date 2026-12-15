@@ -85,7 +85,20 @@ export function stampOf(ledgers: Ledger[]): string {
   return createHash('sha256').update(ledgers.map((l) => `${l.guid}:${l.alterId}`).sort().join('|')).digest('hex').slice(0, 32);
 }
 
-/** The ledger and item names the AI read from the person's words, to look up by meaning. */
+/**
+ * What a receipt's or payment's narration is looked up by when nobody was named as paid ("Paid 500 for petrol": party empty, narration
+ * "petrol"): its words without numbers, as narrations are embedded (plain), so "petrol 500" and "petrol" read alike. '' when too long or
+ * too little is left. drafts.ts asks for the same text.
+ */
+export function narrationQuery(narration: unknown): string {
+  const q = typeof narration === 'string' ? plain(narration) : '';
+  return q.length <= 80 ? q : '';
+}
+
+/**
+ * The ledger and item names the AI read from the person's words, to look up by meaning; and for a receipt or payment with no party at
+ * all, its narration (narrationQuery), so what it was for can suggest the ledger. Only names and those words, embedded on this server.
+ */
 export function namesIn(answer: unknown): string[] {
   const out = new Set<string>();
   const walk = (x: unknown, depth: number) => {
@@ -96,6 +109,13 @@ export function namesIn(answer: unknown): string[] {
     }
   };
   walk(answer, 0);
+  const tasks = (answer as { tasks?: unknown })?.tasks;
+  for (const t of Array.isArray(tasks) ? tasks : []) {
+    if (out.size >= MAX_NAMES) break;
+    const party = typeof t?.party === 'string' ? t.party.trim() : '';
+    const q = (t?.kind === 'receipt' || t?.kind === 'payment') && !party ? narrationQuery(t.narration) : '';
+    if (q) out.add(q);
+  }
   return [...out].slice(0, MAX_NAMES);
 }
 
