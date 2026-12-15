@@ -106,8 +106,11 @@ On the server, in a container (the `Dockerfile` here, Node 26):
   The image grows by about 80 MB (only Ollama's CPU parts are kept), and `/data` by the model's 2 GB.
 - **Finding ledgers by meaning (off until measured):** `TALLY_CRAFT_MEANING_MODEL=bge-m3` with `TALLY_CRAFT_LOCAL_AI=1` also downloads that embedding
   model (about 1.2 GB) after the other, and Write then offers "Closest by meaning: Staff Welfare" when no ledger is called what you wrote. The ledger
-  names and narrations are embedded on the server only; the database keeps the numbers, not the words. Before turning it on for people, run
+  names and narrations are embedded on the server only; the database keeps the numbers, not the words. A narration counts only for the expense or
+  income ledger on its voucher, never for the party or payable on the other side. The vectors are made again when a ledger changes, when vouchers
+  were posted (at most every 5 minutes; a company of 40 ledgers takes about 7 seconds), and weekly. Before turning it on for people, run
   `npm run measure-meaning bge-m3` in the container: it prints how often it fills the right ledger and the wrong one, and PASS or FAIL.
+  Measured 15 Dec 2026: PASS, 19 right and 1 wrong against 5 by text alone; on demo books shaped like real ones, 12 of 13 phrases right.
 - **How slow:** measured on a small shared server, a sentence in Write took about 2 minutes, and asking the column names of a statement about
   30 seconds. Bank narrations go 5 at a time. An answer is stopped after 10 minutes. The page shows how long it has been and stays usable.
 - **How good:** a small model is wrong more often than Claude or Groq. As with them, its answer only fills in a form that you check, and

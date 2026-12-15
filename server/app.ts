@@ -119,13 +119,15 @@ export function createApp(config: Config, o: Options) {
     if (!chosen || key === null || key === undefined || (needsKey(chosen) && !key)) throw new Refused('Choose an AI provider and add your key in Settings first.');
     return key;
   };
-  /** Makes the company's vectors again in the background when its ledgers changed or they are old (meaning.ts). */
+  /** Makes the company's vectors again in the background when its ledgers or vouchers changed, or they are old (meaning.ts, refresh). */
   const refreshMeaning = (guid: string, ledgers: Ledger[]) => {
+    if (!meaning) return;
     const today = localToday();
-    void meaning?.refresh(String(user), knowledge.as(user), guid, ledgers, async () => ({
+    const problem = (e: Error) => console.error('Ledgers by meaning, not made:', e.message);
+    void client.company(guid).then((c) => meaning.refresh(String(user), knowledge.as(user), guid, ledgers, async () => ({
       items: (await client.inventory(guid)).items.map((i) => ({ guid: i.guid, name: i.name, names: i.names, under: i.under })),
       vouchers: await client.vouchers(guid, `${Number(today.slice(0, 4)) - 1}${today.slice(4, 6)}01`, today),
-    }), (e) => console.error('Ledgers by meaning, not made:', e.message));
+    }), problem, c.vouchers)).catch(problem);
   };
   /** How close each ledger and item is to each text, with the vectors there are; null when off or the model cannot answer. Text matching still works then. */
   const meantFor = async (guid: string, texts: string[]): Promise<Map<string, Closeness[]> | null> => {

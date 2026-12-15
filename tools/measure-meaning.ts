@@ -4,6 +4,8 @@
 // For each phrase it counts whether the field is filled with the right ledger, a wrong one, or left empty: by text alone (as now), and with
 // meaning for a range of FLOOR and LEAD values. It passes when, with the values in meaning.ts, meaning fills clearly more fields right
 // (at least 5 more of the phrases than text alone) and at most 1 wrongly. Nothing is kept: the vectors go in a temporary file.
+// Each made-up voucher has two sides (Dr the expense, Cr Expenses Payable), as real ones do: with one side only, it once missed that a
+// narration given to both made every expense tie with the payable.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,16 +14,17 @@ import { embedderFrom } from '../server/assistant/embed.ts';
 import { FLOOR, LEAD, Meaning, meantOf } from '../server/assistant/meaning.ts';
 import { Knowledge } from '../server/knowledge/db.ts';
 import type { Ledger, Voucher } from '../server/tally/client.ts';
-import { LEDGERS, PHRASES } from '../test/meaning-phrases.ts';
+import { LEDGERS, OTHER_SIDE, PHRASES } from '../test/meaning-phrases.ts';
 
 const model = process.argv[2] ?? process.env.TALLY_CRAFT_MEANING_MODEL;
 if (!model) { console.error('Name the embedding model: node tools/measure-meaning.ts bge-m3'); process.exit(2); }
 const embedder = embedderFrom({ TALLY_CRAFT_MEANING_MODEL: model, TALLY_CRAFT_OLLAMA_URL: process.env.TALLY_CRAFT_OLLAMA_URL || 'http://127.0.0.1:11434' })!;
 
-const ledgers: Ledger[] = LEDGERS.map((l, i) => ({ guid: `m-${i}`, name: l.name, group: l.group, billWise: false, balance: 0, kind: 'other', builtIn: '', names: [l.name], opening: 0, dutyHead: '', alterId: 1, openingBills: false }));
+const ledgers: Ledger[] = LEDGERS.map((l, i) => ({ guid: `m-${i}`, name: l.name, group: l.group, billWise: false, balance: 0, kind: 'other', builtIn: l.group, names: [l.name], opening: 0, dutyHead: '', alterId: 1, openingBills: false }));
 const vouchers: Voucher[] = LEDGERS.flatMap((l, i) => (l.narrations ?? []).map((narration, j): Voucher => ({
   guid: `v-${i}-${j}`, masterId: i * 100 + j, alterId: 1, type: 'Journal', number: '1', date: '20261201', party: l.name, narration, total: 100,
-  lines: [{ ledger: l.name, paise: 100, bills: [], bank: [] }], reference: '', items: null, cancelled: false, optional: false, postDated: false, ref: {} as any, extras: [] as any,
+  // Two sides, as every real voucher has: a narration must not make the payable look like the expense (meaning.ts, textsOf).
+  lines: [{ ledger: l.name, paise: -100, bills: [], bank: [] }, { ledger: OTHER_SIDE, paise: 100, bills: [], bank: [] }], reference: '', items: null, cancelled: false, optional: false, postDated: false, ref: {} as any, extras: [] as any,
 })));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-measure-'));

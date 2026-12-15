@@ -1,22 +1,36 @@
 // Ledgers by meaning (docs/RECONCILE_PLAN.md, Part B): when no ledger or item is called what the person wrote ("tea and snacks"), the
 // closest by meaning is offered ("Staff Welfare"), never as the person's own words. Each company's ledgers and stock items are embedded on
-// this server (embed.ts): their names, other names and group, and the narrations typed in Tally on vouchers to them in the last 12 months
-// (numbers taken out, bank and cash vouchers left out). Nothing here is sent to the AI the person chose, and only vectors are stored.
-// Off unless the server names an embedding model (TALLY_CRAFT_MEANING_MODEL) and Ollama, and sqlite-vec loads. Without it, matching by
-// text works as before.
+// this server (embed.ts): their names, other names and group, and the narrations typed in Tally on vouchers in the last 12 months (numbers
+// taken out, bank and cash vouchers left out). A narration goes only to the voucher's expense and income ledgers (REVENUE), the ones it
+// describes: never to the party, payable, loan or tax on the other side. Given to both sides, "Dr Staff Welfare, Cr Expenses Payable: Tea
+// and biscuits for staff" made "tea and snacks" score Staff Welfare and Expenses Payable exactly the same, so nothing was ever picked
+// (measured with bge-m3 on 15 Dec 2026: on demo books shaped like real ones, 2 or 3 of 13 phrases right before, 12 of 13 after).
+// Nothing here is sent to the AI the person chose, and only vectors are stored. Off unless the server names an embedding model
+// (TALLY_CRAFT_MEANING_MODEL) and Ollama, and sqlite-vec loads. Without it, matching by text works as before.
 import { createHash } from 'node:crypto';
 import type { Closeness, MeaningRow } from '../knowledge/db.ts';
 import type { Ledger, Voucher } from '../tally/client.ts';
 import type { Embedder } from './embed.ts';
 
-/** Offered only at this closeness or more (1 is the same meaning), and picked only with this lead over the next. To be set from what
- *  tools/measure-meaning.ts finds with the real model: these first values are a guess. */
+/** Offered only at this closeness or more (1 is the same meaning), and picked only with this lead over the next. Set from what
+ *  tools/measure-meaning.ts found with bge-m3 (15 Dec 2026): the best balance, 19 right and 1 wrong of the phrases, against 5 by text alone. */
 export const FLOOR = 0.6;
 export const LEAD = 0.05;
 /** At most this many narrations for each ledger, the latest first. */
 export const PER_LEDGER = 20;
-/** Made again after this long even when no ledger changed, for new narrations and stock items. */
+/** Made again after this long even when no ledger changed, for new stock items. */
 const STALE_MS = 7 * 864e5;
+/**
+ * Made again when vouchers were posted or altered (Tally's voucher counter moved), but at most once in this long. Each build reads the
+ * last 12 months' vouchers and embeds every text again, one request at a time through the local Ollama (inTurn): a company of 40 ledgers
+ * and 35 texts took 7 seconds on one thread. So a busy company costs at most one such build every few minutes.
+ */
+export const VOUCHERS_GAP_MS = 5 * 60_000;
+/**
+ * Tally's own expense and income groups (Ledger.builtIn: the reserved group a ledger is under, through any groups made under it). Only
+ * these ledgers get narrations: a narration says what was bought or sold, which is what the expense or income ledger is.
+ */
+export const REVENUE = new Set(['Sales Accounts', 'Purchase Accounts', 'Direct Expenses', 'Indirect Expenses', 'Direct Incomes', 'Indirect Incomes']);
 const MAX_NAMES = 30;
 
 export type Item = { guid: string; name: string; names: string[]; under: string };
@@ -35,7 +49,10 @@ export function plain(narration: string): string {
   return (s.match(/\p{L}/gu)?.length ?? 0) >= 3 ? s.slice(0, 200) : '';
 }
 
-/** What is embedded for a company: one text for each ledger's and item's names, and its own narrations. */
+/**
+ * What is embedded for a company: one text for each ledger's and item's names, and for each expense or income ledger the narrations of
+ * its vouchers (parties, payables, loans, taxes and other balance sheet ledgers get only their names).
+ */
 export function textsOf(src: Source): Text[] {
   const out: Text[] = [];
   const usable = src.ledgers.filter((l) => l.group !== 'Primary');
@@ -50,7 +67,7 @@ export function textsOf(src: Source): Text[] {
     const named = [...new Set([v.party, ...(v.lines ?? []).map((x) => x.ledger)])].map((n) => byName.get(n)).filter((l): l is Ledger => !!l);
     if (named.some((l) => l.kind !== 'other')) continue; // bank and cash vouchers say little about the other ledger
     for (const l of named) {
-      if (l.dutyHead) continue;
+      if (l.dutyHead || !REVENUE.has(l.builtIn)) continue;
       const mine = said.get(l.guid) ?? new Set<string>();
       if (mine.size < PER_LEDGER) mine.add(text);
       said.set(l.guid, mine);
@@ -63,7 +80,7 @@ export function textsOf(src: Source): Text[] {
 /** What a bank line is looked up by: its payee words when the app found some, else its narration without numbers. Stays on the server. */
 export const queryOf = (key: string, narration: string) => key.trim() || plain(narration);
 
-/** Changes whenever a ledger is added, removed, renamed or altered. */
+/** Changes whenever a ledger is added, removed, renamed or altered. The stored stamp adds the voucher counter after a "|" (refresh). */
 export function stampOf(ledgers: Ledger[]): string {
   return createHash('sha256').update(ledgers.map((l) => `${l.guid}:${l.alterId}`).sort().join('|')).digest('hex').slice(0, 32);
 }
@@ -106,14 +123,23 @@ export class Meaning {
   /** Whether this person's vectors for the company are being made. */
   building(who: string, companyGuid: string) { return this.#building.has(`${who}|${companyGuid}`); }
 
-  /** Makes the vectors again, in the background, when the ledgers changed or they are old. Never throws: `problem` hears why it failed. */
-  refresh(who: string, store: Store, companyGuid: string, ledgers: Ledger[], load: () => Promise<Omit<Source, 'ledgers'>>, problem: (e: Error) => void = () => {}): Promise<void> {
+  /**
+   * Makes the vectors again, in the background: when a ledger changed, when vouchers were posted or altered (`vouchers`, Tally's voucher
+   * counter, AltVchId: 0 when Tally gives none, R26) but no sooner than VOUCHERS_GAP_MS after the last build, or when they are a week old.
+   * Never throws: `problem` hears why it failed.
+   */
+  refresh(who: string, store: Store, companyGuid: string, ledgers: Ledger[], load: () => Promise<Omit<Source, 'ledgers'>>, problem: (e: Error) => void = () => {}, vouchers = 0): Promise<void> {
     const key = `${who}|${companyGuid}`;
     const running = this.#building.get(key);
     if (running) return running;
-    const stamp = stampOf(ledgers);
+    const stamp = `${stampOf(ledgers)}|${vouchers}`;
     const now = store.meaningSet(companyGuid, this.model);
-    if (now && now.stamp === stamp && this.#now() - now.built < STALE_MS) return Promise.resolve();
+    if (now) {
+      const age = this.#now() - now.built;
+      const [ledgersThen, vouchersThen] = now.stamp.split('|');
+      const fresh = ledgersThen === stampOf(ledgers) && age < STALE_MS && (vouchersThen === String(vouchers) || age < VOUCHERS_GAP_MS);
+      if (fresh) return Promise.resolve();
+    }
     const work = (async () => {
       const texts = textsOf({ ledgers, ...await load() });
       const vectors = texts.length ? await this.#embedder.embed(texts.map((t) => t.text)) : [];

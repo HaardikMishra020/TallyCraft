@@ -1,7 +1,10 @@
 // Made-up ledgers and the words people write for them, to measure finding ledgers by meaning (tools/measure-meaning.ts) and to test it.
 // `expect` is the ledger that should be filled in; null means none fits, and the field should stay empty.
 
-/** A made-up company: ledger name, group, and narrations typed on its vouchers. */
+/**
+ * A made-up company: ledger name, group (Tally's own), and narrations typed on its vouchers. Each voucher has two sides, as in real books:
+ * Dr the ledger with the narration, Cr OTHER_SIDE (tools/measure-meaning.ts), so a narration given to both sides shows up as a tie.
+ */
 export const LEDGERS: { name: string; group: string; narrations?: string[] }[] = [
   { name: 'Staff Welfare', group: 'Indirect Expenses', narrations: ['Tea and biscuits for staff', 'Diwali sweets for staff', 'Lunch for team'] },
   { name: 'Broadband Charges', group: 'Indirect Expenses', narrations: ['Airtel fibre bill', 'Wifi recharge for office'] },
@@ -19,7 +22,10 @@ export const LEDGERS: { name: string; group: string; narrations?: string[] }[] =
   { name: 'Purchase', group: 'Purchase Accounts' },
   { name: 'Sharma Traders', group: 'Sundry Debtors' },
   { name: 'Verma & Sons', group: 'Sundry Creditors' },
+  { name: 'Expenses Payable', group: 'Current Liabilities' },
 ];
+/** The other side of every made-up voucher. */
+export const OTHER_SIDE = 'Expenses Payable';
 
 export const PHRASES: { words: string; expect: string | null }[] = [
   { words: 'tea and snacks', expect: 'Staff Welfare' },

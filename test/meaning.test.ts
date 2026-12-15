@@ -13,7 +13,7 @@ import { jobFor, runTool } from '../server/reconcile/agent.ts';
 import { settle } from '../server/reconcile/categories/flow.ts';
 import { draftTasks, type Books } from '../server/assistant/drafts.ts';
 import { BATCH, embedderFrom, EmbedProblem, ollamaEmbedder, type Embedder } from '../server/assistant/embed.ts';
-import { FLOOR, Meaning, meantOf, namesIn, PER_LEDGER, plain, stampOf, textsOf, type Source } from '../server/assistant/meaning.ts';
+import { FLOOR, Meaning, meantOf, namesIn, PER_LEDGER, plain, stampOf, textsOf, VOUCHERS_GAP_MS, type Source } from '../server/assistant/meaning.ts';
 import { ollama } from '../server/assistant/ollama.ts';
 import type { Reader } from '../server/assistant/reader.ts';
 import { Knowledge } from '../server/knowledge/db.ts';
@@ -36,7 +36,7 @@ export function vectorOf(text: string): number[] {
 const pretend = (log: string[][] = []): Embedder => ({ model: 'pretend-embed', embed: async (texts) => { log.push(texts); return texts.map((t) => Float32Array.from(vectorOf(t))); } });
 
 const led = (name: string, group: string, kind: Ledger['kind'] = 'other', over: Partial<Ledger> = {}): Ledger =>
-  ({ guid: `g-${name}`, name, group, billWise: false, balance: 0, kind, builtIn: '', names: [name], opening: 0, dutyHead: '', alterId: 3, openingBills: false, ...over });
+  ({ guid: `g-${name}`, name, group, billWise: false, balance: 0, kind, builtIn: group, names: [name], opening: 0, dutyHead: '', alterId: 3, openingBills: false, ...over });
 const LEDGERS = [led('Cash', 'Cash-in-Hand', 'cash'), led('HDFC Bank', 'Bank Accounts', 'bank'), led('Staff Welfare', 'Indirect Expenses'), led('Broadband Charges', 'Indirect Expenses'),
   led('Vehicle Running Expenses', 'Indirect Expenses'), led('Office Rent', 'Indirect Expenses'), led('Sharma Traders', 'Sundry Debtors'), led('Sales', 'Sales Accounts'),
   led('CGST', 'Duties & Taxes', 'other', { dutyHead: 'CGST' }), led('Profit & Loss A/c', 'Primary')];
@@ -45,7 +45,7 @@ const voucher = (n: number, party: string, narration: string, lines: string[] = 
   lines: lines.map((ledger) => ({ ledger, paise: 100, bills: [], bank: [] })), reference: '', items: null, cancelled: false, optional: false, postDated: false, ref: {} as any, extras: [] as any, ...over,
 });
 
-test('what is embedded: names, other names and group; narrations without numbers, never from bank or cash vouchers', () => {
+test('what is embedded: names, other names and group; narrations without numbers, only for expense and income ledgers, never from bank or cash vouchers', () => {
   assert.equal(plain('Tea for staff 12/11/2026 inv #4471'), 'Tea for staff inv');
   assert.equal(plain('NEFT 0098 12'), 'NEFT');
   assert.equal(plain('12 34'), '');
@@ -65,7 +65,7 @@ test('what is embedded: names, other names and group; narrations without numbers
   const of = (ref: string, source: string) => texts.filter((t) => t.ref === ref && t.source === source).map((t) => t.text);
   assert.deepEqual(of('g-Staff Welfare', 'name'), ['Staff Welfare, Staff Food (Indirect Expenses)']);
   assert.deepEqual(of('g-Staff Welfare', 'narration'), ['Tea and biscuits Dec']);
-  assert.deepEqual(of('g-Sharma Traders', 'narration'), ['Tea and biscuits Dec']);
+  assert.deepEqual(of('g-Sharma Traders', 'narration'), [], 'the party on the other side: only its name');
   assert.deepEqual(of('g-Broadband Charges', 'narration'), [], 'a bank voucher says nothing about the expense');
   assert.deepEqual(of('g-Office Rent', 'narration'), ['Rent for December']);
   assert.deepEqual(of('g-CGST', 'narration'), [], 'not for a tax ledger');
@@ -75,6 +75,38 @@ test('what is embedded: names, other names and group; narrations without numbers
   assert.ok(!texts.some((t) => /\d/.test(t.text)), 'no numbers at all');
   assert.notEqual(stampOf(LEDGERS), stampOf(LEDGERS.map((l, i) => (i === 3 ? { ...l, alterId: 4 } : l))), 'a changed ledger changes the stamp');
   assert.equal(stampOf(LEDGERS), stampOf([...LEDGERS].reverse()));
+});
+
+// Real vouchers always have two sides: "Dr Staff Welfare, Cr Expenses Payable". The narration is about the expense, not the payable.
+const PAYABLE = led('Expenses Payable', 'Current Liabilities');
+const TWO_SIDED = [voucher(1, 'Staff Welfare', 'Tea and biscuits for staff', ['Staff Welfare', 'Expenses Payable']),
+  voucher(2, 'Broadband Charges', 'Airtel fibre bill', ['Broadband Charges', 'Expenses Payable']),
+  voucher(3, 'Sales', 'Goods sold at the counter', ['Sales', 'Sharma Traders'])];
+
+test('a narration on "Dr Staff Welfare, Cr Expenses Payable" is embedded for Staff Welfare only; income ledgers get theirs too', () => {
+  const texts = textsOf({ ledgers: [...LEDGERS, PAYABLE], items: [], vouchers: TWO_SIDED });
+  const said = (ref: string) => texts.filter((t) => t.ref === ref && t.source === 'narration').map((t) => t.text);
+  assert.deepEqual(said('g-Staff Welfare'), ['Tea and biscuits for staff']);
+  assert.deepEqual(said('g-Broadband Charges'), ['Airtel fibre bill']);
+  assert.deepEqual(said('g-Sales'), ['Goods sold at the counter'], 'Sales Accounts is an income group');
+  assert.deepEqual(said('g-Expenses Payable'), [], 'the payable gets only its name');
+  assert.deepEqual(said('g-Sharma Traders'), []);
+  const nested = led('Canteen', 'Staff Costs', 'other', { builtIn: 'Indirect Expenses' });
+  assert.deepEqual(textsOf({ ledgers: [nested, PAYABLE], items: [], vouchers: [voucher(4, 'Canteen', 'Tea for staff', ['Canteen', 'Expenses Payable'])] })
+    .filter((t) => t.source === 'narration').map((t) => t.ref), ['g-Canteen'], 'a group made under Indirect Expenses counts');
+});
+
+test('"tea and snacks" picks Staff Welfare, with no tie with the payable on the other side of its vouchers', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-meaning-'));
+  const k = new Knowledge(path.join(dir, 'tally-craft.db'));
+  const m = new Meaning(pretend());
+  const ledgers = [...LEDGERS, PAYABLE];
+  await m.refresh('1', k, 'c1', ledgers, async () => ({ items: [], vouchers: TWO_SIDED }));
+  const scores = (await m.closest(k, 'c1', ['tea and snacks'])).get('tea and snacks')!;
+  const of = (name: string) => scores.find((s) => s.ref === `g-${name}`)?.score ?? 0;
+  assert.ok(of('Staff Welfare') - of('Expenses Payable') > 0.5, `Staff Welfare ${of('Staff Welfare')}, Expenses Payable ${of('Expenses Payable')}`);
+  assert.equal(meantOf(scores, ledgers.filter((l) => l.kind === 'other'))?.pick?.name, 'Staff Welfare');
+  k.close();
 });
 
 test('a ledger is picked only when close enough and clearly ahead; otherwise the closest few are offered, or nothing', () => {
@@ -144,6 +176,16 @@ test('made again only when the ledgers changed or a week passed, one build at a 
   const found = await m.closest(k, 'c1', ['chai nashta', 'wifi']);
   assert.equal(found.get('chai nashta')?.[0].ref, 'g-Staff Welfare');
   assert.equal(found.get('wifi')?.[0].ref, 'g-Broadband Charges');
+  // Vouchers posted: made again once the voucher counter moved, but no sooner than a few minutes after the last build.
+  const changed = LEDGERS.map((l) => (l.name === 'Office Rent' ? { ...l, alterId: 9 } : l));
+  await m.refresh('1', k, 'c1', changed, load, undefined, 5);
+  assert.equal(loads, 3, 'the counter moved, but the last build is too recent');
+  now += VOUCHERS_GAP_MS;
+  await m.refresh('1', k, 'c1', changed, load, undefined, 5);
+  assert.equal(loads, 4, 'the counter moved, and a few minutes passed');
+  now += VOUCHERS_GAP_MS;
+  await m.refresh('1', k, 'c1', changed, load, undefined, 5);
+  assert.equal(loads, 4, 'no new vouchers: nothing to do');
   const problems: string[] = [];
   const broken = new Meaning({ model: 'pretend-embed', embed: async () => { throw new EmbedProblem('not answering'); } });
   await broken.refresh('1', k, 'c2', LEDGERS, load, (e) => problems.push(e.message));

@@ -319,24 +319,44 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   server with `npm run measure-meaning <model>` before it is switched on for people. `bge-m3` (1.2 GB) is the first to measure: of the models in
   Ollama's library, it is the one whose page claims more than 100 languages; none of their pages lists Hindi, so the measurement decides.
 - **What is embedded** (`textsOf` in `server/assistant/meaning.ts`): one text per ledger (its names and group) and stock item (names and stock group),
-  and per ledger up to 20 distinct narrations of the last 12 months with numbers and symbols taken out; cancelled and optional vouchers, vouchers with a
-  bank or cash ledger, and tax ledgers are left out. Embedded in parts of 16 on the server (`embed.ts`, Ollama's `/api/embed`), in the same one-at-a-time
+  and per expense or income ledger up to 20 distinct narrations of the last 12 months with numbers and symbols taken out; cancelled and optional
+  vouchers, vouchers with a bank or cash ledger, and tax ledgers are left out, and the party or payable on the other side gets none. Embedded in parts of 16 on the server (`embed.ts`, Ollama's `/api/embed`), in the same one-at-a-time
   line as the local model's answers.
 - **Where it is kept:** two plain tables in `data/tally-craft.db` (`meaning_sets`, `meaning_vectors`, migration 7): per person, company and model,
   the vectors as blobs with the GUID they belong to, never the text. sqlite-vec is loaded from its npm package's build for the platform and only its
   `vec_distance_cosine` is used, so the file opens, is copied each day and is read without it. A `vec0` virtual table was not used: a file holding one
   needs the extension to be backed up or opened, and a company has at most a few thousand rows to compare.
-- **When it is made again:** in the background on a Write request, when the ledgers' GUIDs and AlterIDs changed or the vectors are a week old; one
+- **When it is made again:** in the background on a Write request, when the ledgers' GUIDs and AlterIDs changed, when vouchers were posted (at
+  most every 5 minutes, see "measured with bge-m3" below), or the vectors are a week old; one
   build at a time per person and company; a failure is logged and text matching goes on. The first request in a company has no vectors yet.
 - **How it is used:** after the AI answers, the ledger and item names it read are embedded (one request); a field is filled by meaning only when no
   record is called that (`matchNames` found nothing), the closest record the field can take is at least `FLOOR` close, and `LEAD` ahead of the next:
   "No ledger is called “tea and snacks”. Closest by meaning: Staff Welfare. Check it." Otherwise up to three are offered to choose from, or the
-  field stays empty as before. `FLOOR` 0.6 and `LEAD` 0.05 are a first guess, to be set from the measurement.
+  field stays empty as before. `FLOOR` 0.6 and `LEAD` 0.05 were then confirmed by the measurement with bge-m3 (below).
 - **The measurement** (`tools/measure-meaning.ts`, phrases in `test/meaning-phrases.ts`): 23 phrases with a ledger, English, Hinglish and Devanagari,
   and 5 with none, on a made-up company. It counts right, wrong and empty by text alone and with meaning for a range of floors and leads, prints the
   three closest for each phrase, and passes only with at least 5 more right than text alone and at most 1 wrong. Nothing is kept.
-- **Not yet:** the measurement with a real model, a page showing that vectors are being made, and phase 5 (reconciling's `ledgers_by_meaning` tool,
+- **Not yet:** a page showing that vectors are being made, and phase 5 (reconciling's `ledgers_by_meaning` tool,
   the bank import's Ask).
+
+## As built (Part B: measured with bge-m3, and two fixes, 15 Dec 2026)
+
+- **Measured:** `tools/measure-meaning.ts` with bge-m3 passed, 19 right and 1 wrong with `FLOOR` 0.60 and `LEAD` 0.05, against 5 right by text
+  alone. Those stay: they were the best balance. But on demo books shaped like real ones (16 ledgers of an ordinary company, narrations on
+  Journal vouchers: Dr the expense, Cr "Expenses Payable"), only 2 or 3 of 13 phrases typed on Write came out right.
+- **Why, and fix 1:** `textsOf` gave each narration to every ledger on the voucher but cash and bank, so the payable got "Tea and biscuits for
+  staff" too, and "tea and snacks" scored Staff Welfare and Expenses Payable exactly the same (0.74): never picked, only "choose one". In real
+  books most expense narrations are on vouchers against a supplier or a payable. Now a narration goes only to the voucher's ledgers under Tally's
+  own expense and income groups (Sales Accounts, Purchase Accounts, Direct and Indirect Expenses, Direct and Indirect Incomes, and groups made under
+  them: `Ledger.builtIn`, `REVENUE`). Parties, payables, loans, taxes and other balance sheet ledgers get only their names. On the same demo
+  data: 12 of 13 right (16 of 17 with two more phrases), and the ones that should stay empty or ask ("gold coin", "income tax", "phone bill") did.
+- **Fix 1b, the measurement:** its made-up vouchers had one line each, so it could not see this. Each now has a second line against "Expenses
+  Payable" (Current Liabilities, added to `test/meaning-phrases.ts`), and `test/meaning.test.ts` checks the narration goes to Staff Welfare
+  only and that "tea and snacks" does not tie with the payable (these fail on the old `textsOf`).
+- **Fix 2, new vouchers:** the vectors were made again only when a ledger changed or after a week, so a narration just posted ("Zoom
+  subscription for the team") was not used. The stored stamp now holds Tally's voucher counter too (`Company.vouchers`, AltVchId, 0 when
+  missing, R26): when it moved, they are made again, at most once every `VOUCHERS_GAP_MS` (5 minutes), still one request at a time
+  (`inTurn`). A build reads the last 12 months' vouchers and embeds every text: 40 ledgers and 35 texts took 7 seconds on one thread.
 
 ## As built (Part B in reconciling and the bank import, phase 5)
 
