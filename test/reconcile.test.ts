@@ -247,3 +247,70 @@ test('a way of finding the person often changes is no longer called likely', () 
   assert.equal(x.confidence, 'medium');
   assert.match(x.reason, /Check it: you kept 18 of the last 20 suggestions found this way$/);
 });
+
+test('a typing slip corrected and an entry made twice deleted, as the reconcile screen does it: each through the approval steps, read back and recorded', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-reconcile-'));
+  const tally = new FakeTally();
+  fs.writeFileSync(path.join(dir, 'index.html'), '');
+  const app = createApp({ tallyPort: await tally.start(), appPort: 0 }, { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250, embedder: null });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  const call = async (url: string, body?: unknown) => {
+    const r = await fetch(`${base}/api/${url}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, body: await r.json() as any };
+  };
+  const G = 'aaaaaaaa-0000-0000-0000-000000000001', BANK = `${G}-2`;
+  tally.licensed = true; // the full version: any day, as the settings below say
+  try {
+    await call('settings', { edition: 'full' });
+    const entry = (date: string, rupees: string) => tally.save(tally.co, { date, vouchertypename: 'Payment', narration: 'Payment Walk-in', allledgerentries: [
+      { ledgername: 'City Bank', amount: rupees }, { ledgername: 'Walk-in', amount: `-${rupees}` }] });
+    const paid = entry('20261202', '1200.00');
+    const twice = entry('20261203', '1200.00');
+    const slipped = entry('20261207', '5340.00');
+    const rows = [['02/12/2026', 'UPI/412345678901/WALK IN', '1200.00', '', '98800.00'], ['07/12/2026', 'UPI/412345678902/WALK IN', '5430.00', '', '93370.00']];
+    const r = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    const by = Object.fromEntries(r.body.items.map((it: any) => [it.id, it]));
+    assert.deepEqual(by['row:3'].proposal, { action: 'correct', guid: slipped.guid, paise: 543000 });
+    assert.match(by['row:3'].reason, /Correct Payment \d+ to the bank's amount\.$/);
+    assert.deepEqual(by[`tally:${twice.guid}`].proposal, { action: 'remove', guid: twice.guid });
+    const ids = { companyGuid: G, bankGuid: BANK, runId: r.body.runId };
+    const decisions = r.body.items.filter((it: any) => it.proposal).map((it: any) => ({ id: it.id, choice: 'accept', proposal: it.proposal }));
+    assert.equal((await call('reconcile/review', { ...ids, decisions })).code, 200);
+
+    // As the screen does it: the voucher opened as Tally has it now, then only the amount (and the Bank Date) changed, or the whole voucher deleted.
+    const open = async (guid: string) => (await call(`companies/${G}/voucher?id=${r.body.entries[guid].masterId}`)).body;
+    const o = await open(slipped.guid);
+    assert.equal(o.opened.type, 'Payment');
+    const fix = await call('entries/prepare', { ...o.opened.form, type: 'Payment', companyGuid: G, target: o.target, amount: '5430.00', bankDate: '20261207' });
+    assert.equal(fix.code, 200, JSON.stringify(fix.body));
+    assert.ok(fix.body.draft, JSON.stringify(fix.body.issues));
+    const gone = await call('entries/prepare', { companyGuid: G, type: 'Delete', target: (await open(twice.guid)).target });
+    assert.ok(gone.body.draft, JSON.stringify(gone.body));
+    assert.equal(gone.body.draft.action, 'delete');
+    assert.equal(tally.writes.length, 0, 'nothing sent before approval');
+    const fixed = await call(`entries/${fix.body.draft.id}/approve`, { fingerprint: fix.body.draft.fingerprint });
+    assert.equal(fixed.body.state, 'posted', JSON.stringify(fixed.body));
+    const deleted = await call(`entries/${gone.body.draft.id}/approve`, { fingerprint: gone.body.draft.fingerprint });
+    assert.equal(deleted.body.state, 'posted', JSON.stringify(deleted.body));
+    assert.equal(tally.writes.length, 2, 'one request each, sent once');
+
+    // Tally now has the bank's amount with its Bank Date, and the twin is gone; the paid one is untouched.
+    const now = (await call(`companies/${G}/vouchers?from=20261201&to=20261231`)).body;
+    const list = Array.isArray(now) ? now : now.vouchers;
+    const after = list.find((v: any) => v.guid === slipped.guid);
+    assert.equal(Math.abs(after.total), 543000);
+    assert.equal(list.find((v: any) => v.guid === twice.guid), undefined);
+    assert.ok(list.find((v: any) => v.guid === paid.guid));
+    assert.equal((await open(slipped.guid)).opened.form.bankDate, '20261207');
+
+    assert.equal((await call('reconcile/close', { ...ids, results: [{ id: 'row:2', outcome: 'cleared', detail: '' }, { id: 'row:3', outcome: 'cleared', detail: 'Corrected in Tally to ₹5,430.00.' }, { id: `tally:${twice.guid}`, outcome: 'posted', detail: 'Deleted in Tally.' }] })).code, 200);
+    const trail = (await call(`reconcile/trail?run=${r.body.runId}&company=${G}&bank=${BANK}`)).body.trail;
+    const of = (item: string) => trail.filter((t: any) => t.item === item).map((t: any) => t.decision);
+    assert.deepEqual(of('row:3'), ['suggested', 'accepted', 'cleared']);
+    assert.deepEqual(of(`tally:${twice.guid}`), ['suggested', 'accepted', 'posted']);
+    const again = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
+    // The same file again: the corrected entry now matches its line exactly, the twin is not there to delete again.
+    assert.deepEqual(again.body.items.map((it: any) => [it.id, it.category, it.saved?.choice ?? null]), [['row:2', 'exact', null], ['row:3', 'exact', null]]);
+  } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

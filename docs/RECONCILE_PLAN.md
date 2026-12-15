@@ -2,7 +2,7 @@
 
 Status: **Part A phases 1, 2 and 3 built on the pretend Tally; Part B built for the Write page (phase 4), reconciling and the bank import (phase 5), off until measured on the server.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
 payments. The agent (phase 3) is tested with a pretend AI only, not yet with a real Claude or Groq key. Not yet: Bank Dates on contras and other
-types, applying corrections and deletions, learning from what reconciling posted, a whole month on the real Tally, the measurement of Part B with a
+types, learning from what reconciling posted, a whole month on the real Tally, the measurement of Part B with a
 real model.
 See "As built" at the end for where it differs from this plan.
 
@@ -255,7 +255,8 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
 - **The page differs from the plan:** not a page of its own but "Reconcile with Tally" on the Bank import page, once a statement reads cleanly, so the
   file, its password and its columns are handled once (`web/src/Reconcile.tsx`). Groups: Suggested, Not sure, In Tally not on the statement, Matched
   (accepted unless unticked). New vouchers are posted from there through `/api/entries` (prepare, approval naming the company, one at a time, stop at
-  the first not confirmed). Corrections and deletions are listed for the person to do in Tally. The statement's proof is shown as decisions change.
+  the first not confirmed). Corrections and deletions were at first listed for the person to do in Tally; now they are applied too (see "As built
+  (corrections and deletions)"). The statement's proof is shown as decisions change.
 - Tested in `test/reconcile.test.ts` (match functions, the statement, and a whole month through the web service on the pretend Tally).
 - **Tally checks (R31):** the Bank Date is `bankersdate` on the bank line's details, already in the voucher reads, so no new read was needed. Setting it is a
   change of the voucher (the whole voucher, R21), so it rides on the existing change path: `EntryMessage.bankDate`, written by `writeEntry`, checked in
@@ -350,3 +351,17 @@ Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` 
   the name is looked up by meaning: "The AI read this as expense "TEA STALL". Closest by meaning: Staff Welfare. Check it." Never ticked.
   "The only ledger of that kind" still comes first.
 - **The practice app** has a pretend embedder (`tools/practice.ts`), so "kiraya" is suggested as Office Rent on the second reconcile of a file.
+
+## As built (corrections and deletions)
+
+- An accepted typing slip ("Correct Payment 11 to the bank's amount") and an accepted duplicate ("Delete Payment 13: entered twice") are now sent from
+  the reconcile screen, in the same list and approval as new vouchers and Bank Dates (`web/src/Reconcile.tsx`). No new server code or catalogue request:
+  each is the existing change or delete of a saved voucher (`changes.ts`, `posting.ts`), for the exact version read when Finish is pressed (its
+  `target`), so it is refused if the voucher moved since, then approved and read back.
+- A correction opens the voucher as the Change page does and changes only the amount, with the Bank Date the bank shows. Only receipts and payments of
+  the simple kind the Change page opens, and not ones that settle bills (the bills would no longer add up): those say "Correct it in Tally" and why.
+- A deletion is a `Delete` of that voucher; the approval warns that it cannot be brought back from here. Tally's own warning for a settled bill
+  (R22) shows as with any delete.
+- The trail records a corrected line as cleared and a deleted entry as posted, so neither comes back as a choice on the same file.
+- Tested in `test/reconcile.test.ts` (both through the web service on the pretend Tally, read back) and tried in the practice app. Not yet tried on
+  the real Tally.

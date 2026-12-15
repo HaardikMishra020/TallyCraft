@@ -81,7 +81,7 @@ export function resolveLine(row: number, w: S['work']): Item {
   if (slip) {
     const b = w.leftBook.find((x) => x.guid === slip.guid)!;
     return { ...it, group: 'suggested', category: 'typo', proposal: { action: 'correct', guid: slip.guid, paise: line.paise }, confidence: 'medium', method: 'typo',
-      reason: `${slip.why}. Correct ${b.type} ${b.number} in Tally.`, evidence: `${b.type} ${b.number}: ${rupees(b.paise)} in Tally, ${slip.kind === 'swapped' ? 'two digits swapped' : 'one digit different'}` };
+      reason: `${slip.why}. Correct ${b.type} ${b.number} to the bank's amount.`, evidence: `${b.type} ${b.number}: ${rupees(b.paise)} in Tally, ${slip.kind === 'swapped' ? 'two digits swapped' : 'one digit different'}` };
   }
   const found = w.suggested.find((x) => x.row === row);
   if (!found || found.state === 'date') return { ...it, category: 'date', reason: found?.note || 'Tally will not take this date.', evidence: 'Date not allowed' };

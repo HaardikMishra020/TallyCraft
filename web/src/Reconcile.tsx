@@ -1,6 +1,7 @@
 // Bank reconciliation, on a statement the Bank import page has read: the server matches it against Tally's entries of the bank ledger
-// (server/reconcile/) and says what it thinks of every line and entry left over, with its reasons. The person decides each one. Only new
-// vouchers and Bank Dates are sent from here, through the same prepare and approve steps as any entry, one at a time. Choices can be saved
+// (server/reconcile/) and says what it thinks of every line and entry left over, with its reasons. The person decides each one. New vouchers,
+// Bank Dates, corrected amounts and deletions of entries made twice are sent from here, through the same prepare and approve steps as any
+// entry or change, one at a time, each for the exact version of the voucher that was read (a target). Choices can be saved
 // part-way and are put back when the same file is chosen again. The file for the auditor is made here in the browser: the statement in it
 // never goes to the server.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -21,8 +22,11 @@ type Started = {
 };
 /** What the person has chosen for an item; none yet when absent. */
 type Choice = { choice: Decided['choice']; proposal: Proposal | null };
-/** A new voucher for a line, or the Bank Date set on the entry a line matched (a change of that one field). */
-type Posting = { id: string; row: number; kind: 'post' | 'bankDate'; text: string; body: object | null; draft: DraftView | null; issues: Issue[]; state: 'checking' | 'ready' | 'posting' | 'posted' | 'failed' | 'problem'; message: string };
+/**
+ * A new voucher for a line; the Bank Date set on the entry a line matched (a change of that one field); an entry's amount corrected to the
+ * bank's, with the Bank Date; or an entry made twice deleted. `row` is null for an entry with no line (a deletion).
+ */
+type Posting = { id: string; row: number | null; date: string; paise: number; kind: 'post' | 'bankDate' | 'correct' | 'remove'; text: string; body: object | null; draft: DraftView | null; issues: Issue[]; state: 'checking' | 'ready' | 'posting' | 'posted' | 'failed' | 'problem'; message: string };
 
 const GROUPS: [Item['group'], string, string][] = [
   ['suggested', 'Suggested', 'The app found what each of these is likely to be, and why. Accept, choose another, or leave it.'],
@@ -184,7 +188,13 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   const toPost = accepted.filter((it) => choices[it.id].proposal!.action === 'post');
   /** Matched entries whose Bank Date in Tally is not yet the day the bank shows. */
   const toDate = accepted.filter((it) => { const p = choices[it.id].proposal!; return p.action === 'clear' && it.row != null && data!.entries[p.guid]?.bankDate !== lineOf(it.row)?.date; });
+  /** Entries to correct to the bank's amount, or to delete as made twice. */
+  const toFix = accepted.filter((it) => ['correct', 'remove'].includes(choices[it.id].proposal!.action));
   const undecided = (data?.items ?? []).filter((it) => !choices[it.id] && it.group !== 'matched').length;
+  const fixes = (action: string) => toFix.filter((it) => choices[it.id].proposal!.action === action).length;
+  const finishParts = [[toPost.length, 'new voucher', 'new vouchers'], [toDate.length, 'bank date', 'bank dates'], [fixes('correct'), 'correction', 'corrections'], [fixes('remove'), 'deletion', 'deletions']]
+    .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  const finishLabel = finishParts.length ? `Finish and check ${finishParts.length > 1 ? `${finishParts.slice(0, -1).join(', ')} and ${finishParts.at(-1)}` : finishParts[0]}` : 'Finish';
 
   /** The review is sent, then each new voucher is checked; nothing is posted until all pass and the person approves them. */
   async function finish() {
@@ -197,15 +207,20 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       const p = choices[it.id].proposal as Extract<Proposal, { action: 'post' }>;
       const base = entryBody({ ...lineOf(it.row)!, type: p.type, counterGuid: p.counterGuid }, { companyGuid: company.guid, bankGuid: bank.guid, contraGuid: contraGuid ?? '' });
       const body = p.type === 'Contra' ? base : { ...base, bills: p.bills.map((b) => ({ name: b.name, type: 'Agst Ref', amount: (b.paise / 100).toFixed(2) })) };
-      return { id: it.id, row: it.row!, kind: 'post', text: describe(p), body, draft: null, issues: [], state: 'checking', message: '' };
+      return { id: it.id, row: it.row!, date: lineOf(it.row)!.date, paise: lineOf(it.row)!.paise, kind: 'post', text: describe(p), body, draft: null, issues: [], state: 'checking', message: '' };
     }), ...toDate.map((it): Posting => {
       const guid = (choices[it.id].proposal as Extract<Proposal, { action: 'clear' }>).guid;
-      return { id: it.id, row: it.row!, kind: 'bankDate', text: `Bank Date ${showDate(lineOf(it.row)!.date)} on ${entryName(guid)}`, body: null, draft: null, issues: [], state: 'checking', message: '' };
+      return { id: it.id, row: it.row!, date: lineOf(it.row)!.date, paise: lineOf(it.row)!.paise, kind: 'bankDate', text: `Bank Date ${showDate(lineOf(it.row)!.date)} on ${entryName(guid)}`, body: null, draft: null, issues: [], state: 'checking', message: '' };
+    }), ...toFix.map((it): Posting => {
+      const p = choices[it.id].proposal as Extract<Proposal, { action: 'correct' | 'remove' }>;
+      const e = data.entries[p.guid];
+      if (p.action === 'correct') return { id: it.id, row: it.row, date: lineOf(it.row)?.date ?? e.date, paise: p.paise, kind: 'correct', text: `${describe(p)}, Bank Date ${showDate(lineOf(it.row)?.date ?? e.date)}`, body: null, draft: null, issues: [], state: 'checking', message: '' };
+      return { id: it.id, row: null, date: e.date, paise: e.paise, kind: 'remove', text: describe(p), body: null, draft: null, issues: [], state: 'checking', message: '' };
     })];
     setPostings(list);
     if (!list.length) { setBusy(''); await close([]); return; }
     if (list.some((x) => (x.body as { type: string } | null)?.type === 'Voucher') && !contraGuid) { setError('This company has no contra voucher type that can be used here.'); setBusy(''); return; }
-    setBusy('Checking the new vouchers and bank dates…');
+    setBusy('Checking each one with Tally…');
     const checked: Posting[] = [];
     for (const x of list) {
       try {
@@ -218,6 +233,18 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
             continue;
           }
           x.body = { ...o.opened.form, type: o.opened.type, companyGuid: company.guid, target: o.target, bankDate: lineOf(x.row)!.date };
+        }
+        if (x.kind === 'correct' || x.kind === 'remove') {
+          // The voucher as Tally has it now: the change or deletion is refused if it moved since (its target), as on the Change page.
+          const e = data.entries[(choices[x.id].proposal as Extract<Proposal, { action: 'correct' | 'remove' }>).guid];
+          const o = await api<{ target: object; problem: string; opened: { type: string; form: { bills?: unknown[] } & object } | null }>(`companies/${company.guid}/voucher?id=${e.masterId}`);
+          if (x.kind === 'remove') x.body = { companyGuid: company.guid, type: 'Delete', target: o.target };
+          else {
+            // Only the amount changes, with the Bank Date the bank shows; bills could no longer add up, so a voucher against bills is left to Tally.
+            if (!o.opened || (o.opened.type !== 'Receipt' && o.opened.type !== 'Payment')) { checked.push({ ...x, state: 'problem', message: `Correct it in Tally: ${o.problem || 'the app corrects receipts and payments only so far.'}` }); continue; }
+            if (o.opened.form.bills?.length) { checked.push({ ...x, state: 'problem', message: 'Correct it in Tally: it settles bills, which would no longer add up.' }); continue; }
+            x.body = { ...o.opened.form, type: o.opened.type, companyGuid: company.guid, target: o.target, amount: (x.paise / 100).toFixed(2), ...(x.row != null ? { bankDate: lineOf(x.row)!.date } : {}) };
+          }
         }
         const { issues, draft } = await api<{ issues: Issue[]; draft: DraftView | null }>('entries/prepare', x.body);
         const errors = issues.filter((i) => i.level === 'error');
@@ -238,7 +265,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       at(x.id, { state: 'posting' });
       let d: DraftView;
       try { d = await api<DraftView>(`entries/${x.draft!.id}/approve`, { fingerprint: x.draft!.fingerprint }); } catch (e) { at(x.id, { state: 'failed', message: `${(e as Error).message} Nothing more was posted.` }); break; }
-      if (d.state === 'posted') { at(x.id, { state: 'posted', draft: d, message: `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` }); continue; }
+      if (d.state === 'posted') { at(x.id, { state: 'posted', draft: d, message: x.kind === 'remove' ? 'Deleted in Tally.' : x.kind === 'correct' ? `Corrected in Tally to ${money(x.paise)}.` : `Saved in Tally${d.voucher?.number ? ` as no. ${d.voucher.number}` : ''}.` }); continue; }
       at(x.id, { state: 'failed', draft: d, message: `${d.note || 'Tally did not confirm this.'} The ones after it were not sent.` });
       break;
     }
@@ -251,7 +278,10 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
     if (!data) return;
     setBusy('Closing the reconciliation…');
     const dated = new Map(done.filter((x) => x.kind === 'bankDate').map((x) => [x.id, x]));
+    const fixed = done.filter((x) => (x.kind === 'correct' || x.kind === 'remove') && (x.state === 'posted' || x.state === 'failed'));
     const results = [
+      // A corrected entry now matches its line; a deleted one is gone. Either way the work was done in Tally.
+      ...fixed.map((x) => ({ id: x.id, outcome: x.state === 'failed' ? 'failed' : x.kind === 'correct' && x.row != null ? 'cleared' : 'posted', detail: x.message })),
       ...done.filter((x) => x.kind === 'post' && (x.state === 'posted' || x.state === 'failed')).map((x) => ({ id: x.id, outcome: x.state, detail: x.message })),
       ...accepted.filter((it) => choices[it.id].proposal!.action === 'clear').map((it) => {
         const x = dated.get(it.id);
@@ -265,14 +295,18 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
     const notPosted = done.filter((x) => x.kind === 'post' && x.state !== 'posted').length;
     const datesSet = done.filter((x) => x.kind === 'bankDate' && x.state === 'posted').length;
     const datesLeft = done.filter((x) => x.kind === 'bankDate' && x.state !== 'posted').length;
-    const todo = accepted.filter((it) => ['correct', 'remove'].includes(choices[it.id].proposal!.action)).map((it) => describe(choices[it.id].proposal!));
+    const corrected = fixed.filter((x) => x.kind === 'correct' && x.state === 'posted').length;
+    const deleted = fixed.filter((x) => x.kind === 'remove' && x.state === 'posted').length;
+    const todo = toFix.filter((it) => !done.some((x) => x.id === it.id && x.state === 'posted')).map((it) => describe(choices[it.id].proposal!));
     const cleared = results.filter((r) => r.outcome === 'cleared').length;
     setSummary([
       `${cleared} line${cleared === 1 ? '' : 's'} matched with Tally${posted ? `, ${posted} new voucher${posted === 1 ? '' : 's'} posted` : ''}.`,
       ...(notPosted ? [`${notPosted} new voucher${notPosted === 1 ? ' was' : 's were'} not posted: choose the statement again to finish.`] : []),
       ...(datesSet ? [`Bank Date set in Tally on ${datesSet} entr${datesSet === 1 ? 'y' : 'ies'}.`] : []),
       ...(datesLeft ? [`${datesLeft} Bank Date${datesLeft === 1 ? ' was' : 's were'} not set: see why above, or set ${datesLeft === 1 ? 'it' : 'them'} in Tally.`] : []),
-      ...todo.map((t) => `To do in Tally (the app does not change these yet): ${t}.`),
+      ...(corrected ? [`${corrected} entr${corrected === 1 ? 'y' : 'ies'} corrected in Tally to the bank's amount.`] : []),
+      ...(deleted ? [`${deleted} entr${deleted === 1 ? 'y' : 'ies'} made twice deleted in Tally.`] : []),
+      ...todo.map((t) => `Not done, do it in Tally: ${t}.`),
     ]);
     setPhase('done'); setBusy('');
   }
@@ -330,19 +364,19 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
         <div className="approve row">
           <span>{accepted.length} accepted{toPost.length ? `, of which ${toPost.length} new voucher${toPost.length === 1 ? '' : 's'} to post` : ''}.{undecided ? ` ${undecided} left for later.` : ''}</span>
           <button disabled={!!busy || !Object.keys(choices).length} onClick={() => void save()} title="Keep what you chose so far, and go on another day with the same file.">Save and finish later</button>
-          <button className="primary" disabled={!!busy || offline} onClick={() => void finish()}>{toPost.length + toDate.length ? `Finish and check ${[toPost.length && `${toPost.length} new voucher${toPost.length === 1 ? '' : 's'}`, toDate.length && `${toDate.length} bank date${toDate.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ')}` : 'Finish'}</button>
+          <button className="primary" disabled={!!busy || offline} onClick={() => void finish()}>{finishLabel}</button>
         </div>
       )}
 
       {phase === 'posting' && postings.length > 0 && (
         <div className="sheet"><table>
           <thead><tr><th>Line</th><th>In Tally</th><th className="num">Amount</th><th>State</th></tr></thead>
-          <tbody>{postings.map((x) => { const l = lineOf(x.row)!; return (
+          <tbody>{postings.map((x) => (
             <tr key={x.id} className={x.state === 'problem' || x.state === 'failed' ? 'problem' : x.state === 'posted' ? 'posted' : ''}>
-              <td className="nowrap">{showDate(l.date)}<small>{placeOf(x.row)}</small></td><td>{x.text}</td><td className="num">{money(l.paise)}</td>
+              <td className="nowrap">{showDate(x.date)}<small>{x.row != null ? placeOf(x.row) : 'In Tally'}</small></td><td>{x.text}</td><td className="num">{money(x.paise)}</td>
               <td className="state"><span className={x.state === 'posted' ? 'pill good' : x.state === 'ready' ? 'pill' : x.state === 'problem' || x.state === 'failed' ? 'pill bad' : 'pill'}>
-                {{ checking: 'Checking…', ready: 'Checked', posting: 'Sending…', posted: x.kind === 'post' ? 'Posted' : 'Set', failed: 'Not done', problem: 'Problem' }[x.state]}</span><small>{x.message}</small></td>
-            </tr>); })}</tbody>
+                {{ checking: 'Checking…', ready: 'Checked', posting: 'Sending…', posted: { post: 'Posted', bankDate: 'Set', correct: 'Corrected', remove: 'Deleted' }[x.kind], failed: 'Not done', problem: 'Problem' }[x.state]}</span><small>{x.message}</small></td>
+            </tr>))}</tbody>
         </table></div>
       )}
       {phase === 'posting' && !busy && postings.some((x) => x.state === 'problem') && (
@@ -360,7 +394,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
             <button onClick={() => void start()}>Reconcile again</button></div></div>
       )}
 
-      {confirm && <Approve company={company.name} bank={bank.name} rows={postings.filter((x) => x.state === 'ready').map((x) => ({ x, line: lineOf(x.row)!, text: x.text }))}
+      {confirm && <Approve company={company.name} bank={bank.name} rows={postings.filter((x) => x.state === 'ready').map((x) => ({ x, text: x.text }))}
         close={() => setConfirm(false)} approve={() => void post()} />}
     </section>
   );
@@ -419,21 +453,28 @@ function AskBox({ ai, count, busy, ask }: { ai: { name: string; agent: boolean }
 }
 
 function Approve({ company, bank, rows, close, approve }: {
-  company: string; bank: string; rows: { x: Posting; line: Suggested; text: string }[]; close: () => void; approve: () => void;
+  company: string; bank: string; rows: { x: Posting; text: string }[]; close: () => void; approve: () => void;
 }) {
   const el = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (!el.current!.open) el.current!.showModal(); }, []);
   const warnings = rows.flatMap((r) => r.x.issues.filter((i) => i.level === 'warning').map((i) => i.message));
   return (
     <dialog ref={el} aria-label="Approve these vouchers" onClose={close}>
-      <h2>{(() => { const n = rows.filter((r) => r.x.kind === 'post').length, d = rows.length - n; return `${[n && `Post ${n} voucher${n === 1 ? '' : 's'}`, d && `${n ? 'set' : 'Set'} ${d} bank date${d === 1 ? '' : 's'}`].filter(Boolean).join(' and ')} in Tally?`; })()}</h2>
+      <h2>{(() => {
+        const count = (k: Posting['kind']) => rows.filter((r) => r.x.kind === k).length;
+        const n = count('post'), d = count('bankDate'), c = count('correct'), r = count('remove');
+        const parts = [n && `post ${n} voucher${n === 1 ? '' : 's'}`, d && `set ${d} bank date${d === 1 ? '' : 's'}`, c && `correct ${c} entr${c === 1 ? 'y' : 'ies'}`, r && `delete ${r} entr${r === 1 ? 'y' : 'ies'}`].filter(Boolean) as string[];
+        const said = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+        return `${said.charAt(0).toUpperCase()}${said.slice(1)} in Tally?`;
+      })()}</h2>
       <dl className="facts"><div><dt>Company</dt><dd>{company}</dd></div><div><dt>Bank ledger</dt><dd>{bank}</dd></div></dl>
       <div className="sheet"><table>
         <thead><tr><th>Date</th><th>Voucher</th><th className="num">Amount</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.x.id}><td className="nowrap">{showDate(r.line.date)}</td><td>{r.text}</td><td className="num">{money(r.line.paise)}</td></tr>)}</tbody>
+        <tbody>{rows.map((r) => <tr key={r.x.id}><td className="nowrap">{showDate(r.x.date)}</td><td>{r.text}</td><td className="num">{money(r.x.paise)}</td></tr>)}</tbody>
       </table></div>
       {warnings.length > 0 && <ul className="alert warn">{warnings.slice(0, 8).map((w) => <li key={w}>{w}</li>)}</ul>}
-      {rows.some((r) => r.x.kind === 'bankDate') && <p className="hint">A bank date is a change of that voucher in Tally: it is sent with everything else in it as Tally has it now, and read back.</p>}
+      {rows.some((r) => r.x.kind === 'bankDate' || r.x.kind === 'correct') && <p className="hint">A bank date or a corrected amount is a change of that voucher in Tally: it is sent with everything else in it as Tally has it now, and read back.</p>}
+      {rows.some((r) => r.x.kind === 'remove') && <p className="alert warn">A deleted voucher cannot be brought back from here. Check that it really was entered twice.</p>}
       <p>They are sent one at a time. If Tally refuses one or does not answer, the rest are not sent.</p>
       <div className="row"><button onClick={() => el.current!.close()}>Back</button><button className="primary" autoFocus onClick={approve}>Approve and send {rows.length}</button></div>
     </dialog>
