@@ -1,8 +1,8 @@
 # Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
 
-Status: **Part A phase 1 built on the pretend Tally** (branch `reconcile`), with saved decisions, resume and the audit trail from phase 2. The three Tally
-checks are done (R31): the Bank Date is read, and set on receipts and payments. Not yet: Bank Dates on contras and other types, applying corrections and
-deletions, learning from what reconciling posted, a whole month on the real Tally, the agent (phase 3) and Part B.
+Status: **Part A phases 1 and 2 built on the pretend Tally.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
+payments. Not yet: Bank Dates on contras and other types, applying corrections and deletions, learning from what reconciling posted, a whole month
+on the real Tally, the agent (phase 3) and Part B.
 See "As built" at the end for where it differs from this plan.
 
 Plan: Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
@@ -262,3 +262,23 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   approval as the new vouchers; a voucher the change form cannot open (contras, cheques, other types) is listed to set in Tally. Open bills needed no
   new request: one Bills Receivable or Payable read gives every party's bills with what is due on the date. Since `catalog.ts` changed, the desktop
   connector needs a new build (its catalogue stamp).
+
+## As built (Part A, phase 2)
+
+- **Saving part-way:** "Save and finish later" sends the choices made so far to `/api/reconcile/save`, which adds them to the trail without moving
+  the graph on; nothing goes to Tally. Leaving with "Back to the lines" saves too. Choosing the same file again puts back each saved choice that still
+  fits (`savedChoices` in `server/reconcile/trail.ts`): a rejection or "leave for later" always, a proposal only if the app offers it now or it is a
+  new voucher on a line still not in Tally with a ledger that still exists, and never on an item whose last word is posted or matched, so a line can
+  not be posted twice. Everything put back goes through prepare and approval again.
+- **The trail adds only what is new** (`trailFor`): a suggestion that differs from the last one for that item, a choice that differs from the last
+  choice or follows a new suggestion, and every outcome. Saving twice, or reviewing after a save, repeats nothing.
+- **Earlier runs:** `/api/reconcile/runs` lists a bank ledger's runs, newest first, each with the last word on its items. The Bank import page shows
+  them under the bank ledger, before a file is chosen, each with its audit trail as a spreadsheet. `/api/reconcile/trail` names the Tally entries and
+  ledgers it points at as Tally has them now (or says it could not read Tally); statement lines appear by row number only, since the statement is not kept.
+- **The auditor's file:** "Download for the auditor" on the done screen writes the statement, the reconciliation figures (as reviewed, before anything
+  was sent), each item's suggestion, reason, decision and what Tally confirmed. It is made in the browser from the file there; the server never gets it.
+  Cells that a spreadsheet would run as a formula are written as text.
+- **Confidence from the person's record** (`recordOf`, `lowered`): for each way of finding, how often a suggestion called likely was accepted as it was
+  in closed runs (exact matches and items left for later do not count). At 20 or more and under 95% kept, the checker calls such suggestions "Check"
+  and says why. The Bank import page shows the overall share.
+- Not done from the plan: our own checkpointer (the graph's memory is still `MemorySaver`; resuming works from the saved trail instead, see phase 1).

@@ -34,6 +34,8 @@ export type Loaded = {
   lines: Line[]; ledgers: Ledger[]; bank: Ledger; book: Book[]; suggested: Suggested[];
   /** Open bills by party at the end of the period: owed to us (receipts) and owed by us (payments). */
   receivable: Bill[]; payable: Bill[]; periodTo: string;
+  /** Ways of finding that the person's own record says are not sure enough to call likely (trail.ts `lowered`): kept, out of how many. */
+  lowered?: Map<string, { high: number; kept: number }>;
 };
 
 const State = Annotation.Root({
@@ -148,6 +150,11 @@ export function check(items: Item[], w: Loaded): Item[] {
     const alternatives = it.alternatives.filter((a) => !why(a.proposal, it));
     if (!it.proposal) return { ...it, alternatives };
     const wrong = why(it.proposal, it);
+    const record = it.confidence === 'high' ? w.lowered?.get(it.method) : undefined;
+    if (!wrong && record) {
+      const note = `you kept ${record.kept} of the last ${record.high} suggestions found this way`;
+      return { ...it, alternatives, confidence: 'medium' as const, reason: `${it.reason}. Check it: ${note}`, evidence: `${it.evidence} (check: ${note})` };
+    }
     if (!wrong) return { ...it, alternatives };
     return { ...it, group: it.group === 'tally' ? 'tally' : 'unsure', proposal: null, confidence: null, alternatives, reason: `Checked and left out: ${wrong}. ${it.reason}`, evidence: `dropped: ${wrong}` };
   });

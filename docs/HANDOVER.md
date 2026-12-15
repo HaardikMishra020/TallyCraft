@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 283 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 286 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -135,11 +135,14 @@ are never learned from or made a rule, and ones from before are not used (marked
 lines that went to other ledgers is shown with them first, and saved only on "Save anyway". Changing how payee words are picked starts new keys
 for names banks split: what was learned for those under the old words is not found again and is learned anew.
 
-**Bank reconciliation, phase 1 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
+**Bank reconciliation, phases 1 and 2 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
 page matches a statement with the bank ledger's entries, suggests what each leftover is (unrecorded, a lump sum against open bills, a part payment,
 a typing slip, a duplicate, pending) with its reason, and shows the reconciliation statement. Plain code, no AI. The graph is LangGraph (`@langchain/langgraph`);
-decisions and the audit trail are in the database by row number and GUID, never the statement. Not yet: the Tally checks (Bank Date not read or set),
-corrections and deletions done by the app, learning from what it posted, the AI agent for leftovers, and a whole month on the real Tally.
+decisions and the audit trail are in the database by row number and GUID, never the statement. Phase 2: choices can be saved part-way and come back
+when the same file is chosen again (`server/reconcile/trail.ts`, never on a line already posted); earlier runs are listed under the bank ledger with
+their audit trail as a spreadsheet; the done screen downloads the whole reconciliation for the auditor, made in the browser; and a way of finding the
+person kept less than 95% of 20 or more times is called "Check", not "Likely". Not yet: corrections and deletions done by the app, learning from
+what it posted, the AI agent for leftovers, and a whole month on the real Tally.
 The Bank Date was tried on the real Tally (R31): matched entries get it as a change of a receipt or payment, approved and read back; others are
 left to set in Tally. Entries reconciled in Tally before a statement are left out of it.
 

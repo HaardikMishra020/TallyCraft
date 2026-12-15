@@ -1,6 +1,8 @@
 // Bank reconciliation, on a statement the Bank import page has read: the server matches it against Tally's entries of the bank ledger
 // (server/reconcile/) and says what it thinks of every line and entry left over, with its reasons. The person decides each one. Only new
-// vouchers are posted from here, through the same prepare and approve steps as any entry, one at a time. Nothing else changes in Tally.
+// vouchers and Bank Dates are sent from here, through the same prepare and approve steps as any entry, one at a time. Choices can be saved
+// part-way and are put back when the same file is chosen again. The file for the auditor is made here in the browser: the statement in it
+// never goes to the server.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Suggested } from '../../server/bank/suggest.ts';
 import { entryBody } from '../../server/bank/suggest.ts';
@@ -10,10 +12,11 @@ import { api, money, showDate, type DraftView, type Issue, type Ledger, type Ope
 import { LedgerPicker } from './Picker.tsx';
 
 type Entry = { type: string; number: string; date: string; paise: number; direction: 'in' | 'out'; others: string[]; narration: string; masterId: number; bankDate: string };
-type Before = { decision: string; proposal: unknown } | null;
+type Before = { decision: string; proposal: unknown; at: number } | null;
+type Saved = { choice: Decided['choice']; proposal: Proposal | null; at: number } | null;
 type Started = {
   runId: number; closed: number | null; period: { from: string; to: string }; carried: string[];
-  items: (Item & { before: Before })[]; entries: Record<string, Entry>;
+  items: (Item & { before: Before; saved: Saved })[]; entries: Record<string, Entry>;
   balances: { tallyClosing: number | null; bank: number | null }; lines: { row: number; paise: number; direction: 'in' | 'out' }[];
 };
 /** What the person has chosen for an item; none yet when absent. */
@@ -30,6 +33,40 @@ const GROUPS: [Item['group'], string, string][] = [
 const CONFIDENCE = { high: 'Likely', medium: 'Check', low: 'Unsure' } as const;
 /** What the audit trail's last word on an item means, for "Last time". */
 const LAST: Record<string, string> = { accepted: 'you accepted the suggestion', changed: 'you chose another', rejected: 'you said the suggestion was wrong', posted: 'posted to Tally', failed: 'not posted', cleared: 'matched', pending: 'left for later', closed: 'closed' };
+/** The same words for the auditor's file, one per step of the trail. */
+const STEP: Record<string, string> = { suggested: 'Suggested', accepted: 'Accepted', changed: 'Chose another', rejected: 'Rejected', pending: 'Left for later', posted: 'Posted to Tally', failed: 'Not done in Tally', cleared: 'Matched', closed: 'Closed' };
+/** How a suggestion was found, in words, for the auditor's files. */
+const methodOf = (m: string) => m.split('+').map((x) => ({ exact: 'Exact match', rule: 'Your rule', learned: 'Your past choices', transfer: 'Transfer between own accounts', name: 'Ledger name in the narration',
+  keyword: 'Keyword', shared: 'What others chose', ai: 'AI', bills: 'open bills', typo: 'Amounts differ by a slip', duplicate: 'Same entry twice', pending: 'Not on the statement' }[x] ?? x)).join(', against ');
+const CATEGORY: Record<string, string> = { exact: 'Matched', unrecorded: 'Not in Tally', lump: 'Lump sum against bills', part: 'Part payment', typo: 'Typing slip', duplicate: 'Entered twice', pending: 'Not yet in the bank', tie: 'More than one fit', unknown: 'Not sure', date: 'Date differs' };
+
+/** Words for a proposal, with the names of the entries and ledgers it points at. */
+export function describeProposal(p: Proposal, entryName: (guid: string) => string, ledgerName: (guid: string) => string, billWise: (guid: string) => boolean = () => false): string {
+  if (p.action === 'clear') return `Same as ${entryName(p.guid)}`;
+  // "On account" only for a party that keeps bills: an expense or income ledger has no bills to be against.
+  if (p.action === 'post') return `New ${p.type.toLowerCase()}: ${ledgerName(p.counterGuid)}${p.bills.length ? `, against ${p.bills.map((b) => `${b.name} ${money(b.paise)}`).join(' and ')}` : p.type !== 'Contra' && billWise(p.counterGuid) ? ', on account' : ''}`;
+  if (p.action === 'correct') return `Correct ${entryName(p.guid)} to ${money(p.paise)}`;
+  if (p.action === 'remove') return `Delete ${entryName(p.guid)}: entered twice`;
+  return 'Leave it: not yet in the bank';
+}
+
+/** A spreadsheet file the person saves: amounts as plain numbers, and no cell that a spreadsheet would run as a formula. */
+function downloadCsv(name: string, rows: (string | number | null)[][]) {
+  const cell = (v: string | number | null) => {
+    if (v == null) return '';
+    if (typeof v === 'number') return String(v);
+    const s = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const blob = new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const plainDate = (d: string) => (d ? `${d.slice(6)}-${d.slice(4, 6)}-${d.slice(0, 4)}` : '');
+const rupeesOf = (paise: number | null | undefined) => (paise == null ? null : Number((paise / 100).toFixed(2)));
+const fileName = (bank: string, from: string, to: string, what: string) => `${what} ${bank} ${plainDate(from)} to ${plainDate(to)}.csv`.replace(/[\\/:*?"<>|]/g, '-');
 
 export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid, placeOf, offline, onPosted, back }: {
   company: OpenCompany; ledgers: Ledger[]; bank: Ledger; statement: object; lines: Suggested[]; contraGuid: string | null;
@@ -43,15 +80,29 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   const [postings, setPostings] = useState<Posting[]>([]);
   const [confirm, setConfirm] = useState(false);
   const [summary, setSummary] = useState<string[]>([]);
+  const [outcomes, setOutcomes] = useState<Record<string, { outcome: string; detail: string }>>({});
+  /** Choices put back from an earlier visit: how many, and when they were made. */
+  const [restored, setRestored] = useState<{ n: number; at: number } | null>(null);
+  const [savedNote, setSavedNote] = useState('');
+  /** Choices changed since the last save, so going back keeps them. */
+  const dirty = useRef(false);
   const ids = { companyGuid: company.guid, bankGuid: bank.guid };
 
   async function start() {
-    setBusy('Matching the statement with Tally…'); setError(''); setPhase('review'); setPostings([]); setSummary([]);
+    setBusy('Matching the statement with Tally…'); setError(''); setPhase('review'); setPostings([]); setSummary([]); setOutcomes({}); setSavedNote('');
     try {
       const d = await api<Started>('reconcile/start', { ...statement, ...ids });
       setData(d);
-      // Exact matches start accepted: the person can untick any of them.
-      setChoices(Object.fromEntries(d.items.filter((it) => it.group === 'matched').map((it) => [it.id, { choice: 'accept', proposal: it.proposal }])));
+      // Exact matches start accepted: the person can untick any of them. Choices saved before, which still fit, are put back over that.
+      const back = d.items.filter((it) => it.saved);
+      setChoices(Object.fromEntries([
+        ...d.items.filter((it) => it.group === 'matched').map((it) => [it.id, { choice: 'accept', proposal: it.proposal }]),
+        ...back.map((it) => [it.id, { choice: it.saved!.choice, proposal: it.saved!.proposal }]),
+      ]));
+      // Only what differs from how the page starts anyway is worth saying: an exact match ticked is the default.
+      const told = back.filter((it) => !(it.group === 'matched' && it.saved!.choice === 'accept'));
+      setRestored(told.length && !d.closed ? { n: told.length, at: Math.max(...told.map((it) => it.saved!.at)) } : null);
+      dirty.current = false;
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
   useEffect(() => { void start(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -59,14 +110,48 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   const lineOf = (row: number | null) => lines.find((l) => l.row === row);
   const ledgerName = (guid: string) => ledgers.find((l) => l.guid === guid)?.name ?? 'a ledger not in the company';
   const entryName = (guid: string) => { const e = data?.entries[guid]; return e ? `${e.type} ${e.number || '(no number)'} of ${showDate(e.date)}` : 'an entry'; };
-  const describe = (p: Proposal): string => {
-    if (p.action === 'clear') return `Same as ${entryName(p.guid)}`;
-    if (p.action === 'post') return `New ${p.type.toLowerCase()}: ${ledgerName(p.counterGuid)}${p.bills.length ? `, against ${p.bills.map((b) => `${b.name} ${money(b.paise)}`).join(' and ')}` : p.type === 'Contra' ? '' : ', on account'}`;
-    if (p.action === 'correct') return `Correct ${entryName(p.guid)} to ${money(p.paise)}`;
-    if (p.action === 'remove') return `Delete ${entryName(p.guid)}: entered twice`;
-    return 'Leave it: not yet in the bank';
-  };
-  const choose = (id: string, c: Choice | null) => setChoices((all) => { const { [id]: _, ...rest } = all; return c ? { ...rest, [id]: c } : rest; });
+  const describe = (p: Proposal): string => describeProposal(p, entryName, ledgerName, (g) => !!ledgers.find((l) => l.guid === g)?.billWise);
+  const choose = (id: string, c: Choice | null) => { dirty.current = true; setSavedNote(''); setChoices((all) => { const { [id]: _, ...rest } = all; return c ? { ...rest, [id]: c } : rest; }); };
+
+  /** Keeps the choices made so far (only those made, nothing for the items not looked at yet), without sending anything to Tally. */
+  async function save(quiet = false) {
+    if (!data) return;
+    const decisions: Decided[] = Object.entries(choices).map(([id, c]) => ({ id, choice: c.choice, proposal: c.choice === 'accept' ? c.proposal : null }));
+    if (!quiet) { setError(''); setBusy('Saving your choices…'); }
+    try {
+      await api('reconcile/save', { ...ids, runId: data.runId, decisions });
+      dirty.current = false;
+      if (!quiet) setSavedNote(`Saved. Nothing was sent to Tally. To go on another day, choose this bank ledger and the same statement file: your choices are put back.`);
+    } catch (e) { if (!quiet) setError((e as Error).message); } finally { if (!quiet) setBusy(''); }
+  }
+  async function leave() {
+    if (dirty.current && phase === 'review') await save(true);
+    back();
+  }
+
+  /** The whole reconciliation as a spreadsheet for the auditor: the statement, made here from the file in the browser, beside Tally and the decisions. */
+  function exportRun() {
+    if (!data) return;
+    const rows: (string | number | null)[][] = [
+      ['Bank reconciliation'], ['Company', company.name], ['Bank ledger', bank.name], ['Statement period', plainDate(data.period.from), plainDate(data.period.to)],
+      ['Made on', new Date().toLocaleString('en-IN')], [],
+    ];
+    const sent = Object.values(outcomes).some((o) => o.outcome === 'posted' || (o.outcome === 'cleared' && o.detail));
+    if (brs) rows.push(
+      ...(sent ? [['Reconciliation statement as reviewed, before anything was sent to Tally: what was posted or set is shown in the last column below']] : []),
+      [`Balance in Tally on ${plainDate(data.period.to)}`, rupeesOf(brs.tally)], ['Less: in Tally, not yet in the bank (in)', rupeesOf(brs.pendingIn)], ['Less: in Tally, not yet in the bank (out)', rupeesOf(brs.pendingOut)],
+      ['Add: in the bank, not yet in Tally (in)', rupeesOf(brs.unpostedIn)], ['Add: in the bank, not yet in Tally (out)', rupeesOf(brs.unpostedOut)],
+      ['So the bank should show', rupeesOf(brs.expected)], ['The statement shows', rupeesOf(brs.bank)], ['Difference', rupeesOf(brs.difference)], [],
+    );
+    rows.push(['Group', 'Date', 'Where', 'Narration or ledgers', 'In or out', 'Amount', 'Found as', 'How sure', 'Why', 'Decision', 'In Tally']);
+    for (const [g, title] of GROUPS) for (const it of groupItems(g)) {
+      const l = lineOf(it.row), e = it.guid ? data.entries[it.guid] : undefined, c = choices[it.id], o = outcomes[it.id];
+      rows.push([title, plainDate(l?.date ?? e?.date ?? ''), l ? placeOf(l.row) : e ? `${e.type} ${e.number}` : '', l ? l.narration : e ? `${e.others.join(', ')}${e.narration ? ` · ${e.narration}` : ''}` : '',
+        (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
+        !c || c.choice === 'leave' ? 'Left for later' : c.choice === 'reject' ? 'Rejected' : describe(c.proposal!), o ? `${STEP[o.outcome] ?? o.outcome}${o.detail ? `: ${o.detail}` : ''}` : '']);
+    }
+    downloadCsv(fileName(bank.name, data.period.from, data.period.to, 'Reconciliation'), rows);
+  }
 
   // The statement as it stands with what is accepted so far.
   const brs = useMemo(() => {
@@ -155,6 +240,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       ...accepted.filter((it) => choices[it.id].proposal!.action === 'pending').map((it) => ({ id: it.id, outcome: 'pending', detail: '' })),
     ];
     try { await api('reconcile/close', { ...ids, runId: data.runId, results }); } catch (e) { setError((e as Error).message); }
+    setOutcomes(Object.fromEntries(results.map((r) => [r.id, { outcome: r.outcome, detail: r.detail }])));
     const posted = done.filter((x) => x.kind === 'post' && x.state === 'posted').length;
     const notPosted = done.filter((x) => x.kind === 'post' && x.state !== 'posted').length;
     const datesSet = done.filter((x) => x.kind === 'bankDate' && x.state === 'posted').length;
@@ -183,11 +269,12 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
     <section className="reconcile" aria-labelledby="reconcile-title">
       <div className="summary">
         <h2 id="reconcile-title">Reconcile {bank.name}{data && <> · {showDate(data.period.from)} to {showDate(data.period.to)}</>}</h2>
-        <button onClick={back} disabled={!!busy || phase === 'posting'}>Back to the lines</button>
+        <button onClick={() => void leave()} disabled={!!busy || phase === 'posting'}>Back to the lines</button>
       </div>
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}
       {data?.closed && phase === 'review' && <p className="alert plain">You reconciled this statement before. What you decided then is shown by each item. You can review it again.</p>}
+      {restored && phase === 'review' && <p className="alert plain" role="status">Your choices from {new Date(restored.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} were put back on {restored.n} item{restored.n === 1 ? '' : 's'}. Check {restored.n === 1 ? 'it' : 'them'}, then finish.</p>}
       {data && data.carried.length > 0 && <p className="hint">{data.carried.length} entr{data.carried.length === 1 ? 'y' : 'ies'} left pending last time {data.carried.length === 1 ? 'was' : 'were'} looked for again.</p>}
 
       {brs && (
@@ -219,6 +306,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       {data && phase === 'review' && (
         <div className="approve row">
           <span>{accepted.length} accepted{toPost.length ? `, of which ${toPost.length} new voucher${toPost.length === 1 ? '' : 's'} to post` : ''}.{undecided ? ` ${undecided} left for later.` : ''}</span>
+          <button disabled={!!busy || !Object.keys(choices).length} onClick={() => void save()} title="Keep what you chose so far, and go on another day with the same file.">Save and finish later</button>
           <button className="primary" disabled={!!busy || offline} onClick={() => void finish()}>{toPost.length + toDate.length ? `Finish and check ${[toPost.length && `${toPost.length} new voucher${toPost.length === 1 ? '' : 's'}`, toDate.length && `${toDate.length} bank date${toDate.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ')}` : 'Finish'}</button>
         </div>
       )}
@@ -241,9 +329,12 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
         </div>
       )}
 
+      {savedNote && phase === 'review' && <p className="alert good" role="status">{savedNote}</p>}
+
       {phase === 'done' && (
         <div className="alert good" role="status"><ul>{summary.map((s) => <li key={s}>{s}</li>)}</ul>
-          <button onClick={() => void start()}>Reconcile again</button></div>
+          <div className="row"><button onClick={exportRun} title="The statement, what is in Tally and your decisions, as a spreadsheet made here in your browser.">Download for the auditor</button>
+            <button onClick={() => void start()}>Reconcile again</button></div></div>
       )}
 
       {confirm && <Approve company={company.name} bank={bank.name} rows={postings.filter((x) => x.state === 'ready').map((x) => ({ x, line: lineOf(x.row)!, text: x.text }))}
@@ -253,7 +344,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
 }
 
 function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledgers, bank }: {
-  it: Item & { before: Before }; choice: Choice | null; set: (c: Choice | null) => void; line?: Suggested; entry?: Entry; placeOf: (row: number) => string;
+  it: Item & { before: Before; saved: Saved }; choice: Choice | null; set: (c: Choice | null) => void; line?: Suggested; entry?: Entry; placeOf: (row: number) => string;
   amount: React.ReactNode; describe: (p: Proposal) => string; ledgers: Ledger[]; bank: Ledger;
 }) {
   const options = [...(it.proposal ? [{ proposal: it.proposal, reason: '' }] : []), ...it.alternatives];
@@ -271,7 +362,7 @@ function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledg
         {amount}
       </div>
       <p className="recon-why">{it.confidence && <span className={it.confidence === 'high' ? 'pill good' : it.confidence === 'medium' ? 'pill' : 'pill warn'} title="How sure the app is, from the evidence">{CONFIDENCE[it.confidence]}</span>} {it.reason}</p>
-      {it.before && <p className="hint">Last time: {LAST[it.before.decision] ?? it.before.decision}.</p>}
+      {it.before && !it.saved && <p className="hint">Last time: {LAST[it.before.decision] ?? it.before.decision}.</p>}
       <div className="choices" role="radiogroup" aria-label={`What this is, ${line ? placeOf(line.row) : entry?.number ?? ''}`}>
         {options.map((o, i) => (
           <label key={i}><input type="radio" name={`c-${it.id}`} checked={same(picked, o.proposal)} onChange={() => set({ choice: 'accept', proposal: o.proposal })} />
@@ -309,5 +400,67 @@ function Approve({ company, bank, rows, close, approve }: {
       <p>They are sent one at a time. If Tally refuses one or does not answer, the rest are not sent.</p>
       <div className="row"><button onClick={() => el.current!.close()}>Back</button><button className="primary" autoFocus onClick={approve}>Approve and send {rows.length}</button></div>
     </dialog>
+  );
+}
+
+type Run = { id: number; periodFrom: string; periodTo: string; started: number; closed: number | null; items: number; undecided: number; accepted: number; changed: number; rejected: number; pending: number; posted: number; cleared: number; failed: number };
+type TrailRow = { id: number; at: number; item: string; category: string; method?: string; confidence?: string; proposal: unknown; evidence?: string; decision: string; detail?: string };
+
+/** Earlier reconciliations of one bank ledger, from the audit trail: each at a glance, and its trail as a file for the auditor. */
+export function ReconcileHistory({ company, bank }: { company: OpenCompany; bank: Ledger }) {
+  const [data, setData] = useState<{ runs: Run[]; record: { high: number; kept: number } } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(0);
+  const q = `company=${encodeURIComponent(company.guid)}&bank=${encodeURIComponent(bank.guid)}`;
+  useEffect(() => {
+    let live = true;
+    setData(null); setError('');
+    api<{ runs: Run[]; record: { high: number; kept: number } }>(`reconcile/runs?${q}`).then((d) => { if (live) setData(d); }, (e) => { if (live) setError((e as Error).message); });
+    return () => { live = false; };
+  }, [q]);
+  if (error) return <p className="alert warn">The earlier reconciliations could not be read: {error}</p>;
+  if (!data?.runs.length) return null;
+
+  async function download(r: Run) {
+    setBusy(r.id); setError('');
+    try {
+      const t = await api<{ run: Run; trail: TrailRow[]; entries: Record<string, string>; ledgers: Record<string, string>; billWise: string[]; named: boolean }>(`reconcile/trail?${q}&run=${r.id}`);
+      const entry = (g: string) => t.entries[g] ?? 'an entry no longer in this period in Tally';
+      const ledger = (g: string) => t.ledgers[g] ?? 'a ledger no longer in the company';
+      const rows: (string | number | null)[][] = [
+        ['Bank reconciliation: audit trail'], ['Company', company.name], ['Bank ledger', bank.name], ['Statement period', plainDate(r.periodFrom), plainDate(r.periodTo)],
+        ['Started', new Date(r.started).toLocaleString('en-IN')], ['Closed', r.closed ? new Date(r.closed).toLocaleString('en-IN') : 'Not yet'],
+        ...(t.named ? [] : [['Tally could not be read, so entries are shown by their ID']]),
+        ['The statement itself is not kept by the app: its lines are shown by row number. Entries and ledgers are named as Tally has them now.'], [],
+        ['When', 'Item', 'Found as', 'How found', 'How sure', 'Step', 'What', 'Evidence from Tally', 'Detail'],
+      ];
+      for (const x of t.trail) {
+        const p = x.proposal as Proposal | null;
+        rows.push([new Date(x.at).toLocaleString('en-IN'), x.item.startsWith('row:') ? `Statement row ${x.item.slice(4)}` : t.named ? entry(x.item.slice(6)) : x.item.slice(6),
+          x.category ? CATEGORY[x.category] ?? x.category : '', x.method ? methodOf(x.method) : '', x.confidence ? CONFIDENCE[x.confidence as keyof typeof CONFIDENCE] ?? x.confidence : '',
+          STEP[x.decision] ?? x.decision, p ? describeProposal(p, t.named ? entry : (g) => g, t.named ? ledger : (g) => g, (g) => t.billWise.includes(g)) : '', x.evidence ?? '', x.detail ?? '']);
+      }
+      downloadCsv(fileName(bank.name, r.periodFrom, r.periodTo, 'Audit trail'), rows);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(0); }
+  }
+
+  const { high, kept } = data.record;
+  return (
+    <details className="recon-group recon-history">
+      <summary><h3>Earlier reconciliations of {bank.name} <small>{data.runs.length}</small></h3></summary>
+      {high > 0 && <p className="hint">Of the suggestions the app called likely, you kept {kept} of {high} as they were.{high >= 20 && kept / high < 0.95 ? ' Some ways of finding are now marked Check until that improves.' : ''}</p>}
+      <div className="sheet"><table>
+        <thead><tr><th>Statement</th><th>State</th><th>Decisions</th><th>In Tally</th><th>File</th></tr></thead>
+        <tbody>{data.runs.map((r) => (
+          <tr key={r.id}>
+            <td className="nowrap">{showDate(r.periodFrom)} to {showDate(r.periodTo)}</td>
+            <td>{r.closed ? <span className="pill good">Finished {new Date(r.closed).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span> : <span className="pill">Not finished</span>}</td>
+            <td>{[r.accepted && `${r.accepted} accepted`, r.changed && `${r.changed} changed`, r.rejected && `${r.rejected} rejected`, r.pending && `${r.pending} left for later`, r.undecided && `${r.undecided} not looked at`].filter(Boolean).join(', ') || 'None yet'}</td>
+            <td>{[r.cleared && `${r.cleared} matched`, r.posted && `${r.posted} posted`, r.failed && `${r.failed} not done`].filter(Boolean).join(', ') || '—'}</td>
+            <td><button disabled={busy === r.id} onClick={() => void download(r)}>{busy === r.id ? 'Preparing…' : 'Audit trail'}</button></td>
+          </tr>))}</tbody>
+      </table></div>
+      {!data.runs.every((r) => r.closed) && <p className="hint">To go on with one not finished, choose the same statement file again and press Reconcile with Tally.</p>}
+    </details>
   );
 }

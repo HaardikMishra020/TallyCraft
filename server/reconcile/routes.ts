@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 import { statementOf } from '../bank/routes.ts';
 import { suggest } from '../bank/suggest.ts';
 import type { Edition } from '../entries.ts';
-import type { Mine, NewTrail, TrailDecision } from '../knowledge/db.ts';
+import type { Mine } from '../knowledge/db.ts';
 import { learned, trustOf } from '../knowledge/learn.ts';
 import type { SharedPayee } from '../knowledge/shared.ts';
 import { localToday, Refused } from '../posting.ts';
 import type { TallyClient } from '../tally/client.ts';
 import { reconcileGraph, type Applied, type Decided, type Item, type Proposal } from './graph.ts';
 import { bookOf, NEAR, WIDE } from './match.ts';
+import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts';
 
 type Deps = { client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] } };
 
@@ -34,19 +35,12 @@ function proposalOf(p: any): Proposal | null {
 const idOk = (id: unknown): id is string => typeof id === 'string' && /^(row:\d{1,6}|tally:[\w-]{1,100})$/.test(id);
 
 export function reconcileRoutes(d: Deps) {
-  const graph = reconcileGraph((runId, s) => {
-    const trail: NewTrail[] = [];
-    for (const it of s.items) trail.push({ item: it.id, category: it.category, method: it.method, confidence: it.confidence ?? '', proposal: it.proposal, evidence: it.evidence, decision: 'suggested' });
-    const was = new Map(s.items.map((it) => [it.id, it]));
-    for (const c of s.decisions) {
-      const before = was.get(c.id);
-      const decision: TrailDecision = c.choice === 'reject' ? 'rejected' : c.choice === 'leave' ? 'pending'
-        : JSON.stringify(c.proposal) === JSON.stringify(before?.proposal) ? 'accepted' : 'changed';
-      trail.push({ item: c.id, category: before?.category ?? '', proposal: c.proposal, decision });
-    }
-    for (const r of s.results) trail.push({ item: r.id, category: '', decision: r.outcome, detail: r.detail.slice(0, 300) });
+  // Only what is new is added, so a review after a save, or the same file reviewed again, does not repeat a step (trail.ts).
+  const write = (runId: number, s: { items: Item[]; decisions: Decided[]; results: Applied[] }) => {
+    const trail = trailFor(d.knowledge.reconTrailOf(runId), s);
     if (trail.length) d.knowledge.reconTrail(runId, trail);
-  });
+  };
+  const graph = reconcileGraph(write);
 
   async function start(body: any) {
     const guid = String(body?.companyGuid ?? '');
@@ -76,6 +70,8 @@ export function reconcileRoutes(d: Deps) {
     // An entry Tally shows reconciled before this statement began (its Bank Date, R31) cannot be on it.
     const book = bookOf(vouchers, bank.name).filter((b) => (b.date >= shift(period.from, -WIDE) || carried.has(b.guid)) && !(b.bankDate && b.bankDate < period.from));
 
+    // The person's own record: a way of finding they often changed is no longer called likely.
+    const record = recordOf(runs.filter((r) => r.closed).map((r) => d.knowledge.reconTrailOf(r.id)));
     const decisions = d.knowledge.decisions(guid);
     const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
     const suggested = suggest(lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
@@ -90,17 +86,20 @@ export function reconcileRoutes(d: Deps) {
     d.knowledge.book(guid, company.name);
     const items = await graph.start(String(run.id), {
       lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
-      suggested, receivable, payable, periodTo: period.to,
+      suggested, receivable, payable, periodTo: period.to, lowered: lowered(record),
     });
     // An entry from before this statement shows only when it was carried as pending, or it matched a line here.
     const shown = items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < period.from));
 
-    // What the person decided on this file before, for each item still the same: shown again, so the work goes on where it stopped.
-    const before = new Map<string, { decision: TrailDecision; proposal: unknown }>();
-    for (const t of d.knowledge.reconTrailOf(run.id)) if (t.decision !== 'suggested') before.set(t.item, { decision: t.decision, proposal: t.proposal });
+    // What the person decided on this file before: the last word on each item is shown, and a choice that still fits is put back,
+    // so the work goes on where it stopped (trail.ts `savedChoices`).
+    const old = d.knowledge.reconTrailOf(run.id);
+    const before = new Map<string, { decision: string; proposal: unknown; at: number }>();
+    for (const t of old) if (t.decision !== 'suggested') before.set(t.item, { decision: t.decision, proposal: t.proposal, at: t.at });
+    const saved = savedChoices(old, shown, (g) => ledgers.some((l) => l.guid === g && l.guid !== bank.guid));
     return {
       runId: run.id, closed: run.closed, period, carried: [...carried],
-      items: shown.map((it) => ({ ...it, before: before.get(it.id) ?? null })),
+      items: shown.map((it) => ({ ...it, before: before.get(it.id) ?? null, saved: saved.get(it.id) ?? null })),
       entries: Object.fromEntries(book.map((b) => [b.guid, { type: b.type, number: b.number, date: b.date, paise: b.paise, direction: b.direction, others: b.others, narration: b.narration.slice(0, 200), masterId: b.masterId, bankDate: b.bankDate }])),
       // Tally's balance is a debit (negative) when money is in the bank; the statement's is positive then.
       balances: { tallyClosing, bank: read.balance?.closing ?? lines[lines.length - 1].balance },
@@ -115,13 +114,40 @@ export function reconcileRoutes(d: Deps) {
     return run;
   }
 
+  const decisionsOf = (body: any): Decided[] => {
+    if (!Array.isArray(body?.decisions) || body.decisions.length > 20_000) throw new Refused('Nothing was decided.');
+    return body.decisions.filter((x: any) => idOk(x?.id) && ['accept', 'reject', 'leave'].includes(x?.choice))
+      .map((x: any) => ({ id: x.id, choice: x.choice, proposal: x.choice === 'accept' ? proposalOf(x.proposal) : null }))
+      .filter((x: Decided) => x.choice !== 'accept' || x.proposal);
+  };
+
   async function review(body: any) {
     const run = runOf(body);
-    if (!Array.isArray(body?.decisions) || body.decisions.length > 20_000) throw new Refused('Nothing was decided.');
-    const decisions: Decided[] = body.decisions.filter((x: any) => idOk(x?.id) && ['accept', 'reject', 'leave'].includes(x?.choice))
-      .map((x: any) => ({ id: x.id, choice: x.choice, proposal: x.choice === 'accept' ? proposalOf(x.proposal) : null }));
+    const decisions = decisionsOf(body);
     try { await graph.review(String(run.id), run.id, decisions); } catch (e) { throw new Refused((e as Error).message); }
     return { reviewed: decisions.length };
+  }
+
+  /** The choices made so far, kept without moving on, so the person can stop and choose the same file again another day. */
+  async function save(body: any) {
+    const run = runOf(body);
+    const items = await graph.items(String(run.id));
+    if (!items) throw new Refused('This reconciliation is no longer open here. Choose the statement again: the choices you saved before are put back.');
+    const decisions = decisionsOf(body).filter((x) => items.some((it) => it.id === x.id));
+    write(run.id, { items, decisions, results: [] });
+    return { saved: decisions.length };
+  }
+
+  /** Earlier runs of this bank ledger, newest first, each at a glance, and how often the person kept what the app called likely. */
+  function runs(url: URL) {
+    const all = d.knowledge.reconRuns(String(url.searchParams.get('company') ?? ''), String(url.searchParams.get('bank') ?? ''));
+    const trails = new Map(all.map((r) => [r.id, d.knowledge.reconTrailOf(r.id)]));
+    const record = [...recordOf(all.filter((r) => r.closed).map((r) => trails.get(r.id)!)).values()].reduce((s, x) => ({ high: s.high + x.high, kept: s.kept + x.kept }), { high: 0, kept: 0 });
+    return {
+      record,
+      runs: all.sort((a, b) => b.periodTo.localeCompare(a.periodTo) || b.started - a.started)
+        .map((r) => ({ id: r.id, periodFrom: r.periodFrom, periodTo: r.periodTo, started: r.started, closed: r.closed, ...summaryOf(trails.get(r.id)!) })),
+    };
   }
 
   async function close(body: any) {
@@ -135,15 +161,34 @@ export function reconcileRoutes(d: Deps) {
     return { closed: true };
   }
 
-  /** The audit trail of one run, for the person and the auditor. */
-  function trail(url: URL) {
-    const run = runOf({ runId: url.searchParams.get('run'), companyGuid: url.searchParams.get('company'), bankGuid: url.searchParams.get('bank') });
-    return { run, trail: d.knowledge.reconTrailOf(run.id) };
+  /**
+   * The audit trail of one run, for the person and the auditor, with the Tally entries and ledgers it names as Tally has them now.
+   * If Tally cannot be read, the trail comes without them and says so.
+   */
+  async function trail(url: URL) {
+    const guid = String(url.searchParams.get('company') ?? '');
+    const run = runOf({ runId: url.searchParams.get('run'), companyGuid: guid, bankGuid: url.searchParams.get('bank') });
+    const list = d.knowledge.reconTrailOf(run.id);
+    const entries: Record<string, string> = {}, ledgerNames: Record<string, string> = {}, billWise: string[] = [];
+    let named = true;
+    try {
+      const [company, ledgers] = [await d.client.company(guid), await d.client.ledgers(guid)];
+      const today = localToday();
+      const from = shift(run.periodFrom, -92), to = shift(run.periodTo, NEAR) > today ? today : shift(run.periodTo, NEAR);
+      const wanted = new Set(list.flatMap((t) => [t.item.startsWith('tally:') ? t.item.slice(6) : '', (t.proposal as any)?.guid ?? '']).filter(Boolean));
+      for (const v of await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, to)) {
+        if (wanted.has(v.guid)) entries[v.guid] = `${v.type} ${v.number || '(no number)'} of ${v.date.slice(6)}-${v.date.slice(4, 6)}-${v.date.slice(0, 4)}${v.party ? `, ${v.party}` : ''}`;
+      }
+      for (const l of ledgers) { ledgerNames[l.guid] = l.name; if (l.billWise) billWise.push(l.guid); }
+    } catch { named = false; }
+    return { run, trail: list, entries, ledgers: ledgerNames, billWise, named };
   }
 
   return async (method: string, what: string | undefined, url: URL, body: any): Promise<unknown> => {
     if (method === 'POST' && what === 'start') return start(body);
     if (method === 'POST' && what === 'review') return review(body);
+    if (method === 'POST' && what === 'save') return save(body);
+    if (method === 'GET' && what === 'runs') return runs(url);
     if (method === 'POST' && what === 'close') return close(body);
     if (method === 'GET' && what === 'trail') return trail(url);
     return undefined;

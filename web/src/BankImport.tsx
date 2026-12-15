@@ -15,7 +15,7 @@ import { SlowWait } from './Slow.tsx';
 /** "a, b and c". */
 const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 import { LedgerPicker } from './Picker.tsx';
-import { Reconcile } from './Reconcile.tsx';
+import { Reconcile, ReconcileHistory } from './Reconcile.tsx';
 
 type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
 type Done = 'checking' | 'posting' | 'posted' | 'failed';
@@ -350,6 +350,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           <button disabled={working || offline} onClick={() => void headStart()}>Learn from past entries</button></p>
       )}
       {!result && learnNote && <p className="alert plain" role="status">{learnNote}</p>}
+      {!result && bank && <ReconcileHistory company={company} bank={bank} />}
       {!file && doneNote && <p className="alert good" role="status">{doneNote}</p>}
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {busy && asking && <SlowWait />}

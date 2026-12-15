@@ -44,7 +44,8 @@ turned out wrong, some of which froze Tally.
 - Bank reconciliation (`server/reconcile/`) only reads Tally and suggests; its order of steps is fixed in `graph.ts`, never chosen by an AI, and every
   proposal passes the checker before it is shown. New vouchers go through `/api/entries` like the bank import's. Its database tables keep the rows'
   fingerprint, row numbers, Tally GUIDs, decisions and Tally's own data as evidence (amounts only as they are, or would be, in Tally): never the
-  statement's narrations, references, balances or account numbers.
+  statement's narrations, references, balances or account numbers. Saved choices come back only where they still fit (`trail.ts`), never on an item
+  already posted or matched. The auditor's file with the statement in it is made in the browser, never on the server.
 - Never add automatic retries to a write.
 - Every open company can be posted to. The approval screen must always name the company. When testing on the real Tally, use only companies the user says are for testing.
 - The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.
