@@ -1,4 +1,5 @@
 import { BankImport } from './BankImport.tsx';
+import { AiActivity } from './Steps.tsx';
 import { Knowledge } from './Knowledge.tsx';
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -240,6 +241,7 @@ function App() {
         ))}
 
         {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => cardDraft(c)?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
+        {page === 'activity' && company && <AiActivity company={company} bankName={(g) => ledgers?.find((l) => l.guid === g)?.name ?? 'A bank ledger no longer in the company'} />}
         {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} account={status.account ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
         {page !== 'activity' && page !== 'settings' && page !== 'companies' && !company && ready && (

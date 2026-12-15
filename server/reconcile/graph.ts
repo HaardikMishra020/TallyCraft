@@ -216,9 +216,24 @@ export function reconcileGraph(record: (runId: number, s: { items: Item[]; decis
   const cfg = (thread: string) => ({ configurable: { thread_id: thread } });
   return {
     /** Runs the fixed steps on a freshly read statement, up to the review. A run already open on this thread starts again from the file. */
-    async start(thread: string, loaded: Loaded): Promise<Item[]> {
+    async start(thread: string, loaded: Loaded, on: (node: 'exact' | 'resolve' | 'check' | 'review', ms: number, n: number) => void = () => {}): Promise<Item[]> {
       await memory.deleteThread(thread);
-      await app.invoke({ loaded }, cfg(thread));
+      // Streamed node by node, so each fixed step is timed as it finishes (reconcile/steps.ts). The branches of "resolve" run together and are
+      // counted as one step.
+      let t = Date.now(), resolving = 0, resolved = 0;
+      const flush = () => { if (resolving) { on('resolve', resolved - t, resolving); t = resolved; resolving = 0; } };
+      for await (const chunk of await app.stream({ loaded }, { ...cfg(thread), streamMode: 'updates' })) {
+        const now = Date.now();
+        for (const [node, update] of Object.entries(chunk as Record<string, any>)) {
+          if (node === 'resolve') { resolving++; resolved = now; continue; }
+          flush();
+          if (node === 'exact') on('exact', now - t, update?.matched?.length ?? 0);
+          else if (node === 'check') on('check', now - t, (update?.checked as Item[] | undefined)?.filter((it) => it.evidence.startsWith('dropped:')).length ?? 0);
+          else if (node === '__interrupt__') on('review', 0, 0);
+          t = now;
+        }
+      }
+      flush();
       return (await app.getState(cfg(thread))).values.checked as Item[];
     },
     async items(thread: string): Promise<Item[] | null> {

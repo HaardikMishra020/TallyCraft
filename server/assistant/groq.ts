@@ -33,7 +33,9 @@ export const groq: Reader = {
         if (!choice?.message || choice.finish_reason === 'length') throw unfinished();
         const calls = choice.message.tool_calls ?? [];
         messages.push({ role: 'assistant', content: choice.message.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
+        const used = r.usage ? { input: Number(r.usage.prompt_tokens) || 0, output: Number(r.usage.completion_tokens) || 0 } : undefined;
         return {
+          usage: used,
           calls: calls.map((c) => {
             let input: unknown;
             try { input = JSON.parse(c.function.arguments || '{}'); } catch { input = undefined; }

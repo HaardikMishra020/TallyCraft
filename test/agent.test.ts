@@ -202,3 +202,60 @@ test('a provider\'s short limit part-way: what was answered is kept, the wait is
     assert.equal(tally.writes.length, 0);
   } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('every step is followed live and kept with the run: times, tools, counts and tokens, but never what the AI typed or searched for', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-agent-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '');
+  const base = { check: async () => {}, read: async () => ({ tasks: [] }), ask: async () => ({}) };
+  // The AI searches for words of its own, then answers with a ledger and words of its own: none of them may be kept.
+  const groq = { ...base, model: 'Pretend Model', agent: () => {
+    let turn = 0;
+    return { async send() {
+      turn++;
+      const usage = { input: 500 * turn, output: 30 };
+      if (turn === 1) return { usage, calls: [{ id: 'a', name: 'find_ledgers', input: { words: 'ZEBRAWORDS' } }] };
+      return { usage, calls: [{ id: 'b', name: 'answer', input: { action: 'new_voucher', ledger: 'Walk-in', bills: [], entry: null, options: [], why: 'QUAGGATEXT' } }] };
+    } } as AgentChat;
+  } } as unknown as Reader;
+  const tally = new FakeTally();
+  const app = createApp({ tallyPort: await tally.start(), appPort: 0 }, { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250, readers: { claude: base as unknown as Reader, groq } });
+  const url = `http://127.0.0.1:${await app.listen()}`;
+  const call = async (u: string, body?: unknown) => {
+    const r = await fetch(`${url}/api/${u}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, body: await r.json() as any };
+  };
+  const G = 'aaaaaaaa-0000-0000-0000-000000000001', BANK = `${G}-2`;
+  try {
+    await call('settings', { edition: 'full', provider: 'groq' });
+    await call('assistant/key', { provider: 'groq', key: 'gsk_' + 'k'.repeat(40) });
+    const rows = [['02/12/2026', 'UPI/MR OKAPI SHOP/A', '450.00', '', '99550.00']];
+    const r = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2, watch: 'watch-start-1' });
+    const ids = { companyGuid: G, bankGuid: BANK, runId: r.body.runId };
+
+    // Live: the workflow's fixed steps in order, each timed.
+    const started = (await call('reconcile/live?watch=watch-start-1&since=0')).body.steps;
+    assert.deepEqual(started.map((s: any) => s.step), ['Read Tally', 'Placed lines', 'Read open bills', 'Exact matches', 'Worked out the rest', 'Checked every suggestion', 'Waiting for your review']);
+    assert.ok(started.every((s: any) => s.kind === 'workflow' && s.ms >= 0 && s.n > 0));
+    assert.deepEqual((await call(`reconcile/live?watch=watch-start-1&since=${started.at(-1).n}`)).body.steps, [], 'only what is new since the last read');
+    assert.deepEqual((await call('reconcile/live?watch=someone-elses&since=0')).body.steps, [], 'another watch sees nothing of this one');
+    assert.match((await call('reconcile/live?watch=a&since=0')).body.error, /Nothing to follow/, 'a watch token must look like one');
+
+    await call('reconcile/ask', { ...ids, provider: 'groq', ids: ['row:2'], watch: 'watch-ask-1' });
+    const asked = (await call('reconcile/live?watch=watch-ask-1&since=0')).body.steps;
+    assert.deepEqual(asked.map((s: any) => s.tool ? `${s.step}:${s.tool}` : s.step), ['Asked', 'Thinking', 'Tool:find_ledgers', 'Thinking', 'Done']);
+    assert.ok(asked.every((s: any) => s.kind === 'ai' && s.row === 2 && s.provider === 'groq' && s.model === 'Pretend Model'));
+    assert.deepEqual([asked[1].tokensIn, asked[1].tokensOut, asked[3].tokensIn], [500, 30, 1000]);
+    assert.equal(asked[2].count, 0);
+    assert.match(asked[2].words, /ZEBRAWORDS/, 'the screen may show what it searched for while it runs');
+
+    // Kept: the same steps, without the words, in the run and in the company's AI activity.
+    const kept = (await call(`reconcile/steps?company=${G}&bank=${BANK}&run=${ids.runId}`)).body.steps;
+    assert.equal(kept.length, started.length + asked.length);
+    assert.deepEqual(kept.filter((s: any) => s.kind === 'ai').map((s: any) => s.tokensIn), [null, 500, null, 1000, null]);
+    const all = JSON.stringify(kept) + JSON.stringify((await call(`reconcile/ai-log?company=${G}`)).body);
+    for (const never of ['ZEBRAWORDS', 'QUAGGATEXT', 'OKAPI', 'words']) assert.ok(!all.includes(never), `${never} is not kept`);
+    assert.equal((await call(`reconcile/ai-log?company=${G}`)).body.steps.length, asked.length);
+    assert.deepEqual((await call(`reconcile/ai-log?company=${G}-other`)).body.steps, [], 'another company has none');
+    assert.equal(tally.writes.length, 0);
+  } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

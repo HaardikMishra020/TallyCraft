@@ -72,11 +72,13 @@ const reader = {
     return {
       async send(next?: { results?: { id: string; content: string }[] }) {
         turn++;
-        if (turn === 1) return { calls: [{ id: 't1', name: 'find_ledgers', input: { words: narration.replace(/[#/-]/g, ' ') } }] };
+        // Pretend token counts, so the AI log shows its column as with a real provider.
+        const usage = { input: Math.round(job.content.length / 4) + 600 * turn, output: 40 };
+        if (turn === 1) return { usage, calls: [{ id: 't1', name: 'find_ledgers', input: { words: narration.replace(/[#/-]/g, ' ') } }] };
         const found: { name: string }[] = JSON.parse(next?.results?.[0]?.content ?? '{}').ledgers ?? [];
         const input = found.length === 1 ? { action: 'new_voucher', ledger: found[0].name, bills: [], entry: null, options: [] }
           : { action: 'not_sure', ledger: null, bills: [], entry: null, options: found.slice(0, 3).map((l) => l.name) };
-        return { calls: [{ id: 't2', name: 'answer', input }] };
+        return { usage, calls: [{ id: 't2', name: 'answer', input }] };
       },
     };
   },

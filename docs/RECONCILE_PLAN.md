@@ -374,3 +374,16 @@ Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` 
   answered, until all are answered, two rounds in a row answer nothing, or the person presses "Stop asking". A longer wait is only said. Asking is
   a read: nothing in Tally is touched, and the rule against retrying writes is unchanged. Tested in `test/agent.test.ts`, tried in the practice app.
 
+
+## As built (seeing each step, and the AI log)
+
+- While reconciling, "What is happening" on the screen lists each step as it happens, with its time and how long it took: reading Tally, placing
+  lines, reading open bills, looking up by meaning, then each node of the LangGraph workflow (exact matches, the rest, the checker, waiting for
+  review; `graph.start` streams its updates to time them). For "Ask the AI", each line shows: asked, each turn of the AI (what it asked for, the
+  tokens the provider counted), each tool with how many things it found, and the outcome after the app's check, or the limit it hit.
+- How: the page sends a watch token with the request and reads `reconcile/live` every second until it ends (`server/reconcile/steps.ts`, kept in
+  memory per desk for 30 minutes). Nothing is held open, so it works behind the site's proxy. The words the AI searched for are shown there only.
+- Kept for audit: each step goes into `recon_steps` (migration 8) with the run: time, row, kind, step, tool, provider, model, count, ms, tokens and
+  the app's own outcome. Never what the AI typed, the words it searched for or a narration. It is shown under each earlier run ("Steps"), as
+  "AI activity" on the Activity page (the latest 300 AI steps in the company), and added to both auditor's files. Tested in `test/agent.test.ts`
+  and the database test, tried in the practice app.

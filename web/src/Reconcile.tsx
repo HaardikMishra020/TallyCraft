@@ -11,6 +11,7 @@ import type { Decided, Item, Proposal } from '../../server/reconcile/graph.ts';
 import { brsOf } from '../../server/reconcile/match.ts';
 import { api, money, showDate, type DraftView, type Issue, type Ledger, type OpenCompany } from './api.ts';
 import { LedgerPicker } from './Picker.tsx';
+import { StepList, stepRows, useWatch, type StepView } from './Steps.tsx';
 
 type Entry = { type: string; number: string; date: string; paise: number; direction: 'in' | 'out'; others: string[]; narration: string; masterId: number; bankDate: string };
 type Before = { decision: string; proposal: unknown; at: number } | null;
@@ -97,11 +98,13 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   /** Choices changed since the last save, so going back keeps them. */
   const dirty = useRef(false);
   const ids = { companyGuid: company.guid, bankGuid: bank.guid };
+  /** What the workflow and the AI are doing, followed live (Steps.tsx). */
+  const watch = useWatch();
 
   async function start() {
     setBusy('Matching the statement with Tally…'); setError(''); setPhase('review'); setPostings([]); setSummary([]); setOutcomes({}); setSavedNote('');
     try {
-      const d = await api<Started>('reconcile/start', { ...statement, ...ids });
+      const d = await watch.follow((w) => api<Started>('reconcile/start', { ...statement, ...ids, watch: w }), true);
       setData(d);
       // Exact matches start accepted: the person can untick any of them. Choices saved before, which still fit, are put back over that.
       const back = d.items.filter((it) => it.saved);
@@ -148,7 +151,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       // it out and asks about the rest, until all are answered, the person stops, or two rounds in a row answer nothing.
       while (left.length && !stopAsking.current) {
         setBusy(`Asking ${ai.name} about ${left.length} line${left.length === 1 ? '' : 's'}, one at a time. This can take a minute each…`);
-        const r = await api<{ items: Started['items']; problem: string; asked: number; wait: number }>('reconcile/ask', { ...ids_(), provider: ai.id, ids: left });
+        const r = await watch.follow((w) => api<{ items: Started['items']; problem: string; asked: number; wait: number }>('reconcile/ask', { ...ids_(), provider: ai.id, ids: left, watch: w }));
         const by = new Map(r.items.map((it) => [it.id, it]));
         setData((d) => (d ? { ...d, items: d.items.map((it) => by.get(it.id) ?? it) } : d));
         looked += r.items.length; found += r.items.filter((it) => it.proposal).length;
@@ -174,8 +177,11 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   }
 
   /** The whole reconciliation as a spreadsheet for the auditor: the statement, made here from the file in the browser, beside Tally and the decisions. */
-  function exportRun() {
+  async function exportRun() {
     if (!data) return;
+    // What happened, step by step, as kept with the run: the workflow and every step of the AI.
+    let steps: StepView[] = [];
+    try { steps = (await api<{ steps: StepView[] }>(`reconcile/steps?company=${encodeURIComponent(company.guid)}&bank=${encodeURIComponent(bank.guid)}&run=${data.runId}`)).steps; } catch { /* the file is made without them */ }
     const rows: (string | number | null)[][] = [
       ['Bank reconciliation'], ['Company', company.name], ['Bank ledger', bank.name], ['Statement period', plainDate(data.period.from), plainDate(data.period.to)],
       ['Made on', new Date().toLocaleString('en-IN')], [],
@@ -194,6 +200,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
         (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
         !c || c.choice === 'leave' ? 'Left for later' : c.choice === 'reject' ? 'Rejected' : describe(c.proposal!), o ? `${STEP[o.outcome] ?? o.outcome}${o.detail ? `: ${o.detail}` : ''}` : '']);
     }
+    if (steps.length) rows.push([], ...stepRows(steps));
     downloadCsv(fileName(bank.name, data.period.from, data.period.to, 'Reconciliation'), rows);
   }
 
@@ -349,6 +356,13 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       </div>
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}
+      {watch.steps.length > 0 && (
+        <details className="recon-steps" open>
+          <summary><h3>What is happening {watch.running && <span className="pill">Working…</span>}</h3></summary>
+          <p className="hint">Each step of the workflow and of the AI, as it happens, with the time it took. The words the AI searched for show here only, and are not kept.</p>
+          <StepList steps={watch.steps} live={watch.running} />
+        </details>
+      )}
       {data?.closed && phase === 'review' && <p className="alert plain">You reconciled this statement before. What you decided then is shown by each item. You can review it again.</p>}
       {restored && phase === 'review' && <p className="alert plain" role="status">Your choices from {new Date(restored.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} were put back on {restored.n} item{restored.n === 1 ? '' : 's'}. Check {restored.n === 1 ? 'it' : 'them'}, then finish.</p>}
       {data && data.carried.length > 0 && <p className="hint">{data.carried.length} entr{data.carried.length === 1 ? 'y' : 'ies'} left pending last time {data.carried.length === 1 ? 'was' : 'were'} looked for again.</p>}
@@ -413,7 +427,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
 
       {phase === 'done' && (
         <div className="alert good" role="status"><ul>{summary.map((s) => <li key={s}>{s}</li>)}</ul>
-          <div className="row"><button onClick={exportRun} title="The statement, what is in Tally and your decisions, as a spreadsheet made here in your browser.">Download for the auditor</button>
+          <div className="row"><button onClick={() => void exportRun()} title="The statement, what is in Tally and your decisions, as a spreadsheet made here in your browser.">Download for the auditor</button>
             <button onClick={() => void start()}>Reconcile again</button></div></div>
       )}
 
@@ -512,6 +526,8 @@ export function ReconcileHistory({ company, bank }: { company: OpenCompany; bank
   const [data, setData] = useState<{ runs: Run[]; record: { high: number; kept: number } } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(0);
+  /** One run's steps, shown under the list. */
+  const [shown, setShown] = useState<{ run: Run; steps: StepView[] } | null>(null);
   const q = `company=${encodeURIComponent(company.guid)}&bank=${encodeURIComponent(bank.guid)}`;
   useEffect(() => {
     let live = true;
@@ -522,6 +538,11 @@ export function ReconcileHistory({ company, bank }: { company: OpenCompany; bank
   if (error) return <p className="alert warn">The earlier reconciliations could not be read: {error}</p>;
   if (!data?.runs.length) return null;
 
+  async function showSteps(r: Run) {
+    if (shown?.run.id === r.id) { setShown(null); return; }
+    setError('');
+    try { setShown({ run: r, steps: (await api<{ steps: StepView[] }>(`reconcile/steps?${q}&run=${r.id}`)).steps }); } catch (e) { setError((e as Error).message); }
+  }
   async function download(r: Run) {
     setBusy(r.id); setError('');
     try {
@@ -541,6 +562,10 @@ export function ReconcileHistory({ company, bank }: { company: OpenCompany; bank
           x.category ? CATEGORY[x.category] ?? x.category : '', x.method ? methodOf(x.method) : '', x.confidence ? CONFIDENCE[x.confidence as keyof typeof CONFIDENCE] ?? x.confidence : '',
           STEP[x.decision] ?? x.decision, p ? describeProposal(p, t.named ? entry : (g) => g, t.named ? ledger : (g) => g, (g) => t.billWise.includes(g)) : '', x.evidence ?? '', x.detail ?? '']);
       }
+      try {
+        const s = (await api<{ steps: StepView[] }>(`reconcile/steps?${q}&run=${r.id}`)).steps;
+        if (s.length) rows.push([], ...stepRows(s));
+      } catch { /* the file is made without them */ }
       downloadCsv(fileName(bank.name, r.periodFrom, r.periodTo, 'Audit trail'), rows);
     } catch (e) { setError((e as Error).message); } finally { setBusy(0); }
   }
@@ -558,9 +583,16 @@ export function ReconcileHistory({ company, bank }: { company: OpenCompany; bank
             <td>{r.closed ? <span className="pill good">Finished {new Date(r.closed).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span> : <span className="pill">Not finished</span>}</td>
             <td>{[r.accepted && `${r.accepted} accepted`, r.changed && `${r.changed} changed`, r.rejected && `${r.rejected} rejected`, r.pending && `${r.pending} left for later`, r.undecided && `${r.undecided} not looked at`].filter(Boolean).join(', ') || 'None yet'}</td>
             <td>{[r.cleared && `${r.cleared} matched`, r.posted && `${r.posted} posted`, r.failed && `${r.failed} not done`].filter(Boolean).join(', ') || '—'}</td>
-            <td><button disabled={busy === r.id} onClick={() => void download(r)}>{busy === r.id ? 'Preparing…' : 'Audit trail'}</button></td>
+            <td><div className="run-files">
+              <button disabled={busy === r.id} onClick={() => void download(r)}>{busy === r.id ? 'Preparing…' : 'Audit trail'}</button>
+              <button aria-pressed={shown?.run.id === r.id} onClick={() => void showSteps(r)}>Steps</button>
+            </div></td>
           </tr>))}</tbody>
       </table></div>
+      {shown && <div className="recon-steps">
+        <h4>Steps of {showDate(shown.run.periodFrom)} to {showDate(shown.run.periodTo)} <button className="quiet" onClick={() => setShown(null)}>Close</button></h4>
+        {shown.steps.length ? <StepList steps={shown.steps} /> : <p className="empty">No steps were kept for this run: it was made before the app kept them.</p>}
+      </div>}
       {!data.runs.every((r) => r.closed) && <p className="hint">To go on with one not finished, choose the same statement file again and press Reconcile with Tally.</p>}
     </details>
   );

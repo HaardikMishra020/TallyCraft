@@ -22,6 +22,7 @@ import type { Match } from '../knowledge/learn.ts';
 import type { Bill, Ledger } from '../tally/client.ts';
 import type { Item, Loaded, Proposal } from './graph.ts';
 import { billCombinations, partOf, type Book } from './match.ts';
+import { countOf, type Step } from './steps.ts';
 
 /** At most this many tool calls and this long for one item, and this many items for one press of the button. */
 export const MAX_CALLS = 6, MAX_MS = 60_000, MAX_ITEMS = 20;
@@ -190,17 +191,23 @@ const State = Annotation.Root({
 });
 type S = typeof State.State;
 
+/** One step of the agent, for the AI log: the rest (row, provider, model) is added by the caller. */
+export type AgentStep = Partial<Pick<Step, 'tool' | 'count' | 'ms' | 'tokensIn' | 'tokensOut' | 'outcome'>> & { step: string; words?: string };
+
 /**
  * One item through the agent: a fixed loop of the AI's turn and the app running the tools it asked for, until it answers or a limit is hit.
  * The order is set here, as in graph.ts: the AI only chooses which read-only tool to call next.
  */
-export async function askAgent(chat: AgentChat, c: Context, now = Date.now): Promise<{ answer: Answer | null; used: string[]; stop: string }> {
+export async function askAgent(chat: AgentChat, c: Context, now = Date.now, on: (s: AgentStep) => void = () => {}): Promise<{ answer: Answer | null; used: string[]; stop: string }> {
   const deadline = now() + MAX_MS;
   const loop = new StateGraph(State)
     .addNode('think', async (s: S) => {
       if (now() > deadline) return { stop: 'it took too long' };
-      const { calls } = await chat.send(s.next);
+      const t = Date.now();
+      const { calls, usage } = await chat.send(s.next);
       const done = calls.find((x) => x.name === 'answer');
+      on({ step: 'Thinking', ms: Date.now() - t, tokensIn: usage?.input ?? null, tokensOut: usage?.output ?? null,
+        outcome: done ? 'gave its answer' : calls.length ? `asked for ${calls.map((x) => (TOOLS.some((y) => y.name === x.name) ? x.name : 'a tool it does not have')).join(', ')}` : 'gave no answer' });
       if (done) {
         const answer = answerOf(done.input);
         return answer ? { answer } : { stop: 'its answer could not be read' };
@@ -212,10 +219,20 @@ export async function askAgent(chat: AgentChat, c: Context, now = Date.now): Pro
       return { pending: calls };
     })
     .addNode('tools', (s: S) => {
-      const results = s.pending.map((x, i) => ({
-        id: x.id,
-        content: s.calls + i >= MAX_CALLS ? JSON.stringify({ error: 'No more tools: call answer now.' }) : runTool(c, x),
-      }));
+      const results = s.pending.map((x, i) => {
+        if (s.calls + i >= MAX_CALLS) {
+          on({ step: 'Tool', tool: x.name.slice(0, 40), outcome: `not run: it had used all ${MAX_CALLS} tools` });
+          return { id: x.id, content: JSON.stringify({ error: 'No more tools: call answer now.' }) };
+        }
+        const t = Date.now();
+        const content = runTool(c, x);
+        const count = countOf(content);
+        const known = TOOLS.some((y) => y.name === x.name);
+        // The words it searched for go live only (steps.ts), never into the log.
+        on({ step: 'Tool', tool: known ? x.name : 'unknown', ms: Date.now() - t, count, words: x.input === undefined ? '' : JSON.stringify(x.input),
+          outcome: !known ? 'no such tool' : count == null ? (content.includes('"error"') ? 'refused by the app' : 'answered') : `${count} found` });
+        return { id: x.id, content };
+      });
       const ran = s.pending.slice(0, Math.max(0, MAX_CALLS - s.calls)).map((x) => x.name);
       return { next: { results }, pending: [], calls: s.calls + s.pending.length, used: ran };
     })

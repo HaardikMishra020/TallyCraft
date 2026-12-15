@@ -25,7 +25,9 @@ turned out wrong, some of which froze Tally.
   (`server/reconcile/agent.ts`): each line's date, amount and narration with long numbers hidden, and what its read-only tools return (ledger
   names, open bills with amounts, nearby Tally entries, past choices for similar payee words). The button says this before anything is sent.
   The agent is offered only with Claude or Groq (a `Reader` with `agent`), may name only what a tool showed it, its answer is mapped and checked
-  by the app (amounts are never the AI's), its confidence is always low, and nothing it typed is kept.
+  by the app (amounts are never the AI's), its confidence is always low, and nothing it typed is kept. Each step it and the workflow take is
+  kept in `recon_steps` (`server/reconcile/steps.ts`): times, tools, counts, tokens and the app's own outcome only. The words it searched for may
+  be shown live on the screen, never kept.
 - Never trust an AI answer. `server/assistant/drafts.ts` (receipts and payments) and `forms.ts` (everything else) keep a value only if the user
   wrote it, and match ledgers, items, groups, bills and saved vouchers locally. When unsure, leave the field empty and say why. Only the connectors in
   `server/assistant/` (`claude.ts`, `groq.ts`, `ollama.ts`) call an AI. The local one (`ollama.ts`) keeps everything on the server: its address comes

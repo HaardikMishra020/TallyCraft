@@ -32,7 +32,10 @@ export const claude: Reader = {
         if (r.stop_reason === 'refusal') throw new AiProblem('Claude declined to look at this item.');
         if (r.stop_reason === 'max_tokens') throw unfinished();
         messages.push({ role: 'assistant', content: r.content });
-        return { calls: r.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input })) };
+        return {
+          usage: r.usage ? { input: Number(r.usage.input_tokens) || 0, output: Number(r.usage.output_tokens) || 0 } : undefined,
+          calls: r.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input })),
+        };
       },
     };
   },

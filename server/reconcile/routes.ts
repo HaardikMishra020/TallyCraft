@@ -16,6 +16,7 @@ import { bookOf, NEAR, WIDE } from './match.ts';
 import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts';
 import { askAgent, itemFrom, jobFor, MAX_ITEMS } from './agent.ts';
 import { check } from './graph.ts';
+import { Live, recorder, watchOk } from './steps.ts';
 
 type Deps = {
   client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] };
@@ -54,8 +55,13 @@ export function reconcileRoutes(d: Deps) {
     if (trail.length) d.knowledge.reconTrail(runId, trail);
   };
   const graph = reconcileGraph(write);
+  /** What is happening now, for the screen to follow (steps.ts). In memory only; what is kept goes with the run. */
+  const live = new Live();
+  const recorderFor = (body: any) => recorder(live, watchOk(body?.watch) ? body.watch : null);
 
   async function start(body: any) {
+    const rec = recorderFor(body);
+    const t0 = Date.now();
     const guid = String(body?.companyGuid ?? '');
     const { rows, read } = statementOf(body);
     if (!read.lines.length) throw new Refused('No lines were read from the statement. Check the columns.');
@@ -82,18 +88,27 @@ export function reconcileRoutes(d: Deps) {
     const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, shift(period.to, NEAR) > today ? today : shift(period.to, NEAR));
     // An entry Tally shows reconciled before this statement began (its Bank Date, R31) cannot be on it.
     const book = bookOf(vouchers, bank.name).filter((b) => (b.date >= shift(period.from, -WIDE) || carried.has(b.guid)) && !(b.bankDate && b.bankDate < period.from));
+    rec.add({ kind: 'workflow', step: 'Read Tally', count: book.length, ms: Date.now() - t0,
+      outcome: `${book.length} entr${book.length === 1 ? 'y' : 'ies'} of ${bank.name} near the statement's ${lines.length} line${lines.length === 1 ? '' : 's'}${carried.size ? `, and ${carried.size} left pending before` : ''}` });
 
     // The person's own record: a way of finding they often changed is no longer called likely.
     const record = recordOf(runs.filter((r) => r.closed).map((r) => d.knowledge.reconTrailOf(r.id)));
     const decisions = d.knowledge.decisions(guid);
     const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
+    let t = Date.now();
     const suggested = suggest(lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
+    const placed = suggested.filter((x) => x.counterGuid).length;
+    rec.add({ kind: 'workflow', step: 'Placed lines', count: placed, ms: Date.now() - t, outcome: `${placed} of ${lines.length} placed by names, rules and what it learned` });
+    t = Date.now();
     const [receivable, payable] = [await d.client.openBills(guid, 'Receipt', period.to, today), await d.client.openBills(guid, 'Payment', period.to, today)];
+    rec.add({ kind: 'workflow', step: 'Read open bills', count: receivable.length + payable.length, ms: Date.now() - t, outcome: `${receivable.length} to receive, ${payable.length} to pay` });
+    t = Date.now();
     // Lines nothing placed are looked up by meaning on this server (assistant/meaning.ts): only by the app, never sent to an AI or kept.
     d.refreshMeaning?.(guid, ledgers);
     const unplaced = suggested.filter((s) => !s.counterGuid && s.state !== 'date').map((s) => ({ row: s.row, text: queryOf(s.key, s.narration) })).filter((x) => x.text);
     const scores = await d.meantFor?.(guid, unplaced.map((x) => x.text));
     const meant = scores ? new Map(unplaced.flatMap((x) => (scores.get(x.text) ? [[x.row, scores.get(x.text)!] as const] : []))) : undefined;
+    if (scores) rec.add({ kind: 'workflow', step: 'Looked up by meaning', count: meant!.size, ms: Date.now() - t, outcome: `${unplaced.length} line${unplaced.length === 1 ? '' : 's'} looked up on this server` });
 
     // Tally's bank balance on the statement's last day: today's, less what moved after it. Never a period with a ledger list (R23).
     const after = period.to < today ? bookOf(await d.client.vouchers(guid, shift(period.to, 1), today), bank.name) : [];
@@ -105,7 +120,13 @@ export function reconcileRoutes(d: Deps) {
     const items = await graph.start(String(run.id), {
       lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
       suggested, receivable, payable, periodTo: period.to, lowered: lowered(record), meant,
-    });
+    }, (node, ms, n) => rec.add({ kind: 'workflow', ms, count: n, ...{
+      exact: { step: 'Exact matches', outcome: `${n} line${n === 1 ? '' : 's'} matched on amount with the same number or date` },
+      resolve: { step: 'Worked out the rest', outcome: `${n} line${n === 1 ? '' : 's'} and entr${n === 1 ? 'y' : 'ies'} left, each on its own` },
+      check: { step: 'Checked every suggestion', outcome: n ? `${n} left out by the checker` : 'all passed' },
+      review: { step: 'Waiting for your review', count: null, outcome: 'nothing changes in Tally until you approve' },
+    }[node] }));
+    d.knowledge.reconSteps(run.id, rec.kept);
     // An entry from before this statement shows only when it was carried as pending, or it matched a line here.
     const shown = items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < period.from));
 
@@ -177,23 +198,33 @@ export function reconcileRoutes(d: Deps) {
     const claimed = new Set(items.flatMap((it) => (it.proposal && it.proposal.action !== 'post' ? [it.proposal.guid] : [])));
     const done: Item[] = [];
     let problem = '', wait = 0;
+    const rec = recorderFor(body);
+    const model = reader.model ?? name;
+    try {
     for (const it of targets) {
       const line = loaded.lines.find((l) => l.row === it.row)!;
       const context = { line, loaded, learned: learnedNow, claimed };
+      const ai = { kind: 'ai' as const, row: it.row, provider: id, model };
+      const t = Date.now();
       try {
-        const r = await askAgent(reader.agent(key, jobFor(line, !!loaded.meant?.get(line.row)?.length)), context);
-        const [checked] = check([itemFrom(it, context, r, id, reader.model ?? name)], loaded);
+        rec.add({ ...ai, step: 'Asked', outcome: `line ${it.row}: its date, amount and narration with long numbers hidden` });
+        const r = await askAgent(reader.agent(key, jobFor(line, !!loaded.meant?.get(line.row)?.length)), context, Date.now, (x) => rec.add({ ...ai, ...x }));
+        const [checked] = check([itemFrom(it, context, r, id, model)], loaded);
         if (checked.proposal && checked.proposal.action !== 'post') claimed.add(checked.proposal.guid);
         done.push(checked);
+        rec.add({ ...ai, step: 'Done', ms: Date.now() - t, outcome: checked.evidence.startsWith('dropped:') ? `its answer was left out by the app's check: ${checked.evidence.slice(9)}`
+          : checked.proposal ? 'a suggestion, passed the app\'s check: marked Unsure for you to decide' : `no clear answer: ${r.stop || 'it was not sure'}` });
       } catch (e) {
         // A provider's limit or failure stops the rest: what was answered so far is kept.
         if (!(e instanceof AiProblem)) throw e;
+        rec.add({ ...ai, step: e.wait ? 'Limit' : 'Stopped', ms: Date.now() - t, outcome: e.message });
         problem = `${e.message} ${done.length === 1 ? 'The first was answered.' : done.length ? `The first ${done.length} were answered.` : 'None were answered.'}`;
         // A short wait the provider named is passed on: the page waits it out and asks about the rest (never a write, and only when the person asked).
         wait = e.wait > 0 && e.wait <= MAX_WAIT ? Math.ceil(e.wait) : 0;
         break;
       }
     }
+    } finally { d.knowledge.reconSteps(run.id, rec.kept); }
     if (done.length) {
       await graph.amend(thread, done);
       write(run.id, { items: done, decisions: [], results: [] });
@@ -255,6 +286,17 @@ export function reconcileRoutes(d: Deps) {
     if (method === 'GET' && what === 'runs') return runs(url);
     if (method === 'POST' && what === 'close') return close(body);
     if (method === 'GET' && what === 'trail') return trail(url);
+    // What is happening now, as the screen follows it; what happened in a run; and the AI's latest steps in a company.
+    if (method === 'GET' && what === 'live') {
+      const watch = url.searchParams.get('watch');
+      if (!watchOk(watch)) throw new Refused('Nothing to follow.');
+      return { steps: live.since(watch, Number(url.searchParams.get('since')) || 0) };
+    }
+    if (method === 'GET' && what === 'steps') {
+      const run = runOf({ runId: url.searchParams.get('run'), companyGuid: url.searchParams.get('company'), bankGuid: url.searchParams.get('bank') });
+      return { steps: d.knowledge.reconStepsOf(run.id) };
+    }
+    if (method === 'GET' && what === 'ai-log') return { steps: d.knowledge.aiSteps(String(url.searchParams.get('company') ?? ''), 300) };
     return undefined;
   };
 }

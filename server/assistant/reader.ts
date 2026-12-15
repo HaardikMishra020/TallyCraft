@@ -23,9 +23,11 @@ export type AgentTool = { name: string; description: string; schema: object };
 export type AgentJob = { system: string; content: string; tools: AgentTool[]; maxTokens: number };
 /** A tool the AI asked for. `input` is what it sent, not yet checked; undefined when it could not be read. */
 export type AgentCall = { id: string; name: string; input: unknown };
+/** The tokens the provider counted for one turn, for the AI log (reconcile/steps.ts). */
+export type AgentUsage = { input: number; output: number };
 export type AgentChat = {
   /** The first turn with nothing, then the answers to the tools last asked for, and maybe a line from the app. */
-  send(next?: { results?: { id: string; content: string }[]; text?: string }): Promise<{ calls: AgentCall[] }>;
+  send(next?: { results?: { id: string; content: string }[]; text?: string }): Promise<{ calls: AgentCall[]; usage?: AgentUsage }>;
 };
 export type Job = { name: string; system: string; schema: object; content: string; maxTokens: number };
 /** `wait`: after a provider's limit, the seconds it said to wait, when it said (0 when not known). */

@@ -77,6 +77,13 @@ const MIGRATIONS = [
      set_id integer not null references meaning_sets(id) on delete cascade, ref text not null,
      kind text not null check (kind in ('ledger', 'item')), source text not null check (source in ('name', 'narration')), v blob not null);
    create index meaning_vectors_by_set on meaning_vectors (set_id);`,
+  // What happened while reconciling, step by step (reconcile/steps.ts): the workflow's steps and each turn of the AI agent, with how long each
+  // took and the tokens the provider counted. The app's own words only: never what the AI typed, the words it searched for, or a narration.
+  `create table recon_steps (
+     id integer primary key, run_id integer not null references recon_runs(id), at integer not null,
+     kind text not null check (kind in ('workflow', 'ai')), row integer, step text not null, tool text not null, provider text not null,
+     model text not null, count integer, ms integer not null, tokens_in integer, tokens_out integer, outcome text not null);
+   create index recon_steps_by_run on recon_steps (run_id, id);`,
 ];
 
 /** One person's knowledge (`Knowledge.as`). */
@@ -87,6 +94,14 @@ export type Invite = { id: number; made: number; expires: number };
 /** The one person of the laptop version, and of the server until it has accounts. */
 export const OWNER = 1;
 export type NewDecision = Omit<Decision, 'id' | 'at' | 'undoes'> & { draftId: string; bankGuid: string; at?: number };
+/** A step as kept: `at` is when it happened (reconcile/steps.ts). */
+export type SavedStep = StepRecord & { id: number; at: number };
+type StepRecord = import('../reconcile/steps.ts').Step;
+type Step = StepRecord & { at?: number };
+const stepOf = (r: any): SavedStep => ({
+  id: Number(r.id), at: Number(r.at), kind: r.kind, row: r.row == null ? null : Number(r.row), step: r.step, tool: r.tool, provider: r.provider, model: r.model,
+  count: r.count == null ? null : Number(r.count), ms: Number(r.ms), tokensIn: r.tokens_in == null ? null : Number(r.tokens_in), tokensOut: r.tokens_out == null ? null : Number(r.tokens_out), outcome: r.outcome,
+});
 export type ReconRun = { id: number; bankGuid: string; fingerprint: string; periodFrom: string; periodTo: string; started: number; closed: number | null };
 export type TrailDecision = 'suggested' | 'accepted' | 'changed' | 'rejected' | 'posted' | 'failed' | 'cleared' | 'pending' | 'closed';
 /** One step of the audit trail. `item` is "row:N" for a statement line or "tally:GUID" for an entry in Tally. Evidence holds Tally's own data only. */
@@ -272,6 +287,27 @@ export class Knowledge {
     return (this.#db.prepare(`select id, at, item, category, method, confidence, proposal, evidence, decision, detail from recon_trail where run_id = ? order by id`).all(runId) as any[])
       .map((t) => ({ ...t, id: Number(t.id), at: Number(t.at), proposal: t.proposal ? JSON.parse(t.proposal) : null }));
   }
+  /** Adds what happened while reconciling to a run's record, only if the run is the person's own. */
+  reconSteps(runId: number, steps: Step[], user = OWNER): number {
+    if (!steps.length || !this.#ownRun(runId, user)) return 0;
+    const add = this.#db.prepare(`insert into recon_steps (run_id, at, kind, row, step, tool, provider, model, count, ms, tokens_in, tokens_out, outcome)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    return this.#tx(() => steps.reduce((n, s) => n + Number(add.run(runId, s.at ?? this.#now(), s.kind, s.row, s.step.slice(0, 60), s.tool.slice(0, 40), s.provider.slice(0, 20),
+      s.model.slice(0, 80), s.count, Math.max(0, Math.round(s.ms)), s.tokensIn, s.tokensOut, s.outcome.slice(0, 300)).changes), 0));
+  }
+  reconStepsOf(runId: number, user = OWNER): SavedStep[] {
+    if (!this.#ownRun(runId, user)) return [];
+    return (this.#db.prepare(`select id, at, kind, row, step, tool, provider, model, count, ms, tokens_in, tokens_out, outcome from recon_steps where run_id = ? order by id`).all(runId) as any[])
+      .map(stepOf);
+  }
+  /** The AI's latest steps in a company, across every run of every bank ledger, newest first: the AI activity list. */
+  aiSteps(companyGuid: string, limit: number, user = OWNER): (SavedStep & { runId: number; bankGuid: string; periodFrom: string; periodTo: string })[] {
+    return (this.#db.prepare(`select s.id, s.at, s.kind, s.row, s.step, s.tool, s.provider, s.model, s.count, s.ms, s.tokens_in, s.tokens_out, s.outcome,
+        r.id run_id, r.bank_guid, r.period_from, r.period_to
+      from recon_steps s join recon_runs r on r.id = s.run_id join books b on b.id = r.book_id
+      where b.user_id = ? and b.company_guid = ? and s.kind = 'ai' order by s.id desc limit ?`).all(user, companyGuid, limit) as any[])
+      .map((r) => ({ ...stepOf(r), runId: Number(r.run_id), bankGuid: r.bank_guid, periodFrom: r.period_from, periodTo: r.period_to }));
+  }
   reconClose(runId: number, user = OWNER) {
     if (this.#ownRun(runId, user)) this.#db.prepare('update recon_runs set closed = ? where id = ? and closed is null').run(this.#now(), runId);
   }
@@ -298,6 +334,9 @@ export class Knowledge {
       reconTrail: (runId: number, entries: NewTrail[]) => this.reconTrail(runId, entries, user),
       reconTrailOf: (runId: number) => this.reconTrailOf(runId, user),
       reconClose: (runId: number) => this.reconClose(runId, user),
+      reconSteps: (runId: number, steps: Step[]) => this.reconSteps(runId, steps, user),
+      reconStepsOf: (runId: number) => this.reconStepsOf(runId, user),
+      aiSteps: (companyGuid: string, limit: number) => this.aiSteps(companyGuid, limit, user),
       meaningSet: (companyGuid: string, model: string) => this.meaningSet(companyGuid, model, user),
       putMeaning: (companyGuid: string, model: string, stamp: string, rows: MeaningRow[]) => this.putMeaning(companyGuid, model, stamp, rows, user),
       closest: (companyGuid: string, model: string, v: Float32Array) => this.closest(companyGuid, model, v, user),
@@ -367,6 +406,7 @@ export class Knowledge {
       const books = 'select id from books where user_id = ?';
       this.#db.prepare(`delete from decisions where book_id in (${books})`).run(user);
       this.#db.prepare(`delete from recon_trail where run_id in (select id from recon_runs where book_id in (${books}))`).run(user);
+      this.#db.prepare(`delete from recon_steps where run_id in (select id from recon_runs where book_id in (${books}))`).run(user);
       this.#db.prepare(`delete from recon_runs where book_id in (${books})`).run(user);
       this.#db.prepare(`delete from rules where book_id in (${books})`).run(user);
       this.#db.prepare(`delete from meaning_sets where book_id in (${books})`).run(user);
