@@ -234,7 +234,7 @@ test('every step is followed live and kept with the run: times, tools, counts an
 
     // Live: the workflow's fixed steps in order, each timed.
     const started = (await call('reconcile/live?watch=watch-start-1&since=0')).body.steps;
-    assert.deepEqual(started.map((s: any) => s.step), ['Read Tally', 'Placed lines', 'Read open bills', 'Exact matches', 'Worked out the rest', 'Checked every suggestion', 'Waiting for your review']);
+    assert.deepEqual(started.map((s: any) => s.step), ['Read Tally', 'Placed lines', 'Read open bills', 'Exact matches', 'Worked out the rest', 'Checked every suggestion', 'Nothing found', 'Waiting for your review']);
     assert.ok(started.every((s: any) => s.kind === 'workflow' && s.ms >= 0 && s.n > 0));
     assert.deepEqual((await call(`reconcile/live?watch=watch-start-1&since=${started.at(-1).n}`)).body.steps, [], 'only what is new since the last read');
     assert.deepEqual((await call('reconcile/live?watch=someone-elses&since=0')).body.steps, [], 'another watch sees nothing of this one');

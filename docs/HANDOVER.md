@@ -68,7 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
-| Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `trail.ts` the audit trail, `agent.ts` the AI agent, `steps.ts` each step followed live and kept for audit, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
+| Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `trail.ts` the audit trail, `categories/` each item's own graph by category and strategy, `agent.ts` the AI agent, `steps.ts` each step followed live and kept for audit, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
 | What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `server/bank/layouts.ts` (statement layouts and which bank), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 307 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 339 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.

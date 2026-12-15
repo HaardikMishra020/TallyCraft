@@ -36,6 +36,8 @@ const GROUPS: [Item['group'], string, string][] = [
   ['matched', 'Matched', 'The same amount, with the same number or date, on both sides, and only one fit each way.'],
 ];
 const CONFIDENCE = { high: 'Likely', medium: 'Check', low: 'Unsure' } as const;
+/** Which category and strategy settled an item (server/reconcile/categories/flow.ts), for "Found by". */
+const foundBy = (f: NonNullable<Item['found']>) => `${f.label} → ${f.strategy}${f.rounds > 1 ? `, after ${f.rounds} rounds` : ''}`;
 /** What the audit trail's last word on an item means, for "Last time". */
 const LAST: Record<string, string> = { accepted: 'you accepted the suggestion', changed: 'you chose another', rejected: 'you said the suggestion was wrong', posted: 'posted to Tally', failed: 'not posted', cleared: 'matched', pending: 'left for later', closed: 'closed' };
 /** The same words for the auditor's file, one per step of the trail. */
@@ -193,11 +195,11 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       ['Add: in the bank, not yet in Tally (in)', rupeesOf(brs.unpostedIn)], ['Add: in the bank, not yet in Tally (out)', rupeesOf(brs.unpostedOut)],
       ['So the bank should show', rupeesOf(brs.expected)], ['The statement shows', rupeesOf(brs.bank)], ['Difference', rupeesOf(brs.difference)], [],
     );
-    rows.push(['Group', 'Date', 'Where', 'Narration or ledgers', 'In or out', 'Amount', 'Found as', 'How sure', 'Why', 'Decision', 'In Tally']);
+    rows.push(['Group', 'Date', 'Where', 'Narration or ledgers', 'In or out', 'Amount', 'Found as', 'Found by', 'How sure', 'Why', 'Decision', 'In Tally']);
     for (const [g, title] of GROUPS) for (const it of groupItems(g)) {
       const l = lineOf(it.row), e = it.guid ? data.entries[it.guid] : undefined, c = choices[it.id], o = outcomes[it.id];
       rows.push([title, plainDate(l?.date ?? e?.date ?? ''), l ? placeOf(l.row) : e ? `${e.type} ${e.number}` : '', l ? l.narration : e ? `${e.others.join(', ')}${e.narration ? ` · ${e.narration}` : ''}` : '',
-        (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
+        (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.found && it.found.category !== 'none' ? foundBy(it.found) : '', it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
         !c || c.choice === 'leave' ? 'Left for later' : c.choice === 'reject' ? 'Rejected' : describe(c.proposal!), o ? `${STEP[o.outcome] ?? o.outcome}${o.detail ? `: ${o.detail}` : ''}` : '']);
     }
     if (steps.length) rows.push([], ...stepRows(steps));
@@ -456,6 +458,7 @@ function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledg
         {amount}
       </div>
       <p className="recon-why">{it.confidence && <span className={it.confidence === 'high' ? 'pill good' : it.confidence === 'medium' ? 'pill' : 'pill warn'} title="How sure the app is, from the evidence">{CONFIDENCE[it.confidence]}</span>} {it.reason}</p>
+      {it.found && it.found.category !== 'none' && <p className="recon-found">Found by: {foundBy(it.found)}</p>}
       {it.before && !it.saved && <p className="hint">Last time: {LAST[it.before.decision] ?? it.before.decision}.</p>}
       <div className="choices" role="radiogroup" aria-label={`What this is, ${line ? placeOf(line.row) : entry?.number ?? ''}`}>
         {options.map((o, i) => (

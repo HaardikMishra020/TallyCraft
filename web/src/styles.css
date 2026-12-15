@@ -603,6 +603,7 @@ details.recon-steps > summary h3 { display: inline-flex; align-items: center; ga
 .recon-item .num { font-variant-numeric: tabular-nums; font-weight: 650; white-space: nowrap; }
 .recon-item .recon-why { margin: 0; max-width: 80ch; color: var(--soft); text-wrap: pretty; }
 .recon-item .recon-why .pill { margin-right: 6px; }
+.recon-item .recon-found { margin: -2px 0 0; color: var(--soft); font-size: 0.85em; }
 .recon-item .choices { display: grid; justify-items: start; gap: 2px; }
 .recon-item .choices label { display: inline-flex; align-items: baseline; gap: 10px; min-height: 32px; padding: 4px 0; font-weight: 450; cursor: pointer; }
 .recon-item .choices label:first-child { font-weight: 650; }

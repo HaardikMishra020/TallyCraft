@@ -10,7 +10,7 @@ import { createApp } from '../server/app.ts';
 import { placeAnswer } from '../server/bank/ask.ts';
 import { guessColumns } from '../server/bank/lines.ts';
 import { jobFor, runTool } from '../server/reconcile/agent.ts';
-import { resolveLine } from '../server/reconcile/graph.ts';
+import { settle } from '../server/reconcile/categories/flow.ts';
 import { draftTasks, type Books } from '../server/assistant/drafts.ts';
 import { BATCH, embedderFrom, EmbedProblem, ollamaEmbedder, type Embedder } from '../server/assistant/embed.ts';
 import { FLOOR, Meaning, meantOf, namesIn, PER_LEDGER, plain, stampOf, textsOf, type Source } from '../server/assistant/meaning.ts';
@@ -270,20 +270,21 @@ test('the bank import\'s Ask: a name the AI read that no ledger is called is loo
   assert.equal(off.counterGuid, '', 'off: as before');
 });
 
-test('reconciling: a line nothing placed gets the closest ledger by meaning, low and checked, or a few to choose from; the agent may ask for them', () => {
+test('reconciling: a line nothing placed gets the closest ledger by meaning, low and checked, or a few to choose from; the agent may ask for them', async () => {
   const near = [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.92 }, { ref: 'g-Office Rent', kind: 'ledger' as const, score: 0.2 }];
   const close = [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.7 }, { ref: 'g-Broadband Charges', kind: 'ledger' as const, score: 0.69 }];
   const lines = [bankLine(2, 'UPI/CHAI POINT'), bankLine(3, 'UPI/SOMETHING'), bankLine(4, 'UPI/NOTHING')];
   const suggested = lines.map((l) => ({ ...l, type: 'Payment', counterGuid: '', how: 'none', note: '', state: 'needs', duplicate: null, ruleWords: '', key: '', sure: null, tick: false }));
   const work = { lines, ledgers: LEDGERS, bank: LEDGERS[1], book: [], suggested, receivable: [], payable: [], periodTo: '20261231', meant: new Map([[2, near], [3, close]]),
     tieRows: new Map(), leftLines: lines, leftBook: [], matchedBook: [] } as any;
-  const one = resolveLine(2, work);
+  const resolveLine = async (row: number) => (await settle({ kind: 'line', row, line: lines.find((l) => l.row === row)!, party: null }, work)).item;
+  const one = await resolveLine(2);
   assert.deepEqual([one.group, one.category, one.confidence, one.method, one.proposal], ['suggested', 'unrecorded', 'low', 'meaning', { action: 'post', type: 'Payment', counterGuid: 'g-Staff Welfare', bills: [] }]);
   assert.equal(one.reason, 'Not in Tally. Closest by meaning to what the narration says: Staff Welfare. Check it.');
   assert.equal(one.evidence, 'Staff Welfare (meaning)', 'no narration in the trail');
-  const few = resolveLine(3, work);
+  const few = await resolveLine(3);
   assert.deepEqual([few.group, few.proposal, few.alternatives.map((a: any) => a.proposal.counterGuid)], ['unsure', null, ['g-Staff Welfare', 'g-Broadband Charges']]);
-  assert.equal(resolveLine(4, work).method, '', 'nothing close: as before');
+  assert.equal((await resolveLine(4)).method, '', 'nothing close: as before');
 
   // The agent's tool: offered only when there is something to show, ledgers only, worked out before asking.
   assert.ok(!jobFor(lines[0]).tools.some((t) => t.name === 'ledgers_by_meaning'));

@@ -17,6 +17,7 @@ import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts
 import { askAgent, itemFrom, jobFor, MAX_ITEMS } from './agent.ts';
 import { check } from './graph.ts';
 import { Live, recorder, watchOk } from './steps.ts';
+import { categorySteps } from './categories/summary.ts';
 
 type Deps = {
   client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] };
@@ -117,18 +118,21 @@ export function reconcileRoutes(d: Deps) {
     const fingerprint = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     const run = d.knowledge.reconRun(guid, bank.guid, fingerprint, period);
     d.knowledge.book(guid, company.name);
+    let review: number | null = null;
     const items = await graph.start(String(run.id), {
       lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
       suggested, receivable, payable, periodTo: period.to, lowered: lowered(record), meant,
-    }, (node, ms, n) => rec.add({ kind: 'workflow', ms, count: n, ...{
+    }, (node, ms, n) => node === 'review' ? (review = ms) : rec.add({ kind: 'workflow', ms, count: n, ...{
       exact: { step: 'Exact matches', outcome: `${n} line${n === 1 ? '' : 's'} matched on amount with the same number or date` },
       resolve: { step: 'Worked out the rest', outcome: `${n} line${n === 1 ? '' : 's'} and entr${n === 1 ? 'y' : 'ies'} left, each on its own` },
       check: { step: 'Checked every suggestion', outcome: n ? `${n} left out by the checker` : 'all passed' },
-      review: { step: 'Waiting for your review', count: null, outcome: 'nothing changes in Tally until you approve' },
     }[node] }));
-    d.knowledge.reconSteps(run.id, rec.kept);
     // An entry from before this statement shows only when it was carried as pending, or it matched a line here.
     const shown = items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < period.from));
+    // How each item shown was settled, by category (categories/summary.ts), then the wait for the review.
+    for (const s of categorySteps(shown)) rec.add(s);
+    if (review != null) rec.add({ kind: 'workflow', ms: review, step: 'Waiting for your review', count: null, outcome: 'nothing changes in Tally until you approve' });
+    d.knowledge.reconSteps(run.id, rec.kept);
 
     // What the person decided on this file before: the last word on each item is shown, and a choice that still fits is put back,
     // so the work goes on where it stopped (trail.ts `savedChoices`).

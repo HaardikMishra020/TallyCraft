@@ -387,3 +387,35 @@ Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` 
   the app's own outcome. Never what the AI typed, the words it searched for or a narration. It is shown under each earlier run ("Steps"), as
   "AI activity" on the Activity page (the latest 300 AI steps in the company), and added to both auditor's files. Tested in `test/agent.test.ts`
   and the database test, tried in the practice app.
+
+## As built (the graph by category)
+
+- Each item left after the exact matches (a statement line, or an entry in Tally the statement does not show) is settled by its own LangGraph
+  graph, `server/reconcile/categories/flow.ts`, one per item through `Send` from `graph.ts`:
+  `party` (lines only) → `categorize` → the two most likely categories side by side → `arbitrate` → found: end; neither found: the next two
+  (a loop back); none left: the party step's reason ("Tally will not take this date", "Close by meaning: …", nobody found).
+- The categories, in their fixed order of precedence (`categories/index.ts`), each a chain of strategies built by `chain()` in `kit.ts` (one
+  node per strategy, a conditional edge after each that stops at the first that finds something):
+
+  | Category | Strategies, in order |
+  |---|---|
+  | Equal fits (`tie.ts`) | Several entries fit equally (the person chooses) |
+  | Typing slip (`typo.ts`) | Two digits swapped → One digit different |
+  | Settles bills (`bills.ts`) | Bills add up exactly → after TDS → after a round-off |
+  | Part payment (`part.ts`) | Part of one open bill |
+  | Not in Tally (`unrecorded.ts`) | On account to the party |
+  | Entered twice (`duplicate.ts`, Tally side) | Same date → Dates close |
+  | Not cleared yet (`pending.ts`, Tally side) | A cheque the bank has not cleared → Near the end of the month → Not on this statement: check it |
+  | Who it is with (`party.ts`, before the categories) | What the bank import found → Closest by meaning |
+
+- `categorize` keeps only the categories whose quick test (`possible`) says they could apply; ranking is the order of precedence, so the
+  answer is the same as trying them one by one, and the same as the code before the split: `test/categories.test.ts` compares every item
+  with the old code (`test/legacy/resolve.ts`, kept word for word) over 450 generated months (about 4,300 items), and was checked to fail
+  when a strategy's wording or the order of precedence is changed. A change to a strategy must keep it passing, or change the oracle on purpose.
+- Every item carries `found` (category, strategy, what was tried, rounds, time): shown under the reason ("Found by: Settles bills → Bills add
+  up after TDS"), in the auditor's file, and as one live step per category ("Settles bills: 3 found: …", "Tried again", "Nothing found").
+  It is not kept in the trail. The AI agent's answer drops it (`itemFrom`), and the agent still runs only when the person presses "Ask the AI".
+- Cost: a couple of milliseconds per item for its graph. Measured with the pretend data: 1,200 items in about 3 s, 2,400 in about 7 s. The
+  graph before this change took 26 s for 2,400, because every `Send` carried the whole run's work and LangGraph kept a copy per item; the
+  branches now carry only a key to it (`works` in `graph.ts`). Items take turns (`inTurn`) with a pause between each, so a long statement
+  never holds the server: another request waits at most about 0.15 s.

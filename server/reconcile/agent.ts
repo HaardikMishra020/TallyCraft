@@ -248,7 +248,8 @@ export async function askAgent(chat: AgentChat, c: Context, now = Date.now, on: 
 export function itemFrom(it: Item, c: Context, r: Awaited<ReturnType<typeof askAgent>>, provider: string, model: string): Item {
   const p = r.answer ? proposalOf(c, r.answer) : { proposal: null, alternatives: [], facts: r.stop };
   const tools = r.used.length ? `; looked at ${[...new Set(r.used)].join(', ')}` : '';
-  const base = { ...it, method: `agent:${provider}`, alternatives: [...p.alternatives, ...it.alternatives.filter((x) => !p.alternatives.some((y) => JSON.stringify(y.proposal) === JSON.stringify(x.proposal)))] };
+  // How the code settled it no longer applies: the AI's checked answer replaces it.
+  const base = { ...it, found: undefined, method: `agent:${provider}`, alternatives: [...p.alternatives, ...it.alternatives.filter((x) => !p.alternatives.some((y) => JSON.stringify(y.proposal) === JSON.stringify(x.proposal)))] };
   if (!p.proposal) return { ...base, group: 'unsure', proposal: null, confidence: null, reason: `Asked ${model}: no clear answer, ${p.facts}.`, evidence: `${model}${tools}: ${p.facts}` };
   const category = p.proposal.action === 'post' ? (p.proposal.bills.length > 1 ? 'lump' : p.proposal.bills.length === 1 && p.facts.includes('more than this') ? 'part' : 'unrecorded') : it.category;
   return { ...base, group: 'suggested', category, proposal: p.proposal, confidence: 'low', reason: `Suggested by ${model}, checked by the app: ${p.facts}.`, evidence: `${model}${tools}: ${p.facts}` };
