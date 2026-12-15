@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { statementOf } from '../bank/routes.ts';
 import { suggest } from '../bank/suggest.ts';
 import type { Edition } from '../entries.ts';
+import { AiProblem, type Reader } from '../assistant/reader.ts';
 import type { Mine } from '../knowledge/db.ts';
 import { learned, trustOf } from '../knowledge/learn.ts';
 import type { SharedPayee } from '../knowledge/shared.ts';
@@ -12,8 +13,14 @@ import type { TallyClient } from '../tally/client.ts';
 import { reconcileGraph, type Applied, type Decided, type Item, type Proposal } from './graph.ts';
 import { bookOf, NEAR, WIDE } from './match.ts';
 import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts';
+import { askAgent, itemFrom, jobFor, MAX_ITEMS } from './agent.ts';
+import { check } from './graph.ts';
 
-type Deps = { client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] } };
+type Deps = {
+  client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] };
+  /** The AI provider the person chose, with its key, or a refusal; as for the bank import's Ask. */
+  ai: (provider: unknown) => Promise<{ reader: Reader; key: string; id: string; name: string }>;
+};
 
 const shift = (date: string, n: number) => {
   const d = new Date(Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6) + n));
@@ -138,6 +145,49 @@ export function reconcileRoutes(d: Deps) {
     return { saved: decisions.length };
   }
 
+  /**
+   * "Ask the AI" for statement lines left unsure: each goes through the agent (agent.ts) on its own, one after another, and its answer through
+   * the checker. Only what the person asked about is sent, and only with the provider they chose. Nothing reaches Tally.
+   */
+  async function ask(body: any) {
+    const run = runOf(body);
+    const { reader, key, id, name } = await d.ai(body?.provider);
+    if (!reader.agent) throw new Refused(`The AI agent works with Claude or Groq, which can use tools. ${name} cannot yet: choose Claude or Groq in Settings to ask about these.`);
+    const thread = String(run.id);
+    const [items, loaded] = [await graph.items(thread), await graph.loaded(thread)];
+    if (!items || !loaded) throw new Refused('This reconciliation is no longer open here. Choose the statement again.');
+    const wanted = new Set(Array.isArray(body?.ids) ? body.ids.filter(idOk) : []);
+    const targets = items.filter((it) => wanted.has(it.id) && it.group === 'unsure' && it.row != null).slice(0, MAX_ITEMS);
+    if (!targets.length) throw new Refused('Choose lines the app was not sure about.');
+
+    // What the app itself made of them is recorded first, so the trail shows the AI's answer beside it.
+    write(run.id, { items: targets, decisions: [], results: [] });
+    const learnedNow = learned(d.knowledge.decisions(String(body?.companyGuid ?? '')), Date.now());
+    const claimed = new Set(items.flatMap((it) => (it.proposal && it.proposal.action !== 'post' ? [it.proposal.guid] : [])));
+    const done: Item[] = [];
+    let problem = '';
+    for (const it of targets) {
+      const line = loaded.lines.find((l) => l.row === it.row)!;
+      const context = { line, loaded, learned: learnedNow, claimed };
+      try {
+        const r = await askAgent(reader.agent(key, jobFor(line)), context);
+        const [checked] = check([itemFrom(it, context, r, id, reader.model ?? name)], loaded);
+        if (checked.proposal && checked.proposal.action !== 'post') claimed.add(checked.proposal.guid);
+        done.push(checked);
+      } catch (e) {
+        // A provider's limit or failure stops the rest: what was answered so far is kept.
+        if (!(e instanceof AiProblem)) throw e;
+        problem = `${e.message} ${done.length ? `The first ${done.length} were answered.` : 'None were answered.'}`;
+        break;
+      }
+    }
+    if (done.length) {
+      await graph.amend(thread, done);
+      write(run.id, { items: done, decisions: [], results: [] });
+    }
+    return { items: done.map((it) => ({ ...it, before: null, saved: null })), problem, asked: targets.length };
+  }
+
   /** Earlier runs of this bank ledger, newest first, each at a glance, and how often the person kept what the app called likely. */
   function runs(url: URL) {
     const all = d.knowledge.reconRuns(String(url.searchParams.get('company') ?? ''), String(url.searchParams.get('bank') ?? ''));
@@ -188,6 +238,7 @@ export function reconcileRoutes(d: Deps) {
     if (method === 'POST' && what === 'start') return start(body);
     if (method === 'POST' && what === 'review') return review(body);
     if (method === 'POST' && what === 'save') return save(body);
+    if (method === 'POST' && what === 'ask') return ask(body);
     if (method === 'GET' && what === 'runs') return runs(url);
     if (method === 'POST' && what === 'close') return close(body);
     if (method === 'GET' && what === 'trail') return trail(url);

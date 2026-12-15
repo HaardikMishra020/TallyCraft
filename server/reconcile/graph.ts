@@ -209,6 +209,21 @@ export function reconcileGraph(record: (runId: number, s: { items: Item[]; decis
       const st = await app.getState(cfg(thread));
       return st.next.length ? (st.values.checked as Item[]) : null;
     },
+    /** What the run was given, while it waits for the review: what the agent's tools may read (agent.ts). */
+    async loaded(thread: string): Promise<Loaded | null> {
+      const st = await app.getState(cfg(thread));
+      return st.next.includes('review') ? (st.values.loaded as Loaded) : null;
+    },
+    /**
+     * Items the agent looked at, each already through the checker, put in place of the ones it was asked about. The run still waits for the
+     * review, so what the person then decides is recorded against these.
+     */
+    async amend(thread: string, changed: Item[]) {
+      const st = await app.getState(cfg(thread));
+      if (!st.next.includes('review')) throw new Error('This reconciliation is not waiting for a review. Choose the statement again.');
+      const by = new Map(changed.map((it) => [it.id, it]));
+      await app.updateState(cfg(thread), { checked: (st.values.checked as Item[]).map((it) => by.get(it.id) ?? it) });
+    },
     /** The person's choices: the run moves on to carrying them out. */
     async review(thread: string, runId: number, decisions: Decided[]) {
       const st = await app.getState(cfg(thread));

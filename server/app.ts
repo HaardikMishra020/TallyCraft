@@ -103,7 +103,7 @@ export function createApp(config: Config, o: Options) {
   const keys = Object.fromEntries(ids.filter(needsKey).map((id) => [id, onServer ? new ServerKeyFile(path.join(place.keyDir, `server-key-${id}`), place.secretKeys[id], `TALLY_CRAFT_${id.toUpperCase()}_KEY`) : new KeyStore(path.join(place.keyDir, `ai-key-${id}`))])) as Partial<Record<ProviderId, KeyStore | ServerKeyFile>>;
   const assistant = () => ({ provider, keysOnServer: onServer, providers: ids.map((id) => {
     const k = keys[id];
-    return { id, name: list[id]!.name, about: list[id]!.about, keyPage: list[id]!.keyPage, needsKey: needsKey(id), saved: k?.saved ?? false,
+    return { id, name: list[id]!.name, about: list[id]!.about, keyPage: list[id]!.keyPage, needsKey: needsKey(id), saved: k?.saved ?? false, agent: !!reader(id).agent,
       ...(k instanceof ServerKeyFile && k.fromSetting ? { fromSetting: k.setting } : {}) };
   }) });
   /** The chosen provider's key, '' for one that needs none. Refused when it needs one that is not saved. */
@@ -193,7 +193,14 @@ export function createApp(config: Config, o: Options) {
     },
   });
 
-  const reconcile = reconcileRoutes({ client, edition: () => settings.edition, knowledge: knowledge.as(user), shared });
+  const reconcile = reconcileRoutes({
+    client, edition: () => settings.edition, knowledge: knowledge.as(user), shared,
+    ai: async (chosen) => {
+      const key = await keyFor(provider);
+      if (chosen !== provider) throw new Refused('The AI provider was changed. Check the new one, then try again.');
+      return { reader: reader(provider!), key, id: provider!, name: list[provider!]!.name };
+    },
+  });
 
   async function api(method: string, url: URL, body: any, host = ''): Promise<unknown> {
     const [, , a, b, c] = url.pathname.split('/');

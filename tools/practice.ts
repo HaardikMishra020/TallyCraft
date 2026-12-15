@@ -64,6 +64,22 @@ const reader = {
       return { n: Number(n), kind: known ? (/SHARMA|VERMA/i.test(known[1]) ? 'party' : known[1].toUpperCase() === 'SALARY' ? 'salary' : 'expense') : 'unknown', name: known?.[1] ?? null };
     }),
   }),
+  // Pretends to be the reconciliation agent: looks the narration's words up with find_ledgers, then answers from what that returned.
+  model: 'Pretend AI',
+  agent: (_key: string, job: { content: string }) => {
+    let turn = 0;
+    const narration = /<narration>\n([^]*?)\n<\/narration>/.exec(job.content)?.[1] ?? '';
+    return {
+      async send(next?: { results?: { id: string; content: string }[] }) {
+        turn++;
+        if (turn === 1) return { calls: [{ id: 't1', name: 'find_ledgers', input: { words: narration.replace(/[#/-]/g, ' ') } }] };
+        const found: { name: string }[] = JSON.parse(next?.results?.[0]?.content ?? '{}').ledgers ?? [];
+        const input = found.length === 1 ? { action: 'new_voucher', ledger: found[0].name, bills: [], entry: null, options: [] }
+          : { action: 'not_sure', ledger: null, bills: [], entry: null, options: found.slice(0, 3).map((l) => l.name) };
+        return { calls: [{ id: 't2', name: 'answer', input }] };
+      },
+    };
+  },
 };
 // A config.json can put the practice app in server mode too (phase 2 of docs/CONNECTOR_PLAN.md). Tally is always the pretend one.
 const root = path.resolve(import.meta.dirname, '..');

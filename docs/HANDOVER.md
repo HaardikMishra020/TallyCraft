@@ -68,7 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
-| Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
+| Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `trail.ts` the audit trail, `agent.ts` the AI agent, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
 | What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `server/bank/layouts.ts` (statement layouts and which bank), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 286 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 292 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -135,13 +135,15 @@ are never learned from or made a rule, and ones from before are not used (marked
 lines that went to other ledgers is shown with them first, and saved only on "Save anyway". Changing how payee words are picked starts new keys
 for names banks split: what was learned for those under the old words is not found again and is learned anew.
 
-**Bank reconciliation, phases 1 and 2 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
+**Bank reconciliation, phases 1 to 3 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
 page matches a statement with the bank ledger's entries, suggests what each leftover is (unrecorded, a lump sum against open bills, a part payment,
 a typing slip, a duplicate, pending) with its reason, and shows the reconciliation statement. Plain code, no AI. The graph is LangGraph (`@langchain/langgraph`);
 decisions and the audit trail are in the database by row number and GUID, never the statement. Phase 2: choices can be saved part-way and come back
 when the same file is chosen again (`server/reconcile/trail.ts`, never on a line already posted); earlier runs are listed under the bank ledger with
 their audit trail as a spreadsheet; the done screen downloads the whole reconciliation for the auditor, made in the browser; and a way of finding the
-person kept less than 95% of 20 or more times is called "Check", not "Likely". Not yet: corrections and deletions done by the app, learning from
+person kept less than 95% of 20 or more times is called "Check", not "Likely". Phase 3: "Ask the AI" sends unsure lines, one at a time, to an agent
+(`server/reconcile/agent.ts`, Claude or Groq only) with read-only tools over what the run holds; its answer is mapped and checked by the app and shown
+as "Unsure". Tested only with a pretend AI so far: the first run with a real Claude or Groq key should be watched. Not yet: corrections and deletions done by the app, learning from
 what it posted, the AI agent for leftovers, and a whole month on the real Tally.
 The Bank Date was tried on the real Tally (R31): matched entries get it as a change of a receipt or payment, approved and read back; others are
 left to set in Tally. Entries reconciled in Tally before a statement are left out of it.

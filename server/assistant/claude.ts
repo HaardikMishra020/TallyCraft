@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-schema';
-import { AiProblem, explain, note, SCHEMA, SYSTEM, unfinished, type Job, type Reader } from './reader.ts';
+import { AiProblem, explain, note, SCHEMA, SYSTEM, unfinished, type AgentJob, type Job, type Reader } from './reader.ts';
 
 const MODEL = 'claude-opus-5-5';
 
@@ -8,6 +8,34 @@ const MODEL = 'claude-opus-5-5';
 const connect = (apiKey: string) => new Anthropic({ apiKey, authToken: null, baseURL: 'https://api.anthropic.com', timeout: 45_000, maxRetries: 1, logLevel: 'off' });
 
 export const claude: Reader = {
+  model: 'Claude Opus 5.5',
+  /**
+   * Tool use as in the Claude API docs (manual loop): tools with strict schemas, `tool_choice` left as auto, since forcing a call is refused
+   * on this model. The app says in the prompt to finish with the answer tool, and asks again if a turn ends without a call.
+   */
+  agent(key, job: AgentJob) {
+    const client = connect(key);
+    const tools: Anthropic.Tool[] = job.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool.InputSchema, strict: true }));
+    const messages: Anthropic.MessageParam[] = [{ role: 'user', content: job.content }];
+    return {
+      async send(next) {
+        if (next?.results?.length || next?.text) {
+          messages.push({ role: 'user', content: [
+            ...(next.results ?? []).map((r): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: r.id, content: r.content })),
+            ...(next.text ? [{ type: 'text' as const, text: next.text }] : []),
+          ] });
+        }
+        let r: Anthropic.Message;
+        try {
+          r = await client.messages.create({ model: MODEL, max_tokens: job.maxTokens, system: job.system, tools, messages, output_config: { effort: 'low' } });
+        } catch (e) { throw problem(e); }
+        if (r.stop_reason === 'refusal') throw new AiProblem('Claude declined to look at this item.');
+        if (r.stop_reason === 'max_tokens') throw unfinished();
+        messages.push({ role: 'assistant', content: r.content });
+        return { calls: r.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input })) };
+      },
+    };
+  },
   async check(key) {
     try { await connect(key).models.retrieve(MODEL); } catch (e) { throw problem(e); }
   },

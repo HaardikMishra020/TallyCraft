@@ -442,7 +442,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near {placeOf(result.balance.brokenAt).replace(/^[RP]/, (x) => x.toLowerCase())}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 
           {reconciling && bank && <Reconcile company={company} ledgers={ledgers ?? []} bank={bank} statement={statement()} lines={result.lines} contraGuid={result.contraGuid}
-            placeOf={placeOf} offline={offline} onPosted={onPosted} back={() => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
+            placeOf={placeOf} offline={offline} onPosted={onPosted} ai={provider ? { id: provider.id, name: provider.name, agent: !!provider.agent } : null} back={() => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
           {!reconciling && <>
           <div className="tools">
             <div className="segments" role="group" aria-label="Show">

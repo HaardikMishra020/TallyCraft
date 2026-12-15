@@ -68,9 +68,11 @@ const plainDate = (d: string) => (d ? `${d.slice(6)}-${d.slice(4, 6)}-${d.slice(
 const rupeesOf = (paise: number | null | undefined) => (paise == null ? null : Number((paise / 100).toFixed(2)));
 const fileName = (bank: string, from: string, to: string, what: string) => `${what} ${bank} ${plainDate(from)} to ${plainDate(to)}.csv`.replace(/[\\/:*?"<>|]/g, '-');
 
-export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid, placeOf, offline, onPosted, back }: {
+export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid, placeOf, offline, onPosted, ai, back }: {
   company: OpenCompany; ledgers: Ledger[]; bank: Ledger; statement: object; lines: Suggested[]; contraGuid: string | null;
   placeOf: (row: number) => string; offline: boolean; onPosted: () => void; back: () => void;
+  /** The AI provider chosen in Settings, if one is ready; `agent` when it can look into unsure lines (server/reconcile/agent.ts). */
+  ai: { id: string; name: string; agent: boolean } | null;
 }) {
   const [data, setData] = useState<Started | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
@@ -84,6 +86,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   /** Choices put back from an earlier visit: how many, and when they were made. */
   const [restored, setRestored] = useState<{ n: number; at: number } | null>(null);
   const [savedNote, setSavedNote] = useState('');
+  const [aiNote, setAiNote] = useState('');
   /** Choices changed since the last save, so going back keeps them. */
   const dirty = useRef(false);
   const ids = { companyGuid: company.guid, bankGuid: bank.guid };
@@ -124,6 +127,23 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
       if (!quiet) setSavedNote(`Saved. Nothing was sent to Tally. To go on another day, choose this bank ledger and the same statement file: your choices are put back.`);
     } catch (e) { if (!quiet) setError((e as Error).message); } finally { if (!quiet) setBusy(''); }
   }
+  /** The unsure lines not yet asked about, for "Ask the AI". */
+  const askable = (data?.items ?? []).filter((it) => it.group === 'unsure' && it.row != null && !it.method.startsWith('agent:') && !choices[it.id]);
+  /** Sends only these lines, and what the tools find for them, to the provider chosen. Nothing changes in Tally. */
+  async function askAi() {
+    if (!data || !ai?.agent || !askable.length) return;
+    const ids = askable.slice(0, 20).map((it) => it.id);
+    setError(''); setAiNote(''); setBusy(`Asking ${ai.name} about ${ids.length} line${ids.length === 1 ? '' : 's'}, one at a time. This can take a minute each…`);
+    try {
+      const r = await api<{ items: Started['items']; problem: string; asked: number }>('reconcile/ask', { ...ids_(), provider: ai.id, ids });
+      const by = new Map(r.items.map((it) => [it.id, it]));
+      setData((d) => (d ? { ...d, items: d.items.map((it) => by.get(it.id) ?? it) } : d));
+      const found = r.items.filter((it) => it.proposal).length;
+      setAiNote(`${ai.name} looked at ${r.items.length} of ${r.asked}: a suggestion for ${found}. Each is marked “Unsure” and checked by the app; nothing is chosen for you.${r.problem ? ` ${r.problem}` : ''}`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+  const ids_ = () => ({ ...ids, runId: data!.runId });
+
   async function leave() {
     if (dirty.current && phase === 'review') await save(true);
     back();
@@ -300,7 +320,10 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
         );
         return g === 'matched'
           ? <details key={g} className="recon-group"><summary><h3>{title} <small>{items.length}</small></h3><span className="hint">{about} All are accepted: open to check or untick any.</span></summary>{body}</details>
-          : <div key={g} className="recon-group"><h3>{title} <small>{items.length}</small></h3><p className="hint">{about}</p>{body}</div>;
+          : <div key={g} className="recon-group"><h3>{title} <small>{items.length}</small></h3><p className="hint">{about}</p>
+            {g === 'unsure' && askable.length > 0 && <AskBox ai={ai} count={Math.min(askable.length, 20)} busy={!!busy || offline} ask={() => void askAi()} />}
+            {g === 'unsure' && aiNote && <p className="alert plain" role="status">{aiNote}</p>}
+            {body}</div>;
       })}
 
       {data && phase === 'review' && (
@@ -378,6 +401,20 @@ function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledg
         {it.group === 'matched' && <label><input type="checkbox" checked={choice?.choice === 'accept'} onChange={(e) => set(e.target.checked ? { choice: 'accept', proposal: it.proposal } : { choice: 'reject', proposal: null })} /><span>Same payment in {bank.name}</span></label>}
       </div>
     </li>
+  );
+}
+
+/** What "Ask the AI" sends, said before anything is sent (agreed with the user, docs/RECONCILE_PLAN.md phase 3). */
+function AskBox({ ai, count, busy, ask }: { ai: { name: string; agent: boolean } | null; count: number; busy: boolean; ask: () => void }) {
+  if (!ai) return <p className="hint">An AI can look into these lines once you choose Claude or Groq and add your key in Settings.</p>;
+  if (!ai.agent) return <p className="hint">The AI agent for these lines works with Claude or Groq, which can use tools. {ai.name} cannot yet: choose one of them in Settings.</p>;
+  return (
+    <div className="alert plain recon-ask">
+      <p>{ai.name} can look into {count === 1 ? 'this line' : `these ${count} lines`}, one at a time, and suggest what each is. For each line it is sent the date, the amount and the
+        narration with long numbers hidden; and, when it asks, what the app finds in your books: ledger names, open bills with their amounts, entries in Tally near that
+        amount and date, and the ledgers you chose before for similar payee words. The app checks every suggestion, and you decide. Nothing is changed in Tally.</p>
+      <button disabled={busy} onClick={ask}>Ask {ai.name} about {count === 1 ? 'this line' : `these ${count} lines`}</button>
+    </div>
   );
 }
 

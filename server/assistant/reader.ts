@@ -1,5 +1,7 @@
 // What every AI provider is asked, and how its failures are explained. An AI is given the typed words and today's date, and
-// nothing from Tally. The bank import may also send narrations the person asks about (server/bank/ask.ts). Its answer is not trusted: see drafts.ts. To add a provider, write another `Reader` and list it in providers.ts.
+// nothing from Tally. The bank import may also send narrations the person asks about (server/bank/ask.ts), and reconciling may send what its
+// read-only tools return for the items the person asks about (server/reconcile/agent.ts). Its answer is not trusted: see drafts.ts and
+// agent.ts. To add a provider, write another `Reader` and list it in providers.ts.
 
 export type Reader = {
   /** Throws `AiProblem` when the key cannot be used. */
@@ -9,6 +11,21 @@ export type Reader = {
   ask(key: string, job: Job): Promise<unknown>;
   /** Bank narrations are sent this many at a time (server/bank/routes.ts), for a model with a small context. Unset: all at once. */
   batch?: number;
+  /**
+   * A conversation in which the AI may call the tools it is given (server/reconcile/agent.ts). Only for a provider that uses tools reliably:
+   * unset, the agent is not offered. The tools are run by the app; the AI only asks for them.
+   */
+  agent?(key: string, job: AgentJob): AgentChat;
+  /** The model's name, for the audit trail. */
+  model?: string;
+};
+export type AgentTool = { name: string; description: string; schema: object };
+export type AgentJob = { system: string; content: string; tools: AgentTool[]; maxTokens: number };
+/** A tool the AI asked for. `input` is what it sent, not yet checked; undefined when it could not be read. */
+export type AgentCall = { id: string; name: string; input: unknown };
+export type AgentChat = {
+  /** The first turn with nothing, then the answers to the tools last asked for, and maybe a line from the app. */
+  send(next?: { results?: { id: string; content: string }[]; text?: string }): Promise<{ calls: AgentCall[] }>;
 };
 export type Job = { name: string; system: string; schema: object; content: string; maxTokens: number };
 export class AiProblem extends Error {}

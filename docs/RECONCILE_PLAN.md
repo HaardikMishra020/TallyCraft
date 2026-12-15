@@ -1,8 +1,8 @@
 # Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
 
-Status: **Part A phases 1 and 2 built on the pretend Tally.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
-payments. Not yet: Bank Dates on contras and other types, applying corrections and deletions, learning from what reconciling posted, a whole month
-on the real Tally, the agent (phase 3) and Part B.
+Status: **Part A phases 1, 2 and 3 built on the pretend Tally.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
+payments. The agent (phase 3) is tested with a pretend AI only, not yet with a real Claude or Groq key. Not yet: Bank Dates on contras and other
+types, applying corrections and deletions, learning from what reconciling posted, a whole month on the real Tally, and Part B.
 See "As built" at the end for where it differs from this plan.
 
 Plan: Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
@@ -227,7 +227,7 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
 
 1. Saved state as described (fingerprint, row numbers, voucher GUIDs, decisions; no statement data). **Agreed.**
 2. The audit trail keeping Tally's data (parties, bill numbers, amounts) per suggestion. **Agreed.**
-3. The agent's exception: what it sends, only on "Ask the AI".
+3. The agent's exception: what it sends, only on "Ask the AI". **Agreed 15 Dec 2026, as planned; Claude and Groq only.**
 4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) **agreed and added**; `sqlite-vec` (a native SQLite extension, built per platform) not yet.
 
 ## To verify while building
@@ -282,3 +282,29 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   in closed runs (exact matches and items left for later do not count). At 20 or more and under 95% kept, the checker calls such suggestions "Check"
   and says why. The Bank import page shows the overall share.
 - Not done from the plan: our own checkpointer (the graph's memory is still `MemorySaver`; resuming works from the saved trail instead, see phase 1).
+
+## As built (Part A, phase 3: the agent)
+
+- **When:** only for statement lines left "Not sure", only when the person presses "Ask <provider> about these N lines" (at most 20 a press), with the
+  provider and key chosen in Settings. The box says what is sent before anything is. Only Claude and Groq are offered: a `Reader` has `agent` only
+  if it uses tools reliably; with the local model the page says to choose one of them.
+- **What is sent** (agreed): the line's date, direction and amount, its narration with long numbers hidden (`masked`, at most 300 characters), and what
+  the tools return when the AI asks. Nothing else: no other lines, no balances, no bank ledger name.
+- **Tools** (`server/reconcile/agent.ts`, all read-only over what the run already loaded, never Tally): `find_ledgers`, `past_choices`, `open_bills`,
+  `bill_combinations` (all arithmetic, as the lump-sum resolver), `entries_near` (within 5% and 10 days, not claimed by another line, by id), and
+  `answer`. `ledgers_by_meaning` waits for Part B.
+- **The loop** is its own small LangGraph graph (`think` ⇄ `tools`), the order fixed in code: at most 6 tool calls, 60 seconds, and one reminder to
+  answer if a turn ends without a call. It ends with the `answer` tool: forcing a tool call is refused on Claude Opus 5.5, so the prompt asks for it.
+  Claude's tools are strict; Groq's docs do not promise strict tools or parallel calls for GPT-OSS 120B, so neither is asked for, and every input is
+  checked by the app anyway (`runTool`).
+- **Its answer is not trusted** (`proposalOf`): a ledger must be one of the company's by exact name, an entry one `entries_near` showed, bills open for
+  that party; their amounts come from `bill_combinations` or part of one bill, never from the AI; bills that do not add up become on account. Then the
+  same checker as every proposal (`check` in graph.ts). Confidence is always low ("Unsure" on the page), nothing is ticked, and the reason shown is
+  built from what the app checked ("Suggested by Claude Opus 5.5, checked by the app: …").
+- **Audit trail:** the app's own verdict on the line first, then the agent's suggestion with method `agent:<provider>`, and as evidence the model, the
+  tool names it used and the checked facts. Nothing the AI typed is kept: its tool inputs could hold narration words.
+- **The run** keeps waiting for the review; the asked items replace the old ones in the graph's state (`amend`), so the review is recorded against them.
+  A provider's limit or failure stops the rest of the press; what was answered is kept.
+- **Connectors:** `claude.ts` follows the Claude API docs' manual loop (`messages.create` with tools, `stop_reason` checked); `groq.ts` follows
+  console.groq.com/docs/tool-use (checked 15 Dec 2026). Tested with a scripted pretend AI (`test/agent.test.ts`) and in the practice app's pretend AI;
+  **not yet run against the real Claude or Groq.**
