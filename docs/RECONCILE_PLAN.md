@@ -1,0 +1,231 @@
+# Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
+
+Status: plan only, nothing built. Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
+
+- **Part A, Reconcile the month:** a LangGraph workflow that reconciles a bank ledger in Tally against the bank's statement for one month.
+  A fixed pipeline does the exact work; per-item agents with read-only tools investigate only what is left; a checker verifies every suggestion.
+- **Part B, Ledgers by meaning:** embeddings of each company's ledgers and items, so "tea and snacks" finds *Staff Welfare*.
+  Used by the Write page first, then by Part A and the bank import's Ask.
+
+Why these and not others (from the research, December 2026):
+- LangGraph earns its place where a workflow pauses for a person, branches per item, must resume days later, and needs a history of its steps.
+  Reconciliation has all four. The Write page and the bank import as they are do not, so they stay as they are.
+- A vector search earns its place only where words differ in **meaning**. Bank narrations differ in **spelling** ("SHARMA TRA", "BAJAJFIN"),
+  which text matching handles better, locally and explainably. So reconciliation matches narrations by text; the vector search is used where
+  people's words meet ledger names ("internet bill" → *Broadband Charges*), which text cannot do.
+
+---
+
+## Part A: Reconcile the month
+
+### What the accountant gets
+
+One run per bank ledger per month. The person chooses the statement (any file the bank import reads, locked PDFs included). The app shows:
+
+| Group | Meaning | What the person can do |
+|---|---|---|
+| Matched | In both, exactly | Confirm all at once: the app sets each voucher's Bank Date in Tally |
+| Suggested | A likely match, a lump sum split across bills, a likely typo or duplicate, a draft for an unrecorded line | Accept, pick an alternative, edit, or reject, one click each |
+| Not sure | Options listed, no guess | Choose, or leave for later |
+| In Tally only | Not on this statement: cheques not yet cleared | Leave pending: carried to next month |
+
+Each suggestion shows the proposed action, a confidence level (high / medium / low), a one-line reason built from facts, and alternatives
+when there is more than one fit. At the end, the BRS proof: Tally's bank balance, adjusted for the pending items, equals the statement's
+closing balance. If not, the difference and the lines that cause it.
+
+### The graph
+
+```
+FIXED   load ─► exact match ─► sort leftovers ─┐
+                                               ▼
+PER ITEM (fan-out, in parallel)   ① resolvers (code) ──solved──┐
+                                       │ not solved            │
+                                       ▼                       │
+                                  ② agent (read-only tools,    │
+                                     only if the person asked) │
+                                       │                       │
+                                       ▼                       ▼
+                                  ③ checker (code): verifies, sets confidence
+                                               │
+FIXED   review (interrupt) ─► apply approved, one at a time ─► learn ─► close (BRS proof, carry forward)
+```
+
+**Fixed nodes** (every run, always in this order, no AI):
+1. `load`: statement rows from the browser (as `/api/bank/read` takes them now), the bank ledger's vouchers for the month with their Bank Date,
+   open bills (`openBills` in `catalog.ts`), last month's pending items.
+2. `exactMatch`: amount and direction equal, date within `NEAR_DAYS`, and cheque or reference number equal when both have one.
+   One statement line to one voucher; a voucher is used once. Ties go to "Not sure", never picked.
+3. `sort`: each leftover goes to one category (below).
+
+**Categories and their resolvers** (node ①, code only):
+
+| Category | Resolver |
+|---|---|
+| Vague narration | Payee words (`keyOf`, after the fix below) against the person's past decisions and rules, then party ledger names by text (`inNarration`, `matchNames`) |
+| Lump sum | Combinations of the party's open bills that add up to the amount to the paisa, also after a TDS cut of 1, 2 or 10 per cent and small round-offs. Bounded search (bills of that party only, at most 12 bills, at most 4 in a combination). Several fits are all listed. |
+| Part-payment | Amount below one bill: that bill, oldest first unless the party's learned habit says otherwise |
+| Typo or transposition | Book and bank amounts differ by a multiple of 9 with two digits swapped, or by one digit; same party and near date |
+| Duplicate in the books | Same party, amount and near date twice in Tally, one of them on no statement line |
+| Unrecorded | Bank charges, interest, EMIs (same amount near the same day each month, learned), direct receipts: a draft receipt, payment or contra as the bank import makes now |
+| Cheque across month-end | A Tally voucher with a cheque number not on this statement: pending. Next month's run tries it first. |
+
+**Agent** (node ②): only for items the resolvers could not settle, and only after the person presses
+"Ask the AI about these N items" (see Privacy). One run per item, with the tools of its category, all read-only:
+
+| Tool | Returns |
+|---|---|
+| `pastDecisions(words)` | Ledgers the person chose for similar payee words, with counts |
+| `partiesLike(text)` | Party ledgers whose name fits the text |
+| `openBillsOf(party)` | Open bills of one party: number, date, amount |
+| `billCombinations(amount, party)` | The lump-sum resolver, as a tool |
+| `vouchersNear(amount, date)` | Tally vouchers within ±5% and ±10 days |
+| `ledgersByMeaning(text)` | Part B: ledgers whose meaning fits (for unrecorded lines) |
+
+Limits: at most 6 tool calls and 60 seconds per item. It returns one proposal and its alternatives, or "Not sure" with options.
+Tools do all arithmetic; the agent only chooses between their results. It cannot post, change or approve anything.
+
+**Checker** (node ③, code): every proposal, from a resolver or the agent, must pass before it is shown:
+the ledger and bills exist in this company; the bills are open; the amounts add up to the paisa; the date is in the period; a voucher is
+not used twice. A proposal that fails is dropped (the item goes to "Not sure"). The checker sets the confidence:
+- **high**: exact or learned match whose record is good (`trustOf`), and only one fit;
+- **medium**: text or meaning match, or more than one fit (alternatives shown);
+- **low**: from the agent alone.
+
+The reason line is built from the evidence the checker verified, never from the AI's words:
+"Same as bill #142 less 2% TDS · payee words match 4 past receipts to Sharma Traders".
+
+**Review** is a LangGraph `interrupt`. The run waits there, for days if needed.
+
+**Apply**: only what the person approved, through what exists: new vouchers through `/api/entries` (`posting.ts`), corrections through
+`changes.ts` with a `target`, and setting a Bank Date through a new catalogue request (see Tally checks). One at a time, stopping at the
+first that is not confirmed by reading it back. No automatic retries.
+
+**Learn**: what Tally confirmed, as `/api/bank/learn` does now, plus the allocation habit of a party (oldest first, TDS taken, how many bills
+at a time) as decisions in `server/knowledge/`.
+
+**Close**: the BRS proof; items left open and pending cheques are carried into next month's run.
+
+### Where the code goes
+
+- `server/reconcile/graph.ts`: the LangGraph graph (`@langchain/langgraph`, the JavaScript version: no Python).
+- `server/reconcile/match.ts`, `resolve/*.ts`: exact match and the resolvers, plain functions, tested without LangGraph.
+- `server/reconcile/tools.ts`: the agent's tools, thin wrappers over the resolvers and the Tally reads.
+- `server/reconcile/checker.ts`, `audit.ts`, `routes.ts` (`/api/reconcile/*`).
+- `server/reconcile/saver.ts`: our own LangGraph checkpointer on `node:sqlite` (see Saved state). The published SQLite checkpointer uses
+  `better-sqlite3`, a second SQLite and a native build; ours also controls exactly what is saved.
+- The agent calls the AI only through `server/assistant/` (the rule stays: only the connectors call an AI). `Reader` gains a tool-use turn,
+  written for each provider from its current docs. The local Qwen 2.5 3B is too small to be a reliable agent: offer the agent only with
+  Claude or Groq, and say so in Settings.
+- `web/src/Reconcile.tsx`: a new page, next to Bank import.
+
+Everything is per person (`makeDesk` in `app.ts`). The connector and `connector-app/` change only for the new Tally request.
+
+### Saved state, without keeping the statement
+
+Resuming across days needs saved state, and the rule says the statement stays in memory only. So a run saves:
+- the file's fingerprint (SHA-256 of its bytes) and the period;
+- per statement line: its row number and what was decided;
+- per Tally voucher: its GUID and what was decided;
+- the suggestions and decisions (Audit trail).
+
+Never narrations, amounts, balances or account numbers of the statement. To resume, the person chooses the same file again
+(and types its password again if locked); the app checks the fingerprint and puts the saved decisions back on the rows.
+Pending items carried to next month are Tally vouchers, saved by GUID only.
+
+### Audit trail
+
+Added, never changed, like the knowledge decisions. One record per suggestion: run, statement row or voucher GUID, category, method
+(rule, learned, text, meaning, bill combination, agent with provider and model), the evidence, the confidence, and then the decision:
+accepted, changed to what, rejected, by whom, when, and what Tally confirmed. Exported per run as a file for the auditor.
+The evidence holds Tally's own data (party, bill numbers, amounts from the books). That is new data in the database: **needs the user's agreement.**
+
+### Privacy
+
+- Exact matching, resolvers, the checker and Part B run on the server with no AI.
+- The agent sends what its tools return (party names, bill numbers and amounts, the masked narration) to the chosen provider. Today the AI
+  may see ledgers and bills only when the person asks. So the agent runs only on "Ask the AI about these N items", and that button says
+  what is sent. CLAUDE.md gets this as a new agreed exception, as it has for the bank import's Ask.
+
+### Tally checks first (TALLY_RULES, "Adding a new Tally request")
+
+On a test company only, on the 1st, 2nd or 31st (Education mode):
+1. Reading the Bank Date of the bank ledger's vouchers: which field holds it and whether `vouchersBetween` can return it.
+2. Setting the Bank Date of a saved voucher: that it changes nothing else (lines, bills, narration), reads back, and how Tally's own BRS shows it.
+3. Open bills of one party for a lump sum: whether `openBills` is enough, or a party filter is needed. Companies without bill-wise tracking:
+   lump sums then fall back to "on account".
+Each new request goes into `catalog.ts` and `fromRelay`, then `npm run test:connector`, and a new connector app build.
+
+### Before Part A: fix the payee words
+
+`ruleWordsOf` in `server/bank/suggest.ts` takes the first piece of 5 letters or more between separators, so `UPI/ACME/TRADERS/4839…`
+gives "TRADERS" and a decision for *ACME TRADERS* is learned against every "… TRADERS". Part A depends on these words, so first:
+1. join neighbouring plain-word pieces across `/` and `-` ("ACME" + "TRADERS");
+2. never a key of business words alone (TRADERS, ENTERPRISES, STORES, AGENCIES, SERVICES, INDUSTRIES, SONS, BROTHERS…);
+3. weigh rare words above common ones, from the person's own history;
+4. when a rule is saved, show the other lines and ledgers it would catch.
+
+---
+
+## Part B: Ledgers by meaning
+
+### The gap
+
+The AI sees only the person's words, never the ledgers. It returns "tea and snacks"; the app then finds a ledger by text (`matchNames` in
+`server/assistant/drafts.ts`: same word, word start, one letter off). *Staff Welfare* shares no word with it, so the field stays empty.
+Meaning is what is missing, and the ledgers must not go to the AI.
+
+### The design
+
+- **What is embedded, per company:** each ledger's and stock item's name, aliases and group, and the narrations typed in Tally on vouchers to it in the
+  last 12 months (numbers removed, bank vouchers left out, at most 20 per ledger). "Tea for staff" under *Staff Welfare* then makes the match strong.
+- **Who embeds:** a small embedding model through the local Ollama (`server/assistant/embed.ts`, same rules as `ollama.ts`: address from
+  the server setting only, this machine only, one at a time). Ledger names and narrations never leave the server.
+  Claude has no embedding API; Groq's is not confirmed; neither is used here. Without Ollama, Part B is off and text matching works as now.
+- **Where it is kept:** `sqlite-vec` in the existing `data/tally-craft.db`, a new step in `MIGRATIONS`, per person and company. Rebuilt when
+  the ledgers change (`AlterID`).
+- **How it is used:** after text matching finds nothing, the AI's or person's words are embedded and the closest ledgers taken. Shown only
+  as "Closest by meaning: Staff Welfare. Check it." (never as the person's own words), only above a similarity floor and with a clear lead
+  over the second; otherwise "Choose: Staff Welfare, Office Expenses". Never ticks a bank line.
+- **Users, in order:** the Write page (receipts, payments and every form in `forms.ts`), then Part A's unrecorded items (`ledgersByMeaning`),
+  then the bank import's Ask (the AI says "food delivery", the app finds the ledger).
+
+### Measured before it ships
+
+A list of phrases with the expected ledger in the test companies (made-up, in `test/`): "internet bill" → *Broadband Charges*,
+"diesel for the van" → *Vehicle Running Expenses*, "CA fees" → *Professional Charges*, and Hindi and Hinglish forms ("chai nashta").
+Count how often the field is filled correctly, and how often wrongly, with text only and with meaning. Ship only if it fills clearly more
+fields and fills almost none wrongly. The model is chosen by the same test (it must handle Hindi words).
+
+---
+
+## Phases
+
+| Phase | What | Needs |
+|---|---|---|
+| 0 | Payee words fix; the three Tally checks | Test company |
+| 1 | Part A without AI: fixed nodes, resolvers, checker, review, apply, BRS proof | Phase 0 |
+| 2 | Saved state, resume by fingerprint, carry forward, audit trail and export | Agreement on saved state and audit data |
+| 3 | The agent for leftover items, behind "Ask the AI" | Agreement on what it may see; `Reader` tool use |
+| 4 | Part B on the Write page, after the measurement | Ollama on the server |
+| 5 | Part B in Part A and the bank import's Ask | Phases 3, 4 |
+
+Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurring items and pending cheques are all code.
+
+## How we know it works
+
+- **Replay test** before each phase ships: made-up months with the answers hidden; the right answer first, or in the top 3, per category.
+- **In use**, per person, from the audit trail: share of high-confidence suggestions accepted unchanged (target 95% or more; below that,
+  they drop to medium, as `trustOf` does now); time per unmatched item; items left unresolved; corrections made later to approved items.
+
+## Decisions needed from the user
+
+1. Saved state as described (fingerprint, row numbers, voucher GUIDs, decisions; no statement data).
+2. The audit trail keeping Tally's data (parties, bill numbers, amounts) per suggestion.
+3. The agent's exception: what it sends, only on "Ask the AI".
+4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) and `sqlite-vec` (a native SQLite extension, built per platform).
+
+## To verify while building
+
+- `node:sqlite` loading an extension (`allowExtension`, `loadExtension`) on Node 26, in the Docker image and on Windows.
+- `@langchain/langgraph` current API for `interrupt`, `Send` (fan-out) and a custom checkpointer.
+- Each provider's tool-use API (Claude, Groq) from its current docs; Ollama's embedding endpoint and a small multilingual model.
