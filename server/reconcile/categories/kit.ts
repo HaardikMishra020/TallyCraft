@@ -31,18 +31,33 @@ export type Subject =
   | { kind: 'line'; row: number; line: Line; party: Party | null }
   | { kind: 'entry'; guid: string; entry: Book };
 
-/** One way of settling an item in a category. Returns the item as it should be shown, or null when it found nothing: the next is tried. */
-export type Strategy = { key: string; label: string; run: (x: Subject, w: Work) => Item | null };
+/**
+ * One way of settling an item in a category. Returns the item as it should be shown, or, when it found nothing, why not in a sentence (or
+ * null): the next is tried. `said` puts what it found in a sentence for "How it decided"; without it, the item's reason is used.
+ */
+export type Strategy = { key: string; label: string; run: (x: Subject, w: Work) => Item | string | null; said?: (it: Item) => string };
 
 export type CategoryKey = 'tie' | 'typo' | 'bills' | 'part' | 'unrecorded' | 'duplicate' | 'pending';
 /**
  * A category: what it is called, which side it settles, a quick test of whether it could apply at all, and its strategies in order.
  * `possible` must be true whenever a strategy could find something: it only saves running the chain, it never decides an answer.
  */
-export type Category = { key: CategoryKey; label: string; on: 'line' | 'entry'; possible: (x: Subject, w: Work) => boolean; strategies: Strategy[] };
+export type Category = {
+  key: CategoryKey; label: string; on: 'line' | 'entry'; possible: (x: Subject, w: Work) => boolean; strategies: Strategy[];
+  /** Why it could not apply, in a few words, for "How it decided" when `possible` is false: "no open bills". */
+  unlikely: (x: Subject, w: Work) => string;
+};
 
-/** How an item was settled, shown on the review screen and in the live steps. Not kept in the database. */
-export type Found = { category: CategoryKey | 'none'; label: string; strategy: string; tried: string[]; rounds: number; ms: number };
+/**
+ * One step of "How it decided": the stage (the exact match, who it is with, a category, ...), whether it found something (true), found
+ * nothing (false) or only says what happened (null), and a sentence. Names and amounts are in it: shown on screen only, never kept.
+ */
+export type Step = { stage: string; ok: boolean | null; text: string };
+/**
+ * How an item was settled, shown on the review screen and in the live steps. Not kept in the database. `leftOut`: the checker left the
+ * proposal out (graph.ts check), so what was found is not what is shown.
+ */
+export type Found = { category: CategoryKey | 'none'; label: string; strategy: string; tried: string[]; rounds: number; ms: number; trail: Step[]; leftOut?: string };
 
 export const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const blank = (id: string, row: number | null, guid: string | null): Item => ({ id, row, guid, group: 'unsure', category: 'unknown', proposal: null, confidence: null, method: '', reason: '', evidence: '', alternatives: [] });
@@ -53,6 +68,8 @@ export function confidenceOf(s: Suggested): Confidence {
   if (s.how === 'shared' || s.how === 'ai') return 'low';
   return 'medium';
 }
+/** "₹11,800.00 coming in" or "going out". */
+export const amountOf = (paise: number, direction: 'in' | 'out') => `${rupees(paise)} ${direction === 'in' ? 'coming in' : 'going out'}`;
 export const itemFor = (x: Subject) => (x.kind === 'line' ? blank(`row:${x.row}`, x.row, null) : blank(`tally:${x.guid}`, null, x.guid));
 
 const Chain = Annotation.Root({
@@ -60,13 +77,19 @@ const Chain = Annotation.Root({
   found: Annotation<unknown>({ reducer: (_a, b) => b, default: () => null }),
   strategy: Annotation<string>({ reducer: (_a, b) => b, default: () => '' }),
   tried: Annotation<string[]>({ reducer: (a, b) => [...a, ...b], default: () => [] }),
+  steps: Annotation<Tried[]>({ reducer: (a, b) => [...a, ...b], default: () => [] }),
 });
 type C = typeof Chain.State;
 
-/** One link of a chain: what it is called, and what it finds for the input (null: nothing, the next is tried). */
-export type Link<I, O> = { key: string; label: string; run: (input: I) => O | null };
-/** What a chain found, the label of the link that found it, and the labels of the links run, in order. */
-export type Chained<O> = { found: O | null; strategy: string; tried: string[] };
+/**
+ * One link of a chain: what it is called, and what it finds for the input. Nothing found: why not, in a sentence (or null): the next is
+ * tried. `said`: what it found, in a sentence.
+ */
+export type Link<I, O> = { key: string; label: string; run: (input: I) => O | string | null; said?: (found: O) => string };
+/** A link that ran: its label, whether it found something, and what it found or why not. */
+export type Tried = { label: string; ok: boolean; text: string };
+/** What a chain found, the label of the link that found it, the labels of the links run, in order, and what each said. */
+export type Chained<O> = { found: O | null; strategy: string; tried: string[]; steps: Tried[] };
 
 /**
  * A chain of strategies as a LangGraph subgraph: one node per link, in order, each followed by a conditional edge that ends the chain once
@@ -79,7 +102,9 @@ export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: 
   for (const l of links) {
     g.addNode(l.key, (st: C) => {
       const found = l.run(st.input as I);
-      return found == null ? { tried: [l.label] } : { found, strategy: l.label, tried: [l.label] };
+      // An answer is never a string (O is an item or a party), so a string is always why nothing was found.
+      if (found == null || typeof found === 'string') return { tried: [l.label], steps: [{ label: l.label, ok: false, text: (found as string | null) || 'found nothing' }] };
+      return { found, strategy: l.label, tried: [l.label], steps: [{ label: l.label, ok: true, text: l.said?.(found as O) ?? '' }] };
     });
   }
   const keys = links.map((l) => l.key);
@@ -92,9 +117,9 @@ export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: 
     else b.addEdge(k, END);
   });
   const compiled = b.compile({ checkpointer: false });
-  return { invoke: async (input) => { const r = await compiled.invoke({ input }); return { found: (r.found ?? null) as O | null, strategy: r.strategy, tried: r.tried }; } };
+  return { invoke: async (input) => { const r = await compiled.invoke({ input }); return { found: (r.found ?? null) as O | null, strategy: r.strategy, tried: r.tried, steps: r.steps }; } };
 }
 
 /** A category as a chain of its strategies, each given the item and the run's work. */
 export const chainOf = (c: Category) =>
-  chain<{ subject: Subject; work: Work }, Item>(c.key, c.strategies.map((s) => ({ key: s.key, label: s.label, run: (u) => s.run(u.subject, u.work) })));
+  chain<{ subject: Subject; work: Work }, Item>(c.key, c.strategies.map((s) => ({ key: s.key, label: s.label, run: (u) => s.run(u.subject, u.work), said: s.said ?? ((it: Item) => it.reason) })));

@@ -91,16 +91,20 @@ export function check(items: Item[], w: Loaded): Item[] {
     .flatMap((p) => (p && p.action !== 'post' ? [p.guid] : [])));
   return items.filter((it) => !(it.row == null && it.guid && claimed.has(it.guid))).map((it) => {
     const alternatives = it.alternatives.filter((a) => !why(a.proposal, it));
+    // The checker's word, as the last step of "How it decided".
+    const checked = (ok: boolean, text: string, leftOut?: string) => (it.found ? { found: { ...it.found, trail: [...it.found.trail, { stage: 'Checked', ok, text }], ...(leftOut ? { leftOut } : {}) } } : {});
     if (!it.proposal) return { ...it, alternatives };
     const wrong = why(it.proposal, it);
     const record = it.confidence === 'high' ? w.lowered?.get(it.method) : undefined;
+    const passed = 'Everything it names is in Tally, as it says';
     if (!wrong && record) {
       const note = `you kept ${record.kept} of the last ${record.high} suggestions found this way`;
-      return { ...it, alternatives, confidence: 'medium' as const, reason: `${it.reason}. Check it: ${note}`, evidence: `${it.evidence} (check: ${note})` };
+      return { ...it, alternatives, confidence: 'medium' as const, reason: `${it.reason}. Check it: ${note}`, evidence: `${it.evidence} (check: ${note})`,
+        ...checked(true, `${passed}. Lowered to "Check": ${note}`) };
     }
-    if (!wrong) return { ...it, alternatives };
-    // Left out by the checker: how it was found no longer applies to what is shown.
-    return { ...it, found: undefined, group: it.group === 'tally' ? 'tally' : 'unsure', proposal: null, confidence: null, alternatives, reason: `Checked and left out: ${wrong}. ${it.reason}`, evidence: `dropped: ${wrong}` };
+    if (!wrong) return { ...it, alternatives, ...checked(true, passed) };
+    // Left out by the checker: what was found is kept for "How it decided", but it no longer says how what is shown was found.
+    return { ...it, ...checked(false, `Left out: ${wrong}`, wrong), group: it.group === 'tally' ? 'tally' : 'unsure', proposal: null, confidence: null, alternatives, reason: `Checked and left out: ${wrong}. ${it.reason}`, evidence: `dropped: ${wrong}` };
   });
 }
 

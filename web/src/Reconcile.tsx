@@ -199,7 +199,7 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
     for (const [g, title] of GROUPS) for (const it of groupItems(g)) {
       const l = lineOf(it.row), e = it.guid ? data.entries[it.guid] : undefined, c = choices[it.id], o = outcomes[it.id];
       rows.push([title, plainDate(l?.date ?? e?.date ?? ''), l ? placeOf(l.row) : e ? `${e.type} ${e.number}` : '', l ? l.narration : e ? `${e.others.join(', ')}${e.narration ? ` · ${e.narration}` : ''}` : '',
-        (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.found && it.found.category !== 'none' ? foundBy(it.found) : '', it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
+        (l ?? e)?.direction === 'in' ? 'In' : 'Out', rupeesOf(l?.paise ?? e?.paise), `${CATEGORY[it.category] ?? it.category}${it.method ? ` (${methodOf(it.method)})` : ''}`, it.found && it.found.category !== 'none' && !it.found.leftOut ? foundBy(it.found) : '', it.confidence ? CONFIDENCE[it.confidence] : '', it.reason,
         !c || c.choice === 'leave' ? 'Left for later' : c.choice === 'reject' ? 'Rejected' : describe(c.proposal!), o ? `${STEP[o.outcome] ?? o.outcome}${o.detail ? `: ${o.detail}` : ''}` : '']);
     }
     if (steps.length) rows.push([], ...stepRows(steps));
@@ -439,6 +439,32 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   );
 }
 
+const MARK = { true: ['✓', 'found'], false: ['✗', 'found nothing'], null: ['·', ''] } as const;
+
+/**
+ * "How it decided": every step the app took for an item, from the exact match to the checker, each with what it found or why not. Closed
+ * until asked for. Built for this run only (server/reconcile/categories/flow.ts): never saved.
+ */
+function HowItDecided({ trail }: { trail: NonNullable<Item['found']>['trail'] }) {
+  if (!trail.length) return null;
+  return (
+    <details className="recon-how">
+      <summary>How it decided</summary>
+      <ol>
+        {trail.map((t, i) => {
+          const [mark, said] = MARK[String(t.ok) as 'true' | 'false' | 'null'];
+          return (
+            <li key={i} className={t.ok === true ? 'ok' : t.ok === false ? 'no' : ''}>
+              {trail[i - 1]?.stage !== t.stage && <span className="stage">{t.stage}</span>}
+              <span className="step"><span className="tick" aria-label={said || undefined} aria-hidden={said ? undefined : true}>{mark}</span><span>{t.text}</span></span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
 function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledgers, bank }: {
   it: Item & { before: Before; saved: Saved }; choice: Choice | null; set: (c: Choice | null) => void; line?: Suggested; entry?: Entry; placeOf: (row: number) => string;
   amount: React.ReactNode; describe: (p: Proposal) => string; ledgers: Ledger[]; bank: Ledger;
@@ -458,7 +484,8 @@ function ItemRow({ it, choice, set, line, entry, placeOf, amount, describe, ledg
         {amount}
       </div>
       <p className="recon-why">{it.confidence && <span className={it.confidence === 'high' ? 'pill good' : it.confidence === 'medium' ? 'pill' : 'pill warn'} title="How sure the app is, from the evidence">{CONFIDENCE[it.confidence]}</span>} {it.reason}</p>
-      {it.found && it.found.category !== 'none' && <p className="recon-found">Found by: {foundBy(it.found)}</p>}
+      {it.found && it.found.category !== 'none' && !it.found.leftOut && <p className="recon-found">Found by: {foundBy(it.found)}</p>}
+      {it.found && <HowItDecided trail={it.found.trail} />}
       {it.before && !it.saved && <p className="hint">Last time: {LAST[it.before.decision] ?? it.before.decision}.</p>}
       <div className="choices" role="radiogroup" aria-label={`What this is, ${line ? placeOf(line.row) : entry?.number ?? ''}`}>
         {options.map((o, i) => (

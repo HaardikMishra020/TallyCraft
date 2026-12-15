@@ -12,7 +12,7 @@ const items = (n: number) => `${n} item${n === 1 ? '' : 's'}`;
 
 /** The steps to add after "Worked out the rest". Items without `found` (the exact matches) are not counted. */
 export function categorySteps(all: Item[]): CategoryStep[] {
-  const found = all.flatMap((it) => (it.found ? [it.found] : []));
+  const found = all.flatMap((it) => (it.found && !it.found.leftOut ? [it.found] : []));
   const steps: CategoryStep[] = [];
   for (const c of CATEGORIES) {
     const mine = found.filter((f) => f.category === c.key);

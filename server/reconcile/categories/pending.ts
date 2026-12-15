@@ -10,8 +10,9 @@ import { itemFor, type Category, type Subject, type Work } from './kit.ts';
 const cheque = (b: Book) => b.numbers.some((n) => n.length === 6);
 const late = (b: Book, periodTo: string) => days(b.date, periodTo) <= 7 && b.date <= periodTo;
 
-const when = (fits: (b: Book, w: Work) => boolean) => (x: Subject, w: Work): Item | null => {
-  if (x.kind !== 'entry' || !fits(x.entry, w)) return null;
+const when = (fits: (b: Book, w: Work) => boolean, not: string) => (x: Subject, w: Work): Item | string | null => {
+  if (x.kind !== 'entry') return null;
+  if (!fits(x.entry, w)) return not;
   const b = x.entry;
   const p = pendingOf([b], w.periodTo)[0];
   return { ...itemFor(x), group: 'tally', category: 'pending', proposal: { action: 'pending', guid: x.guid }, confidence: p.likely ? 'high' : 'low', method: 'pending', reason: p.why, evidence: `${b.type} ${b.number}: ${p.why}` };
@@ -20,9 +21,10 @@ const when = (fits: (b: Book, w: Work) => boolean) => (x: Subject, w: Work): Ite
 export const pending: Category = {
   key: 'pending', label: 'Not cleared yet', on: 'entry',
   possible: (x) => x.kind === 'entry',
+  unlikely: () => '',
   strategies: [
-    { key: 'cheque', label: 'A cheque the bank has not cleared', run: when((b) => cheque(b)) },
-    { key: 'late', label: 'Near the end of the month', run: when((b, w) => late(b, w.periodTo)) },
-    { key: 'check', label: 'Not on this statement: check it', run: when(() => true) },
+    { key: 'cheque', label: 'A cheque the bank has not cleared', run: when((b) => cheque(b), 'no 6-digit cheque number on it') },
+    { key: 'late', label: 'Near the end of the month', run: when((b, w) => late(b, w.periodTo), 'more than 7 days before the end of the period') },
+    { key: 'check', label: 'Not on this statement: check it', run: when(() => true, '') },
   ],
 };

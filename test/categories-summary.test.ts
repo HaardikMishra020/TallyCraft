@@ -12,7 +12,7 @@ function item(found?: Found): Item {
   return { id: `row:${n}`, row: n, guid: null, group: 'suggested', category: 'unknown', proposal: null, confidence: 'medium', method: 'name',
     reason: `Sharma Traders, from its name in the narration "${NARRATION}", ₹12,500.00`, evidence: '', alternatives: [], ...(found ? { found } : {}) };
 }
-const f = (category: Found['category'], label: string, strategy: string, rounds = 1, ms = 2): Found => ({ category, label, strategy, tried: [strategy], rounds, ms });
+const f = (category: Found['category'], label: string, strategy: string, rounds = 1, ms = 2): Found => ({ category, label, strategy, tried: [strategy], rounds, ms, trail: [] });
 
 test('one step per category that settled something, in the order of the categories, then tried again and nothing found', () => {
   const steps = categorySteps([

@@ -6,10 +6,12 @@ import { itemFor } from './kit.ts';
 export const unrecorded: Category = {
   key: 'unrecorded', label: 'Not in Tally', on: 'line',
   possible: (x) => x.kind === 'line' && x.party !== null,
+  unlikely: () => 'who it is with is not known',
   strategies: [{
     key: 'on-account', label: 'On account to the party',
+    said: (it) => (it.proposal?.action === 'post' ? `nothing to settle, so a new ${it.proposal.type.toLowerCase()} on account` : it.reason),
     run: (x) => {
-      if (x.kind !== 'line' || !x.party) return null;
+      if (x.kind !== 'line' || !x.party) return 'who it is with is not known';
       const { s, ledger, how, confidence, who } = x.party;
       return { ...itemFor(x), group: 'suggested', method: how, confidence, category: 'unrecorded',
         proposal: { action: 'post', type: s.type, counterGuid: s.counterGuid, bills: [] }, reason: `Not in Tally. ${who}.`, evidence: `${ledger.name} (${how})` };

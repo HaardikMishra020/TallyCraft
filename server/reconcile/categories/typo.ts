@@ -6,13 +6,19 @@
 // kinds, and only keeps it when it is its own kind. The two can never both find something, and between them they find exactly what
 // typos() finds, so the item is the same as before whichever runs first.
 import type { Item } from '../graph.ts';
-import { days, typos, WIDE } from '../match.ts';
+import { days, slip as slipBetween, typos, WIDE } from '../match.ts';
 import { itemFor, rupees, type Category, type Subject, type Work } from './kit.ts';
 
-const slipOf = (kind: 'swapped' | 'digit') => (x: Subject, w: Work): Item | null => {
+const KIND = { swapped: 'two neighbouring digits swapped', digit: 'one digit different' };
+
+const slipOf = (kind: 'swapped' | 'digit') => (x: Subject, w: Work): Item | string | null => {
   if (x.kind !== 'line') return null;
   const slip = typos([x.line], w.leftBook)[0];
-  if (!slip || slip.kind !== kind) return null;
+  if (!slip) {
+    const near = w.leftBook.filter((b) => b.direction === x.line.direction && days(x.line.date, b.date) <= WIDE && slipBetween(x.line.paise, b.paise)).length;
+    return near > 1 ? `${near} entries are a typing slip away, so none is picked` : `no entry within ${WIDE} days has ${KIND[kind]}`;
+  }
+  if (slip.kind !== kind) return `the one near miss has ${KIND[slip.kind]}`;
   const b = w.leftBook.find((y) => y.guid === slip.guid)!;
   return { ...itemFor(x), group: 'suggested', category: 'typo', proposal: { action: 'correct', guid: slip.guid, paise: x.line.paise }, confidence: 'medium', method: 'typo',
     reason: `${slip.why}. Correct ${b.type} ${b.number} to the bank's amount.`, evidence: `${b.type} ${b.number}: ${rupees(b.paise)} in Tally, ${slip.kind === 'swapped' ? 'two digits swapped' : 'one digit different'}` };
@@ -23,6 +29,7 @@ export const typo: Category = {
   // A slip keeps the number of digits, so with no entry of that length, direction and near date there is nothing to look for.
   possible: (x, w) => x.kind === 'line'
     && w.leftBook.some((b) => b.direction === x.line.direction && days(x.line.date, b.date) <= WIDE && String(b.paise).length === String(x.line.paise).length),
+  unlikely: () => `no entry within ${WIDE} days has an amount of the same number of digits`,
   strategies: [
     { key: 'swapped', label: 'Two digits swapped', run: slipOf('swapped') },
     { key: 'digit', label: 'One digit different', run: slipOf('digit') },

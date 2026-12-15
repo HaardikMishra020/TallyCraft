@@ -415,6 +415,12 @@ Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` 
 - Every item carries `found` (category, strategy, what was tried, rounds, time): shown under the reason ("Found by: Settles bills → Bills add
   up after TDS"), in the auditor's file, and as one live step per category ("Settles bills: 3 found: …", "Tried again", "Nothing found").
   It is not kept in the trail. The AI agent's answer drops it (`itemFrom`), and the agent still runs only when the person presses "Ask the AI".
+- "How it decided" (closed until opened, under each item): the steps the item's graph took, in order. Why the exact match did not pair
+  it, who it is with (each party strategy, found or why not), the categories that could apply and why the others were ruled out, every
+  strategy run with what it found or why not (a strategy returns a sentence instead of an answer), which category was chosen and why, and
+  the checker's word. `Found.trail` in `kit.ts`; test/categories-trail.test.ts. It names amounts, bills and parties, so it lives only in the
+  run's memory and on screen: never in the database, the steps log or the auditor's file. A proposal the checker leaves out keeps its trail
+  (`leftOut`) but no longer shows "Found by" or counts in the category steps.
 - Cost: a couple of milliseconds per item for its graph. Measured with the pretend data: 1,200 items in about 3 s, 2,400 in about 7 s. The
   graph before this change took 26 s for 2,400, because every `Send` carried the whole run's work and LangGraph kept a copy per item; the
   branches now carry only a key to it (`works` in `graph.ts`). Items take turns (`inTurn`) with a pause between each, so a long statement

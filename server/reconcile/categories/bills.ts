@@ -4,7 +4,7 @@
 import type { Bill } from '../../tally/client.ts';
 import type { Item, Proposal } from '../graph.ts';
 import { billCombinations, type Combination } from '../match.ts';
-import { itemFor, lower, type Category, type Party, type Strategy, type Subject, type Work } from './kit.ts';
+import { itemFor, lower, rupees, type Category, type Party, type Strategy, type Subject, type Work } from './kit.ts';
 
 /** A line's party when bills could settle it: a bill-wise ledger, and not a contra. */
 export function billWise(x: Subject): { party: Party; paise: number } | null {
@@ -13,6 +13,16 @@ export function billWise(x: Subject): { party: Party; paise: number } | null {
 }
 /** The party's open bills in the line's direction: owed to us for a receipt, owed by us for a payment. */
 export const openBills = (p: Party, w: Work): Bill[] => (p.s.type === 'Receipt' ? w.receivable : w.payable).filter((b) => b.party === p.ledger.name);
+/** Why bills cannot settle a line, for "How it decided": nobody found, a ledger without bills, or no open bills. Empty: they could. */
+export function billsNot(x: Subject, w: Work): string {
+  if (x.kind !== 'line') return 'not a statement line';
+  if (!x.party) return 'who it is with is not known';
+  if (x.party.s.type === 'Contra') return 'a transfer between own accounts has no bills';
+  if (!x.party.ledger.billWise) return `${x.party.ledger.name} does not keep bills`;
+  return openBills(x.party, w).some((o) => o.due > 0) ? '' : `${x.party.ledger.name} has no open bills`;
+}
+/** What a bills or part strategy found, without who it is with (shown in its own step): the evidence after the ledger. */
+export const billsSaid = (it: Item) => it.evidence.split('; ').slice(1).join('; ');
 /** The voucher for the line, against the party, settling these bills (none: on account). */
 export const post = (p: Party, bills: { name: string; paise: number }[] = []): Proposal => ({ action: 'post', type: p.s.type, counterGuid: p.s.counterGuid, bills });
 
@@ -32,22 +42,30 @@ function settled(x: Subject, p: Party, combos: Combination[]): Item {
  * up to ₹1, or less TDS of more than ₹1: billCombinations tries the round-off first), so exactly one strategy answers whenever any combination
  * exists, and its item is the one the app always gave.
  */
-const when = (key: string, label: string, fits: (best: Combination) => boolean): Strategy => ({
-  key, label,
+const when = (key: string, label: string, fits: (best: Combination) => boolean, none: string): Strategy => ({
+  key, label, said: billsSaid,
   run: (x, w) => {
     const b = billWise(x);
-    if (!b) return null;
-    const combos = billCombinations(b.paise, openBills(b.party, w));
-    return combos.length && fits(combos[0]) ? settled(x, b.party, combos) : null;
+    if (!b) return billsNot(x, w) || null;
+    const open = openBills(b.party, w).filter((o) => o.due > 0);
+    const combos = billCombinations(b.paise, open);
+    if (!combos.length) {
+      const many = Math.min(open.length, 12);
+      return `no ${many === 1 ? '' : `set of up to 4 of the ${many} `}open bill${many === 1 ? '' : 's'} of ${b.party.ledger.name} ${many === 1 ? 'comes' : 'adds up'} to ${rupees(b.paise)} ${none}`;
+    }
+    if (fits(combos[0])) return settled(x, b.party, combos);
+    const best = combos[0];
+    return `the best fit is ${best.less === 0 ? 'exact' : best.tds ? 'after TDS' : 'after a round-off'}: ${best.why}`;
   },
 });
 
 export const bills: Category = {
   key: 'bills', label: 'Settles bills', on: 'line',
   possible: (x, w) => { const b = billWise(x); return !!b && openBills(b.party, w).some((o) => o.due > 0); },
+  unlikely: billsNot,
   strategies: [
-    when('exact', 'Bills add up exactly', (c) => c.less === 0),
-    when('tds', 'Bills add up after TDS', (c) => c.less !== 0 && c.tds !== 0),
-    when('roundoff', 'Bills add up after a round-off', (c) => c.less !== 0 && c.tds === 0),
+    when('exact', 'Bills add up exactly', (c) => c.less === 0, 'exactly'),
+    when('tds', 'Bills add up after TDS', (c) => c.less !== 0 && c.tds !== 0, 'after TDS of 1, 2 or 10%'),
+    when('roundoff', 'Bills add up after a round-off', (c) => c.less !== 0 && c.tds === 0, 'after a round-off of up to ₹1'),
   ],
 };
