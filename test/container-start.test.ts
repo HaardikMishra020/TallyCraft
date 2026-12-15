@@ -15,10 +15,10 @@ const posix = (p: string) => (path.sep === '\\' ? p.replace(/^([A-Za-z]):/, (_, 
 const OLLAMA = `#!/bin/sh
 case "$1" in
   serve) echo "listening on $OLLAMA_HOST debug=\${OLLAMA_DEBUG-unset} models=$OLLAMA_MODELS"; echo "second line" ;;
-  list) [ -f "$FAKE/not-answering" ] && exit 1; echo "NAME ID SIZE MODIFIED"; [ -f "$FAKE/has-model" ] && echo "qwen2.5:3b 357c53fb659c 1.9 GB now"; exit 0 ;;
+  list) [ -f "$FAKE/not-answering" ] && exit 1; echo "NAME ID SIZE MODIFIED"; for f in "$FAKE"/has-*; do [ -f "$f" ] && echo "$(cat "$f") 357c53fb659c 1.9 GB now"; done; exit 0 ;;
   pull)
     if [ -f "$FAKE/pull-fails" ]; then printf 'pulling manifest \\r\\033[Kpulling 5ee4f07cdb9b 12%%\\r\\033[K\\nError: pull model manifest: connection refused\\n'; exit 3; fi
-    printf 'pulling manifest\\rpulling 5ee4f07cdb9b 100%%\\nsuccess\\n'; touch "$FAKE/has-model"; exit 0 ;;
+    printf 'pulling manifest\\rpulling 5ee4f07cdb9b 100%%\\nsuccess\\n'; printf %s "$2" >"$FAKE/has-$(printf %s "$2" | tr ':/' '__')"; exit 0 ;;
 esac
 `;
 const NODE = '#!/bin/sh\necho "app started: $*"\n';
@@ -79,7 +79,7 @@ test('REMOVE=1 deletes only the models folder, says so, and the app still starts
 
 test('REMOVE=1 with LOCAL_AI=1 deletes nothing and says why', async () => {
   downloaded();
-  fs.writeFileSync(path.join(dir, 'has-model'), '');
+  fs.writeFileSync(path.join(dir, 'has-qwen2.5_3b'), 'qwen2.5:3b');
   const r = await start({ TALLY_CRAFT_LOCAL_AI_REMOVE: '1', TALLY_CRAFT_LOCAL_AI: '1' });
   assert.ok(fs.existsSync(path.join(models(), 'blobs', 'sha256-model')));
   assert.equal(mine(r.lines)[0], 'local model: not removed, because TALLY_CRAFT_LOCAL_AI=1 is also set');
@@ -120,6 +120,17 @@ test('LOCAL_AI=1: Ollama\'s lines marked "[ollama] ", the state lines in order, 
 
   const again = await start({ TALLY_CRAFT_LOCAL_AI: '1', TALLY_CRAFT_OLLAMA_MODEL: 'qwen2.5:3b' });
   assert.deepEqual(mine(again.lines), ['local model: starting Ollama', 'local model: Ollama answering after 0 s', 'local model: already downloaded qwen2.5:3b', 'local model: ready (qwen2.5:3b)']);
+});
+
+test('with TALLY_CRAFT_MEANING_MODEL the embedding model is downloaded after the other; without the local model it is dropped', async () => {
+  const r = await start({ TALLY_CRAFT_LOCAL_AI: '1', TALLY_CRAFT_MEANING_MODEL: 'bge-m3' });
+  assert.deepEqual(mine(r.lines), ['local model: starting Ollama', 'local model: Ollama answering after 0 s', 'local model: downloading qwen2.5:3b',
+    'local model: downloaded qwen2.5:3b', 'local model: downloading bge-m3', 'local model: downloaded bge-m3', 'local model: ready (qwen2.5:3b, bge-m3)']);
+  const again = await start({ TALLY_CRAFT_LOCAL_AI: '1', TALLY_CRAFT_MEANING_MODEL: 'bge-m3' });
+  assert.deepEqual(mine(again.lines).slice(2), ['local model: already downloaded qwen2.5:3b', 'local model: already downloaded bge-m3', 'local model: ready (qwen2.5:3b, bge-m3)']);
+  fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho "app started: $* meaning=${TALLY_CRAFT_MEANING_MODEL-unset}"\n', { mode: 0o755 });
+  const off = await start({ TALLY_CRAFT_MEANING_MODEL: 'bge-m3' });
+  assert.deepEqual(off.lines, ['local model: TALLY_CRAFT_MEANING_MODEL needs TALLY_CRAFT_LOCAL_AI=1, so finding ledgers by meaning stays off', 'local model: off', 'app started: server/main.ts meaning=unset']);
 });
 
 test('a failing download says so with the end of its output, and the app still starts', async () => {

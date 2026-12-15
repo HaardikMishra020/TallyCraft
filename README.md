@@ -100,6 +100,10 @@ On the server, in a container (the `Dockerfile` here, Node 26):
   thread, and only while the server is quiet (1-minute load under 1.5 and at least 4 GB of memory free; otherwise it waits, and gives up after
   20 minutes). While answering it uses about 2.4 GB of memory and one CPU; the model is unloaded after each answer, so between answers it uses almost none.
   The image grows by about 80 MB (only Ollama's CPU parts are kept), and `/data` by the model's 2 GB.
+- **Finding ledgers by meaning (off until measured):** `TALLY_CRAFT_MEANING_MODEL=bge-m3` with `TALLY_CRAFT_LOCAL_AI=1` also downloads that embedding
+  model (about 1.2 GB) after the other, and Write then offers "Closest by meaning: Staff Welfare" when no ledger is called what you wrote. The ledger
+  names and narrations are embedded on the server only; the database keeps the numbers, not the words. Before turning it on for people, run
+  `npm run measure-meaning bge-m3` in the container: it prints how often it fills the right ledger and the wrong one, and PASS or FAIL.
 - **How slow:** measured on a small shared server, a sentence in Write took about 2 minutes, and asking the column names of a statement about
   30 seconds. Bank narrations go 5 at a time. An answer is stopped after 10 minutes. The page shows how long it has been and stays usable.
 - **How good:** a small model is wrong more often than Claude or Groq. As with them, its answer only fills in a form that you check, and
@@ -130,7 +134,7 @@ The `data` folder is not in git, so back them up yourself.
 | --- | --- |
 | `data/approvals.jsonl` | Who approved what and when, and the result. No parties, amounts or narrations |
 | `data/settings.json` | Tally version and AI provider |
-| `data/tally-craft.db` | What the bank import learned from lines you posted (payee words, the ledger, amount and day), your rules, and the column headings of statement layouts. No statements or full narrations. A copy is made in `data/backups/` once a day, keeping 3 (14 on the server) |
+| `data/tally-craft.db` | What the bank import learned from lines you posted (payee words, the ledger, amount and day), your rules, the column headings of statement layouts, reconciliations (by row number and GUID), and, if finding ledgers by meaning is on, vectors made from your ledgers' names and narrations (numbers only). No statements or full narrations. A copy is made in `data/backups/` once a day, keeping 3 (14 on the server) |
 | `data/ai-key-…` | Your AI key, encrypted. It does not work for another Windows user or computer |
 | `data/connector.json` | Only with `npm run connector`: the site's address and the pairing code. Pair again from the site's Settings if it is lost. The desktop app keeps its own, encrypted, in `%APPDATA%\Tally Craft Connector` |
 

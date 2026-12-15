@@ -8,6 +8,7 @@ import type { StockType } from '../tally/catalog.ts';
 import type { Inventory, Ledger, Setup, StockMaster, Voucher, VoucherType } from '../tally/client.ts';
 import { kindOf, typeProblem, type VoucherInput } from '../vouchers.ts';
 import { amountsIn, matchLedgers, matchNames, wrote, type Books } from './drafts.ts';
+import { meantOf } from './meaning.ts';
 
 export type Remark = { label: string; from: 'words' | 'suggested' | 'missing'; text: string };
 export type MasterForm = Omit<MasterInput, 'type' | 'companyGuid'>;
@@ -51,10 +52,14 @@ function numberFrom(words: string, x: unknown): string {
 }
 
 /** One record by name, or a note saying why none was chosen. */
-function pick<T extends { guid: string; name: string }>(name: string, from: T[], label: string, what: string, notes: Remark[], none = ''): T | null {
+function pick<T extends { guid: string; name: string }>(name: string, from: T[], label: string, what: string, notes: Remark[], none = '', meant?: Books['meant']): T | null {
   if (!name) { if (none) notes.push({ label, from: 'missing', text: none }); return null; }
   const { found, sure } = matchNames(name, from);
   if (found.length === 1) { notes.push(sure ? { label, from: 'words', text: `From “${name}”` } : { label, from: 'suggested', text: `Closest to “${name}”: ${found[0].name}. Check it.` }); return found[0]; }
+  // Only when nothing is called that: by meaning, never as the person's own words.
+  const m = found.length ? null : meantOf(meant?.(name), from);
+  if (m?.pick) { notes.push({ label, from: 'suggested', text: `No ${what} is called “${name}”. Closest by meaning: ${m.pick.name}. Check it.` }); return m.pick; }
+  if (m) { notes.push({ label, from: 'missing', text: `No ${what} is called “${name}”. Closest by meaning: ${m.choices.map((x) => x.name).join(', ')}. Choose one.` }); return null; }
   notes.push({ label, from: 'missing', text: found.length ? `${found.length} ${what}s fit “${name}”: ${found.slice(0, 4).map((x) => x.name).join(', ')}. Choose one.` : `No ${what} is called “${name}”. Choose one, or make it first.` });
   return null;
 }
@@ -150,7 +155,7 @@ export async function draftVoucher(t: any, words: string, books: Books): Promise
     const rows: any[] = Array.isArray(t.lines) ? t.lines.slice(0, 20) : [];
     rows.forEach((r, i) => {
       const label = `Line ${i + 1}`;
-      const led = pick(said(r?.ledger), fit, label, kind.money === 'only' ? 'cash or bank ledger' : 'ledger', notes, 'The ledger was not clear. Choose one.');
+      const led = pick(said(r?.ledger), fit, label, kind.money === 'only' ? 'cash or bank ledger' : 'ledger', notes, 'The ledger was not clear. Choose one.', books.meant);
       const side = r?.side === 'debit' ? 'Dr' : r?.side === 'credit' ? 'Cr' : null;
       if (!side) notes.push({ label, from: 'missing', text: 'You did not say debit or credit. Choose one.' });
       const a = amountFrom(words, r?.amount, r?.amountQuote) ?? (rows.length === 2 ? total : null);
@@ -168,7 +173,7 @@ export async function draftVoucher(t: any, words: string, books: Books): Promise
   const rows: any[] = Array.isArray(t.items) ? t.items.filter((i: any) => i && i.item).slice(0, 30) : [];
   const goodsLine = (r: any, i: number, side: 'in' | 'out') => {
     const label = `Item ${i + 1}`;
-    const item = pick(said(r.item), setup.items.filter((x) => !x.problem), label, 'stock item', notes, 'The item was not clear. Choose one.');
+    const item = pick(said(r.item), setup.items.filter((x) => !x.problem), label, 'stock item', notes, 'The item was not clear. Choose one.', books.meant);
     const quantity = numberFrom(words, r.quantity);
     const rate = amountFrom(words, r.rate, r.rateQuote);
     if (!quantity || !rate) notes.push({ label, from: 'missing', text: `The ${!quantity ? 'quantity' : ''}${!quantity && !rate ? ' and the ' : ''}${!rate ? 'rate' : ''} could not be found in your words. Type ${!quantity && !rate ? 'them' : 'it'}.` });
@@ -187,11 +192,11 @@ export async function draftVoucher(t: any, words: string, books: Books): Promise
   }
 
   // An invoice: the party, then goods booked to one ledger, or amounts against ledgers.
-  const party = pick(said(t.party), ledgers.filter((l) => l.kind === 'other'), kind.party, 'ledger', notes, `You did not say who. Choose the party.`);
+  const party = pick(said(t.party), ledgers.filter((l) => l.kind === 'other'), kind.party, 'ledger', notes, `You did not say who. Choose the party.`, books.meant);
   values.partyGuid = party?.guid ?? '';
   const others = ledgers.filter((l) => l.kind === 'other' && l !== party);
   const lined = !rows.length && !kind.goods && Array.isArray(t.lines) && t.lines.some((r: any) => r && said(r.ledger) && !(party && matchNames(said(r.ledger), [party]).found.length));
-  const account = lined ? null : pick(said(t.account), others, rows.length ? 'Booked to' : 'Ledger', 'ledger', notes, '');
+  const account = lined ? null : pick(said(t.account), others, rows.length ? 'Booked to' : 'Ledger', 'ledger', notes, '', books.meant);
   rows.forEach((r, i) => goodsLine(r, i, 'in'));
   if (rows.length || kind.goods) {
     values.accountGuid = kind.goods === 'rejection' ? '' : account?.guid ?? '';
@@ -203,7 +208,7 @@ export async function draftVoucher(t: any, words: string, books: Books): Promise
     if (named.length) {
       named.forEach((r: any, i: number) => {
         const label = `Line ${i + 1}`;
-        const led = pick(said(r.ledger), others, label, 'ledger', notes, '');
+        const led = pick(said(r.ledger), others, label, 'ledger', notes, '', books.meant);
         const a = amountFrom(words, r.amount, r.amountQuote) ?? (named.length === 1 ? total : null);
         if (!a) notes.push({ label, from: 'missing', text: 'The amount could not be found in your words. Type it.' });
         values.lines.push({ ledgerGuid: led?.guid ?? '', side: 'Cr', amount: a ? rupees(a.paise) : '', less: false });
@@ -295,7 +300,7 @@ export async function draftChange(t: any, words: string, books: Books, action: '
     if (a && a.paise !== amount?.paise) { changes.amount = rupees(a.paise); notes.push({ label: 'New amount', from: a.sure ? 'words' : 'suggested', text: a.quote ? `From “${a.quote}”` : `${shown(a.paise)}, the second amount you wrote. Check it.` }); }
     const narration = said(t.narration);
     if (narration) { changes.narration = narration; notes.push({ label: 'New narration', from: 'words', text: `From “${narration}”` }); }
-    const party = said(t.party) && said(t.party) !== partyName ? pick(said(t.party), books.ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary'), 'New party', 'ledger', notes) : null;
+    const party = said(t.party) && said(t.party) !== partyName ? pick(said(t.party), books.ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary'), 'New party', 'ledger', notes, '', books.meant) : null;
     if (party) changes.partyGuid = party.guid;
     const account = said(t.account) ? pick(said(t.account), books.ledgers.filter((l) => l.kind !== 'other'), 'New cash or bank', 'cash or bank ledger', notes) : null;
     if (account) changes.accountGuid = account.guid;

@@ -5,6 +5,8 @@
 # TALLY_CRAFT_LOCAL_AI=1: also start the local model (Ollama) in the background, at the lowest priority, listening on this container
 #   only, and download the model once into the data folder. Ollama's own lines go to the app's log, each starting "[ollama] ".
 #   If Ollama stops, the app keeps working and Settings says "Not answering".
+#   With TALLY_CRAFT_MEANING_MODEL (such as bge-m3) the embedding model for finding ledgers by meaning is downloaded too, after the other.
+#   Without TALLY_CRAFT_LOCAL_AI=1 that setting is dropped, since nothing would run it.
 # TALLY_CRAFT_LOCAL_AI_REMOVE=1 (with the local model off): delete the downloaded model, since nobody can reach the data folder
 #   from outside. Only "<data folder>/ollama" is ever deleted, and only after checking it.
 # Every line this script prints starts "local model: ".
@@ -16,6 +18,7 @@ data="${TALLY_CRAFT_DATA:-/data}"
 while [ "${data%/}" != "$data" ]; do data="${data%/}"; done
 models="$data/ollama"
 model="${TALLY_CRAFT_OLLAMA_MODEL:-qwen2.5:3b}"
+meaning="${TALLY_CRAFT_MEANING_MODEL:-}"
 
 remove_models() {
   case "$data" in
@@ -49,13 +52,15 @@ start_local() {
       sleep 1; waited=$((waited + 1))
     done
     say "Ollama answering after $waited s"
-    if ollama list 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -qxF -e "$model" -e "$model:latest"; then
-      say "already downloaded $model"
-    else
-      say "downloading $model"
+    for m in "$model" $meaning; do
+      if ollama list 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -qxF -e "$m" -e "$m:latest"; then
+        say "already downloaded $m"
+        continue
+      fi
+      say "downloading $m"
       # The progress bars are kept out of the log; only the end of the output is shown if it fails.
       out=$(mktemp)
-      nice -n 19 ollama pull "$model" >"$out" 2>&1
+      nice -n 19 ollama pull "$m" >"$out" 2>&1
       code=$?
       if [ "$code" -ne 0 ]; then
         esc=$(printf '\033')
@@ -65,9 +70,9 @@ start_local() {
         exit 0
       fi
       rm -f "$out"
-      say "downloaded $model"
-    fi
-    say "ready ($model)"
+      say "downloaded $m"
+    done
+    say "ready ($model${meaning:+, $meaning})"
   ) &
 }
 
@@ -76,6 +81,7 @@ if [ "${TALLY_CRAFT_LOCAL_AI:-}" = "1" ]; then
   start_local
 else
   if [ "${TALLY_CRAFT_LOCAL_AI_REMOVE:-}" = "1" ]; then remove_models; fi
+  if [ -n "$meaning" ]; then say "TALLY_CRAFT_MEANING_MODEL needs TALLY_CRAFT_LOCAL_AI=1, so finding ledgers by meaning stays off"; unset TALLY_CRAFT_MEANING_MODEL; fi
   say "off"
 fi
 exec node server/main.ts

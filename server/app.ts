@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { draftTasks, MAX_TASKS } from './assistant/drafts.ts';
+import { embedderFrom, type Embedder } from './assistant/embed.ts';
+import { Meaning, namesIn } from './assistant/meaning.ts';
 import { KeyFileOpen, KeyStore, ServerKeyFile } from './assistant/key.ts';
 import type { Config, Secrets } from './config.ts';
 import { INVITE_DAYS, joinPage, nameOf, SignIn, setupPage, signInPage } from './signin.ts';
@@ -42,6 +44,8 @@ type Options = {
   signInFile?: string; now?: () => number;
   /** Server mode only: the password hash and AI keys from hidden settings. */
   secrets?: Secrets;
+  /** Finding ledgers by meaning. Default: from the server settings (embed.ts); null turns it off. */
+  embedder?: Embedder | null;
 };
 
 const TYPES: Record<string, string> = {
@@ -61,6 +65,9 @@ export function createApp(config: Config, o: Options) {
   const dataDir = path.dirname(o.settingsFile);
   const knowledge = new Knowledge(path.join(dataDir, 'tally-craft.db'), { now: o.now, keepBackups: onServer ? 14 : 3, rulesFile: path.join(dataDir, 'bank-rules.json') });
   knowledge.backupIfDue();
+  const embedder = o.embedder === undefined ? embedderFrom(process.env) : o.embedder;
+  /** Off without an embedding model, or where sqlite-vec cannot load. */
+  const meaning = embedder && knowledge.vectors ? new Meaning(embedder, { now: o.now }) : null;
   let signIn: SignIn | null = null;
   try { if (onServer) signIn = new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), knowledge, o.now, o.secrets?.passwordHash); }
   catch (e) { knowledge.close(); throw e; } // a broken password hash stops the app, and the database file is let go
@@ -123,10 +130,20 @@ export function createApp(config: Config, o: Options) {
     const key = await keyFor(chosen);
     if (body?.provider !== chosen) throw new Refused('The AI provider was changed. Check the new one, then try again.');
     const today = localToday();
+    const mine = knowledge.as(user);
+    // The company's vectors are made again in the background when its ledgers changed; this request uses the ones there are.
+    void meaning?.refresh(String(user), mine, guid, ledgers, async () => ({
+      items: (await client.inventory(guid)).items.map((i) => ({ guid: i.guid, name: i.name, names: i.names, under: i.under })),
+      vouchers: await client.vouchers(guid, `${Number(today.slice(0, 4)) - 1}${today.slice(4, 6)}01`, today),
+    }), (e) => console.error('Ledgers by meaning, not made:', e.message));
     const answer = await reader(chosen!).read(key, words, iso(today));
+    let meant: Awaited<ReturnType<Meaning['closest']>> | null = null;
+    try { meant = meaning ? await meaning.closest(mine, guid, namesIn(answer)) : null; }
+    catch (e) { console.error('Ledgers by meaning, not used:', (e as Error).message); } // matching by text still works
     const tasks = await draftTasks(answer, words, {
       edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today),
       setup: () => client.setup(guid), inventory: () => client.inventory(guid), vouchers: (from, to) => client.vouchers(guid, from, to),
+      meant: meant ? (name) => meant!.get(name) : undefined,
     });
     if (!tasks.length) throw new Refused('Nothing to make or change was found in this. Try "Received 5,000 from Sharma in cash" or "Make a stock item Blue Shirt in pcs".');
     return { tasks, more: ((answer as any).tasks.length as number) > MAX_TASKS };

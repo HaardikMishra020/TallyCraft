@@ -1,9 +1,11 @@
 // The app's one database file: what the bank import learned from the person's own decisions, and their rules. Tally holds the books.
 // It never holds statements, full narrations, balances, references, account numbers or keys. Decisions are only ever added; an undo
-// is a new decision. Knowledge is worked out from them when needed (learn.ts), so nothing derived is stored.
+// is a new decision. Knowledge is worked out from them when needed (learn.ts), so nothing derived is stored, except the vectors for finding
+// ledgers by meaning (meaning_sets, meaning_vectors), which are numbers made from Tally's own names and narrations, never the text.
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { getLoadablePath } from 'sqlite-vec';
 import type { Layout, LayoutSource } from '../bank/layouts.ts';
 import type { Columns } from '../bank/lines.ts';
 import type { BankType, Rule } from '../bank/suggest.ts';
@@ -65,6 +67,16 @@ const MIGRATIONS = [
      decision text not null check (decision in ('suggested', 'accepted', 'changed', 'rejected', 'posted', 'failed', 'cleared', 'pending', 'closed')),
      detail text not null default '');
    create index recon_trail_by_run on recon_trail (run_id, item);`,
+  // Ledgers by meaning (server/assistant/meaning.ts): one set of vectors per person, company and embedding model, made from Tally's own names
+  // and narrations. Only the vectors and the GUID of the ledger or item each belongs to are kept, never the text. `stamp` tells when the
+  // ledgers changed. Plain tables, so the file opens without the sqlite-vec extension; it is only needed to compare.
+  `create table meaning_sets (
+     id integer primary key, book_id integer not null references books(id), model text not null, stamp text not null, built integer not null,
+     unique (book_id, model));
+   create table meaning_vectors (
+     set_id integer not null references meaning_sets(id) on delete cascade, ref text not null,
+     kind text not null check (kind in ('ledger', 'item')), source text not null check (source in ('name', 'narration')), v blob not null);
+   create index meaning_vectors_by_set on meaning_vectors (set_id);`,
 ];
 
 /** One person's knowledge (`Knowledge.as`). */
@@ -80,6 +92,9 @@ export type TrailDecision = 'suggested' | 'accepted' | 'changed' | 'rejected' | 
 /** One step of the audit trail. `item` is "row:N" for a statement line or "tally:GUID" for an entry in Tally. Evidence holds Tally's own data only. */
 export type NewTrail = { item: string; category: string; method?: string; confidence?: string; proposal?: unknown; evidence?: string; decision: TrailDecision; detail?: string };
 export type Trail = Omit<NewTrail, 'proposal'> & { id: number; at: number; proposal: unknown };
+export type MeaningRow = { ref: string; kind: 'ledger' | 'item'; source: 'name' | 'narration'; v: Float32Array };
+/** How close each ledger or item is: 1 - the smallest cosine distance of any of its vectors. */
+export type Closeness = { ref: string; kind: 'ledger' | 'item'; score: number };
 const DAY = 864e5;
 
 export class Knowledge {
@@ -87,14 +102,20 @@ export class Knowledge {
   #file: string;
   #now: () => number;
   #keep: number;
+  /** Whether sqlite-vec loaded, so that vectors can be compared. Without it, finding by meaning is off. */
+  readonly vectors: boolean;
 
   constructor(file: string, o: { now?: () => number; keepBackups?: number; rulesFile?: string } = {}) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     this.#file = file;
     this.#now = o.now ?? Date.now;
     this.#keep = o.keepBackups ?? 3;
-    this.#db = new DatabaseSync(file, { enableForeignKeyConstraints: true });
+    this.#db = new DatabaseSync(file, { enableForeignKeyConstraints: true, allowExtension: true });
+    this.vectors = false;
     try {
+      // sqlite-vec, from its npm package's own build for this platform; loading anything else is refused from here on.
+      try { this.#db.loadExtension(getLoadablePath()); this.vectors = true; } catch { /* another platform: finding by meaning stays off */ }
+      this.#db.enableLoadExtension(false);
       this.#db.exec('pragma journal_mode = wal; pragma busy_timeout = 3000;');
       this.#migrate();
       if (o.rulesFile) this.#importRules(o.rulesFile);
@@ -277,7 +298,36 @@ export class Knowledge {
       reconTrail: (runId: number, entries: NewTrail[]) => this.reconTrail(runId, entries, user),
       reconTrailOf: (runId: number) => this.reconTrailOf(runId, user),
       reconClose: (runId: number) => this.reconClose(runId, user),
+      meaningSet: (companyGuid: string, model: string) => this.meaningSet(companyGuid, model, user),
+      putMeaning: (companyGuid: string, model: string, stamp: string, rows: MeaningRow[]) => this.putMeaning(companyGuid, model, stamp, rows, user),
+      closest: (companyGuid: string, model: string, v: Float32Array) => this.closest(companyGuid, model, v, user),
     };
+  }
+
+  /** The stamp and time of the person's vectors for this company and model, or null when none were made. */
+  meaningSet(companyGuid: string, model: string, user = OWNER): { stamp: string; built: number } | null {
+    const r = this.#db.prepare('select s.stamp, s.built from meaning_sets s join books b on b.id = s.book_id where b.user_id = ? and b.company_guid = ? and s.model = ?')
+      .get(user, companyGuid, model) as { stamp: string; built: number } | undefined;
+    return r ? { stamp: r.stamp, built: Number(r.built) } : null;
+  }
+  /** Replaces the person's vectors for this company and model, all at once. */
+  putMeaning(companyGuid: string, model: string, stamp: string, rows: MeaningRow[], user = OWNER) {
+    const book = this.book(companyGuid, '', user);
+    this.#tx(() => {
+      this.#db.prepare('delete from meaning_sets where book_id = ? and model = ?').run(book, model);
+      const set = Number(this.#db.prepare('insert into meaning_sets (book_id, model, stamp, built) values (?, ?, ?, ?)').run(book, model, stamp, this.#now()).lastInsertRowid);
+      const add = this.#db.prepare('insert into meaning_vectors (set_id, ref, kind, source, v) values (?, ?, ?, ?, ?)');
+      for (const r of rows) add.run(set, r.ref, r.kind, r.source, new Uint8Array(r.v.buffer, r.v.byteOffset, r.v.byteLength));
+    });
+  }
+  /** Every ledger and item of the person's set, closest to `v` first. Empty without sqlite-vec or vectors. */
+  closest(companyGuid: string, model: string, v: Float32Array, user = OWNER): Closeness[] {
+    if (!this.vectors) return [];
+    const rows = this.#db.prepare(`select m.ref, m.kind, min(vec_distance_cosine(m.v, ?)) as d from meaning_vectors m
+      join meaning_sets s on s.id = m.set_id join books b on b.id = s.book_id
+      where b.user_id = ? and b.company_guid = ? and s.model = ? and length(m.v) = ? group by m.ref, m.kind order by d limit 500`)
+      .all(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), user, companyGuid, model, v.byteLength) as { ref: string; kind: 'ledger' | 'item'; d: number }[];
+    return rows.map((r) => ({ ref: r.ref, kind: r.kind, score: 1 - Number(r.d) }));
   }
 
   people(): Person[] {
@@ -319,6 +369,7 @@ export class Knowledge {
       this.#db.prepare(`delete from recon_trail where run_id in (select id from recon_runs where book_id in (${books}))`).run(user);
       this.#db.prepare(`delete from recon_runs where book_id in (${books})`).run(user);
       this.#db.prepare(`delete from rules where book_id in (${books})`).run(user);
+      this.#db.prepare(`delete from meaning_sets where book_id in (${books})`).run(user);
       this.#db.prepare('delete from books where user_id = ?').run(user);
       this.#db.prepare('delete from layouts where user_id = ?').run(user);
       this.#db.prepare('update invites set used_by = null, expires = 0 where used_by = ?').run(user);

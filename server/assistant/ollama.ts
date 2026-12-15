@@ -50,9 +50,9 @@ function memAvailable(): number | null {
   } catch { return null; }
 }
 
-// One request at a time for the whole site, whoever asks: every person's request joins this one line.
+// One request at a time for the whole site, whoever asks: every person's request joins this one line, embeddings (embed.ts) included.
 let line: Promise<unknown> = Promise.resolve();
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const mine = line.then(work, work);
   line = mine.catch(() => undefined);
   return mine;

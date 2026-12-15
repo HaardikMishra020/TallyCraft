@@ -1,8 +1,9 @@
 # Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
 
-Status: **Part A phases 1, 2 and 3 built on the pretend Tally.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
+Status: **Part A phases 1, 2 and 3 built on the pretend Tally; Part B (phase 4) built for the Write page, off until measured on the server.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
 payments. The agent (phase 3) is tested with a pretend AI only, not yet with a real Claude or Groq key. Not yet: Bank Dates on contras and other
-types, applying corrections and deletions, learning from what reconciling posted, a whole month on the real Tally, and Part B.
+types, applying corrections and deletions, learning from what reconciling posted, a whole month on the real Tally, the measurement of Part B with a
+real model, and Part B in reconciling and the bank import (phase 5).
 See "As built" at the end for where it differs from this plan.
 
 Plan: Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
@@ -228,7 +229,7 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
 1. Saved state as described (fingerprint, row numbers, voucher GUIDs, decisions; no statement data). **Agreed.**
 2. The audit trail keeping Tally's data (parties, bill numbers, amounts) per suggestion. **Agreed.**
 3. The agent's exception: what it sends, only on "Ask the AI". **Agreed 15 Dec 2026, as planned; Claude and Groq only.**
-4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) **agreed and added**; `sqlite-vec` (a native SQLite extension, built per platform) not yet.
+4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) **agreed and added**; `sqlite-vec` (a native SQLite extension, built per platform) **agreed 15 Dec 2026 and added**.
 
 ## To verify while building
 
@@ -308,3 +309,29 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
 - **Connectors:** `claude.ts` follows the Claude API docs' manual loop (`messages.create` with tools, `stop_reason` checked); `groq.ts` follows
   console.groq.com/docs/tool-use (checked 15 Dec 2026). Tested with a scripted pretend AI (`test/agent.test.ts`) and in the practice app's pretend AI;
   **not yet run against the real Claude or Groq.**
+
+## As built (Part B on the Write page, phase 4)
+
+- **Off until measured.** On only when the server sets `TALLY_CRAFT_MEANING_MODEL` (and the local Ollama runs it: in the container, with
+  `TALLY_CRAFT_LOCAL_AI=1`, which also downloads it) and sqlite-vec loads. Agreed 15 Dec 2026: built against a pretend Ollama, then measured on the
+  server with `npm run measure-meaning <model>` before it is switched on for people. `bge-m3` (1.2 GB) is the first to measure: of the models in
+  Ollama's library, it is the one whose page claims more than 100 languages; none of their pages lists Hindi, so the measurement decides.
+- **What is embedded** (`textsOf` in `server/assistant/meaning.ts`): one text per ledger (its names and group) and stock item (names and stock group),
+  and per ledger up to 20 distinct narrations of the last 12 months with numbers and symbols taken out; cancelled and optional vouchers, vouchers with a
+  bank or cash ledger, and tax ledgers are left out. Embedded in parts of 16 on the server (`embed.ts`, Ollama's `/api/embed`), in the same one-at-a-time
+  line as the local model's answers.
+- **Where it is kept:** two plain tables in `data/tally-craft.db` (`meaning_sets`, `meaning_vectors`, migration 7): per person, company and model,
+  the vectors as blobs with the GUID they belong to, never the text. sqlite-vec is loaded from its npm package's build for the platform and only its
+  `vec_distance_cosine` is used, so the file opens, is copied each day and is read without it. A `vec0` virtual table was not used: a file holding one
+  needs the extension to be backed up or opened, and a company has at most a few thousand rows to compare.
+- **When it is made again:** in the background on a Write request, when the ledgers' GUIDs and AlterIDs changed or the vectors are a week old; one
+  build at a time per person and company; a failure is logged and text matching goes on. The first request in a company has no vectors yet.
+- **How it is used:** after the AI answers, the ledger and item names it read are embedded (one request); a field is filled by meaning only when no
+  record is called that (`matchNames` found nothing), the closest record the field can take is at least `FLOOR` close, and `LEAD` ahead of the next:
+  "No ledger is called “tea and snacks”. Closest by meaning: Staff Welfare. Check it." Otherwise up to three are offered to choose from, or the
+  field stays empty as before. `FLOOR` 0.6 and `LEAD` 0.05 are a first guess, to be set from the measurement.
+- **The measurement** (`tools/measure-meaning.ts`, phrases in `test/meaning-phrases.ts`): 23 phrases with a ledger, English, Hinglish and Devanagari,
+  and 5 with none, on a made-up company. It counts right, wrong and empty by text alone and with meaning for a range of floors and leads, prints the
+  three closest for each phrase, and passes only with at least 5 more right than text alone and at most 1 wrong. Nothing is kept.
+- **Not yet:** the measurement with a real model, a page showing that vectors are being made, and phase 5 (reconciling's `ledgers_by_meaning` tool,
+  the bank import's Ask).

@@ -160,7 +160,11 @@ test('the database file: made once, kept per person and company, and never holdi
   assert.deepEqual(runColumns, ['id', 'book_id', 'bank_guid', 'fingerprint', 'period_from', 'period_to', 'started', 'closed'], 'a reconciliation keeps the fingerprint of the rows, never the rows');
   const trailColumns = (raw.prepare('pragma table_info(recon_trail)').all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(trailColumns, ['id', 'run_id', 'at', 'item', 'category', 'method', 'confidence', 'proposal', 'evidence', 'decision', 'detail']);
-  raw.exec('drop table recon_trail; drop table recon_runs; drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
+  const setColumns = (raw.prepare('pragma table_info(meaning_sets)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(setColumns, ['id', 'book_id', 'model', 'stamp', 'built']);
+  const vectorColumns = (raw.prepare('pragma table_info(meaning_vectors)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(vectorColumns, ['set_id', 'ref', 'kind', 'source', 'v'], 'vectors and GUIDs only: never the names or narrations they were made from');
+  raw.exec('drop table meaning_vectors; drop table meaning_sets; drop table recon_trail; drop table recon_runs; drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
   raw.close();
   k = new Knowledge(file);
   assert.deepEqual(k.decisions('c1').map((d) => [d.ledgerName, d.entryDate, d.sureEnough]), [['Vehicle', '', false], ['Vehicle', '', false]]);

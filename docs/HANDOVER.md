@@ -74,7 +74,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
 | Unfinished work kept in the tab | `web/src/work.ts` |
 | An AI provider | Write a `Reader`, then list it in `server/assistant/providers.ts` (`needsKey: false` for one with no key, `batch` for a small context) |
-| The local model | `server/assistant/ollama.ts` (one at a time, waits for a quiet server), `tools/container-start.sh` (start-up, its log lines, `TALLY_CRAFT_LOCAL_AI_REMOVE`; tested by `test/container-start.test.ts` with a pretend `ollama` and `node`), the Ollama stage of the `Dockerfile`, `test/local-ai.test.ts` with `test/fake-ollama.ts` |
+| The local model | `server/assistant/ollama.ts` (one at a time, waits for a quiet server), `embed.ts` and `meaning.ts` (ledgers by meaning, `tools/measure-meaning.ts`), `tools/container-start.sh` (start-up, its log lines, `TALLY_CRAFT_LOCAL_AI_REMOVE`; tested by `test/container-start.test.ts` with a pretend `ollama` and `node`), the Ollama stage of the `Dockerfile`, `test/local-ai.test.ts` with `test/fake-ollama.ts` |
 | What the AI is asked, and how its answer fills a form | `SCHEMA` and `SYSTEM` in `server/assistant/reader.ts`, `server/assistant/forms.ts`, `web/src/Tasks.tsx` |
 
 Amounts are whole paise everywhere. As in Tally, a debit is negative and a credit is positive. Dates are `YYYYMMDD`.
@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 292 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 300 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -144,7 +144,13 @@ their audit trail as a spreadsheet; the done screen downloads the whole reconcil
 person kept less than 95% of 20 or more times is called "Check", not "Likely". Phase 3: "Ask the AI" sends unsure lines, one at a time, to an agent
 (`server/reconcile/agent.ts`, Claude or Groq only) with read-only tools over what the run holds; its answer is mapped and checked by the app and shown
 as "Unsure". Tested only with a pretend AI so far: the first run with a real Claude or Groq key should be watched. Not yet: corrections and deletions done by the app, learning from
-what it posted, the AI agent for leftovers, and a whole month on the real Tally.
+what it posted, and a whole month on the real Tally.
+
+**Ledgers by meaning (Part B, phase 4), built and off until measured:** on the Write page, when no ledger or item is called what the person wrote,
+the closest by meaning is filled in as a suggestion (`server/assistant/meaning.ts`, `embed.ts`; vectors in `meaning_vectors`, compared with sqlite-vec).
+Embedded by the local Ollama only, with `TALLY_CRAFT_MEANING_MODEL`. Tested with a pretend embedder and a pretend Ollama (`test/meaning.test.ts`).
+Before switching it on for people: run `npm run measure-meaning bge-m3` in the container with the model downloaded, and set `FLOOR` and `LEAD` in
+meaning.ts from what it shows. sqlite-vec's Linux build has not yet been loaded in the image.
 The Bank Date was tried on the real Tally (R31): matched entries get it as a change of a receipt or payment, approved and read back; others are
 left to set in Tally. Entries reconciled in Tally before a statement are left out of it.
 

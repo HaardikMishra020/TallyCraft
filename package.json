@@ -14,7 +14,8 @@
     "connector": "node connector/main.ts",
     "practice": "node tools/practice.ts",
     "bank-samples": "node tools/bank-samples.ts",
-    "set-password": "node tools/set-password.ts"
+    "set-password": "node tools/set-password.ts",
+    "measure-meaning": "node tools/measure-meaning.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
@@ -26,6 +27,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sqlite-vec": "^0.1.9",
     "xlsx": "file:vendor/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
   },

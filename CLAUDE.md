@@ -1,7 +1,8 @@
 # Tally Craft
 
 Web interface for TallyPrime. Tally holds the books. The app's only database, `data/tally-craft.db` (SQLite, `server/knowledge/`),
-holds what the bank import learned, its rules, and on a server the accounts (names, password hashes, invite hashes), nothing else.
+holds what the bank import learned, its rules, reconciliation runs, the vectors for finding ledgers by meaning, and on a server the accounts
+(names, password hashes, invite hashes), nothing else.
 
 Read `docs/TALLY_RULES.md` before touching anything that reaches Tally. It records assumptions that
 turned out wrong, some of which froze Tally.
@@ -29,6 +30,11 @@ turned out wrong, some of which froze Tally.
   wrote it, and match ledgers, items, groups, bills and saved vouchers locally. When unsure, leave the field empty and say why. Only the connectors in
   `server/assistant/` (`claude.ts`, `groq.ts`, `ollama.ts`) call an AI. The local one (`ollama.ts`) keeps everything on the server: its address comes
   only from the server setting `TALLY_CRAFT_OLLAMA_URL` and must be this machine. It takes one request at a time for the whole site and waits for a quiet server.
+- Finding ledgers by meaning (`server/assistant/meaning.ts`, `embed.ts`) embeds Tally's ledger and item names and narrations with the embedding model
+  in that same local Ollama (`TALLY_CRAFT_MEANING_MODEL`), never with Claude or Groq: they never leave the server, and only the vectors are stored
+  (`meaning_vectors`, with GUIDs, no text). It is used only when no ledger is called what the person wrote, fills a field only as a suggestion
+  ("Closest by meaning: … Check it.") above `FLOOR` and clearly ahead (`LEAD`), and is off unless the model is set, Ollama answers and sqlite-vec
+  loads. Change `FLOOR` or `LEAD` only from what `npm run measure-meaning` shows with the real model.
 - Users bring their own AI key (the local model needs none). Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
   To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.
 - Bank import (`server/bank/`) only reads Tally and suggests. Each line the person approves goes through `/api/entries` like a typed entry, one at a time,

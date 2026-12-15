@@ -1,5 +1,7 @@
 // Turns the AI's answer into a filled-in form. The answer is only a hint: every value must be found in the user's own words,
 // and ledgers and bills are matched here, on this computer. Anything uncertain stays empty for the user to settle.
+import type { Closeness } from '../knowledge/db.ts';
+import { meantOf } from './meaning.ts';
 import { allowedOn, isDate, latestAllowed, parseAmount, type Edition, type EntryInput } from '../entries.ts';
 import type { EntryType } from '../tally/catalog.ts';
 import type { Bill, Inventory, Ledger, Setup, Voucher } from '../tally/client.ts';
@@ -16,6 +18,8 @@ export type Books = {
   openBills: (type: EntryType, date: string) => Promise<Bill[]>;
   /** Read only when a task needs them. */
   setup: () => Promise<Setup>; inventory: () => Promise<Inventory>; vouchers: (from: string, to: string) => Promise<Voucher[]>;
+  /** How close each ledger and item is in meaning to a name the AI read, worked out before drafting (meaning.ts). Absent when that is off. */
+  meant?: (name: string) => Closeness[] | undefined;
 };
 
 export const MAX_TASKS = 10;
@@ -160,7 +164,14 @@ async function draftTask(t: any, words: string, books: Books): Promise<Task> {
       notes[field] = sure && !latin ? { from: 'words', text: `From “${name}”` } : { from: 'suggested', text: `Closest to “${name}”. Check it.` };
       return found[0];
     }
-    notes[field] = found.length
+    const meant = found.length ? null : meantOf(books.meant?.(name), from);
+    if (meant?.pick) {
+      notes[field] = { from: 'suggested', text: `No ledger is called “${name}”. Closest by meaning: ${meant.pick.name}. Check it.` };
+      return meant.pick;
+    }
+    notes[field] = meant
+      ? { from: 'missing', text: `No ledger is called “${name}”. Closest by meaning: ${meant.choices.map((l) => l.name).join(', ')}. Choose one.`, choices: meant.choices.map((l) => ({ guid: l.guid, name: l.name })) }
+      : found.length
       ? { from: 'missing', text: `${found.length} ledgers fit “${name}”. Choose one.`, choices: found.slice(0, 6).map((l) => ({ guid: l.guid, name: l.name })) }
       : { from: 'missing', text: `No ledger fits “${name}”. Choose one, or create it in Tally first.` };
     return null;
