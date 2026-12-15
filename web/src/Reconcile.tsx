@@ -4,7 +4,7 @@
 // entry or change, one at a time, each for the exact version of the voucher that was read (a target). Choices can be saved
 // part-way and are put back when the same file is chosen again. The file for the auditor is made here in the browser: the statement in it
 // never goes to the server.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Suggested } from '../../server/bank/suggest.ts';
 import { entryBody } from '../../server/bank/suggest.ts';
 import type { Decided, Item, Proposal } from '../../server/reconcile/graph.ts';
@@ -72,9 +72,9 @@ const plainDate = (d: string) => (d ? `${d.slice(6)}-${d.slice(4, 6)}-${d.slice(
 const rupeesOf = (paise: number | null | undefined) => (paise == null ? null : Number((paise / 100).toFixed(2)));
 const fileName = (bank: string, from: string, to: string, what: string) => `${what} ${bank} ${plainDate(from)} to ${plainDate(to)}.csv`.replace(/[\\/:*?"<>|]/g, '-');
 
-export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid, placeOf, offline, onPosted, ai, back }: {
+export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid, placeOf, offline, onPosted, ai, back, backLabel = 'Back to the lines' }: {
   company: OpenCompany; ledgers: Ledger[]; bank: Ledger; statement: object; lines: Suggested[]; contraGuid: string | null;
-  placeOf: (row: number) => string; offline: boolean; onPosted: () => void; back: () => void;
+  placeOf: (row: number) => string; offline: boolean; onPosted: () => void; back: () => void; backLabel?: string;
   /** The AI provider chosen in Settings, if one is ready; `agent` when it can look into unsure lines (server/reconcile/agent.ts). */
   ai: { id: string; name: string; agent: boolean } | null;
 }) {
@@ -273,6 +273,8 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
     await close(done);
   }
 
+  const title = useId();
+
   /** Ends the run with what happened, for the audit trail; and says what is left for the person to do in Tally. */
   async function close(done: Posting[]) {
     if (!data) return;
@@ -320,10 +322,10 @@ export function Reconcile({ company, ledgers, bank, statement, lines, contraGuid
   };
 
   return (
-    <section className="reconcile" aria-labelledby="reconcile-title">
+    <section className="reconcile" aria-labelledby={title}>
       <div className="summary">
-        <h2 id="reconcile-title">Reconcile {bank.name}{data && <> · {showDate(data.period.from)} to {showDate(data.period.to)}</>}</h2>
-        <button onClick={() => void leave()} disabled={!!busy || phase === 'posting'}>Back to the lines</button>
+        <h2 id={title}>Reconcile {bank.name}{data && <> · {showDate(data.period.from)} to {showDate(data.period.to)}</>}</h2>
+        <button onClick={() => void leave()} disabled={!!busy || phase === 'posting'}>{backLabel}</button>
       </div>
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {error && <p className="alert bad" role="alert">{error}</p>}

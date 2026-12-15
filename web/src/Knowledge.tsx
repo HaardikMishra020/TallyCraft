@@ -11,7 +11,9 @@ import { api, money, showDate, type Ledger, type OpenCompany } from './api.ts';
 
 type Learned = {
   matches: { key: string; direction: 'in' | 'out'; candidates: Match[] }[];
-  recent: (Decision & { undone: boolean; restores: boolean })[];
+  recent: (Decision & { undone: boolean; restores: boolean; notUsed: '' | 'no words' | 'too broad' })[];
+  /** Decisions kept under business words alone ("TRADERS"), learned before those were left out: not used, so not among the payees. */
+  broad: number;
   ways: { how: string; lines: number; kept: number; sure: number; sureChanged: number }[];
   trust: Trust; counts: { posted: number; history: number }; rules: Rule[];
 };
@@ -164,6 +166,9 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
           <section>
             <div className="row"><h2>Payees it knows ({data.matches.length})</h2>
               <input type="search" aria-label="Find a payee or ledger" placeholder="Find a payee or ledger" value={find} onChange={(e) => setFind(e.target.value)} /></div>
+            {data.broad > 0 && <p className="alert plain">{data.broad} learned line{data.broad === 1 ? '' : 's'} {data.broad === 1 ? 'is' : 'are'} not here: {data.broad === 1 ? 'it was' : 'they were'} learned
+              under a business word alone, such as TRADERS, before the app stopped doing that, so {data.broad === 1 ? 'it is' : 'they are'} not used. {data.broad === 1 ? 'It is' : 'They are'} marked in Recent
+              learning below. Post the next line for that payee and it is learned under its full name, such as ACME TRADERS.</p>}
             <div className="sheet"><div className="scroll" ref={payees.box}><table>
               <thead><tr><th>Words in the narration</th><th>Ledger</th><th>Next time</th><th className="num">Usual amount</th><th>Last</th><th><span className="sr">Actions</span></th></tr></thead>
               <tbody>{payees.shown.map((m) => {
@@ -262,7 +267,9 @@ export function Knowledge({ company, ledgers, offline, visible }: { company: Ope
                   <td className="nowrap">{day(d.at)}{d.entryDate && d.source === 'posted' && <small>Entry of {showDate(d.entryDate)}</small>}</td>
                   <td>{d.source === 'posted' ? 'Posted here' : d.source === 'history' ? 'Read from Tally' : d.restores ? 'Restored' : 'Forgotten'}
                     {d.source === 'posted' && d.suggestedGuid && d.suggestedGuid !== d.ledgerGuid && <small>Changed from {nameOf(d.suggestedGuid) || 'the suggestion'}</small>}</td>
-                  <td>{d.key} <small>{d.direction === 'in' ? 'Money in' : 'Money out'}</small></td>
+                  <td>{d.key} <small>{d.direction === 'in' ? 'Money in' : 'Money out'}</small>
+                    {d.notUsed === 'too broad' && <span className="pill bad" title="Learned under a business word alone, before the app stopped doing that. Words like these are in many businesses' names, so it is not used, and not among the payees it knows.">Too broad: not used</span>}
+                    {d.notUsed === 'no words' && <span className="pill" title="The narration had no payee words, so there was nothing to learn from.">No payee words: not learned</span>}</td>
                   <td>{d.ledgerName}</td>
                   <td className="num">{money(d.paise)}</td>
                   <td>{d.undone ? <span className="pill">Undone</span>

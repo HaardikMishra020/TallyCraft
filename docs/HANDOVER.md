@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 304 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 305 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -125,7 +125,8 @@ password only) are made by `tools/pdf-lock.ts`, their made-up passwords in `tool
 `HEADING_WORDS` from `lines.ts`: change both together. The app's file server must send `.mjs` as JavaScript, or the pdf.js worker will not start.
 
 **Learning bank import, all 5 phases done** (`docs/LEARNING_PLAN.md`): posted lines are learned per company, sure lines come ticked, a head
-start reads Tally's past year, the app holds back ticking when its sure lines keep being changed, and What it learned shows and undoes it all.
+start reads Tally's past year, the app holds back ticking when its sure lines keep being changed, and What it learned shows and undoes it all. A line in Recent learning that is not among the payees it knows says why (a business word alone
+learned before those were left out, such as "TRADERS"; or no payee words), and the count of those is shown above the payees.
 Statement layouts are remembered per person once a file reads cleanly, the bank is detected from the file, and the AI can propose columns from the
 headings alone. Phase 4: accounts on the server; the owner invites people, and each has their own connector, Tally, settings, key and knowledge.
 Phase 5: layouts and payee words 3 people agree on are suggested to everyone on the site (never ticked); the owner sees and can remove them.
@@ -135,8 +136,8 @@ are never learned from or made a rule, and ones from before are not used (marked
 lines that went to other ledgers is shown with them first, and saved only on "Save anyway". Changing how payee words are picked starts new keys
 for names banks split: what was learned for those under the old words is not found again and is learned anew.
 
-**Bank reconciliation, phases 1 to 3 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
-page matches a statement with the bank ledger's entries, suggests what each leftover is (unrecorded, a lump sum against open bills, a part payment,
+**Bank reconciliation, phases 1 to 3 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): the Reconcile page in the sidebar (the Bank import page's own
+ledger, file and column steps, then straight to reconciling; also "Reconcile with Tally" on the Bank import page) matches a statement with the bank ledger's entries, suggests what each leftover is (unrecorded, a lump sum against open bills, a part payment,
 a typing slip, a duplicate, pending) with its reason, and shows the reconciliation statement. Plain code, no AI. The graph is LangGraph (`@langchain/langgraph`);
 decisions and the audit trail are in the database by row number and GUID, never the statement. Phase 2: choices can be saved part-way and come back
 when the same file is chosen again (`server/reconcile/trail.ts`, never on a line already posted); earlier runs are listed under the bank ledger with

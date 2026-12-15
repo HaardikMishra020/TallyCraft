@@ -34,9 +34,15 @@ const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs
 const remembered = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private window */ } };
 
-export function BankImport({ company, ledgers, offline, ai, visible, onPosted }: {
-  company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; visible: boolean; onPosted: () => void;
+/**
+ * The Bank import page, or with `reconcile` the Reconcile page: the same choice of bank ledger, file, password and columns, then straight to
+ * reconciling with Tally instead of the lines to post.
+ */
+export function BankImport({ company, ledgers, offline, ai, visible, onPosted, reconcile = false }: {
+  company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; visible: boolean; onPosted: () => void; reconcile?: boolean;
 }) {
+  /** Both pages stay in the page at once, so the Reconcile page's ids differ. */
+  const idp = reconcile ? 'recon-' : '';
   const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
   const [bankGuid, setBankGuid] = useState<string>(() => remembered(`bank-ledger:${company.guid}`) ?? '');
   const bank = banks.find((l) => l.guid === bankGuid);
@@ -153,7 +159,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       void loadLayouts();
       setResult(r);
       setRows(r.lines.map(rowOf));
-      setFilter('all'); setReconciling(false);
+      // On the Reconcile page a statement that reads cleanly goes straight to reconciling; one that does not stays here with its problems.
+      setFilter('all'); setReconciling(reconcile && !!r.lines.length && !r.problems.length && r.balance?.brokenAt == null);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
@@ -335,17 +342,19 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
 
   return (
     <div className="bank">
-      <p className="lede">Bring in a statement downloaded from your bank as Excel, CSV or PDF. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>
+      {reconcile
+        ? <p className="lede">Choose the bank ledger and the statement downloaded from your bank as Excel, CSV or PDF. The app matches it with what is in Tally, shows what is missing on either side and why, and you decide each one. Nothing changes in Tally until you approve it.</p>
+        : <p className="lede">Bring in a statement downloaded from your bank as Excel, CSV or PDF. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>}
       <div className="tools">
-        <div className="field"><label htmlFor="bank-ledger">Bank ledger in {company.name}</label>
-          <select id="bank-ledger" value={bankGuid} onChange={(e) => { setBankGuid(e.target.value); setResult(null); setRows([]); }} disabled={working}>
+        <div className="field"><label htmlFor={`${idp}bank-ledger`}>Bank ledger in {company.name}</label>
+          <select id={`${idp}bank-ledger`} value={bankGuid} onChange={(e) => { setBankGuid(e.target.value); setResult(null); setRows([]); }} disabled={working}>
             <option value="">Choose…</option>{banks.map((l) => <option key={l.guid} value={l.guid}>{l.name}</option>)}
           </select></div>
-        <div className="field"><label htmlFor="bank-file">Statement file</label>
-          <input id="bank-file" ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt,.pdf" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
+        <div className="field"><label htmlFor={`${idp}bank-file`}>Statement file</label>
+          <input id={`${idp}bank-file`} ref={picker} type="file" accept=".xls,.xlsx,.csv,.txt,.pdf" disabled={working} onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); e.target.value = ''; }} /></div>
       </div>
       {ledgers && !banks.length && <p className="alert warn">This company has no ledger under Bank Accounts. Make one first.</p>}
-      {learnedSome === false && bank && (
+      {!reconcile && learnedSome === false && bank && (
         <p className="alert plain"><span>Nothing learned in {company.name} yet. The app can first learn from the last year of {bank.name} entries in Tally, reading only.</span>
           <button disabled={working || offline} onClick={() => void headStart()}>Learn from past entries</button></p>
       )}
@@ -357,19 +366,19 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       {error && <p className="alert bad" role="alert">{error}</p>}
 
       {locked && !file && (
-        <form className="columns-step locked-step" onSubmit={(e) => { e.preventDefault(); unlock(); }} aria-labelledby="locked-title">
-          <h2 id="locked-title">{locked.name} is protected by a password</h2>
+        <form className="columns-step locked-step" onSubmit={(e) => { e.preventDefault(); unlock(); }} aria-labelledby={`${idp}locked-title`}>
+          <h2 id={`${idp}locked-title`}>{locked.name} is protected by a password</h2>
           <p>Banks often send statements this way. Type the file&rsquo;s password to open it here, then carry on as usual.</p>
           <div className="field">
-            <label htmlFor="bank-file-password">Password of the file</label>
+            <label htmlFor={`${idp}bank-file-password`}>Password of the file</label>
             <div className="inline">
-              <input id="bank-file-password" ref={passwordBox} type={showPassword ? 'text' : 'password'} autoComplete="off" spellCheck={false} autoCapitalize="off"
-                value={password} onChange={(e) => setPassword(e.target.value)} disabled={working} aria-invalid={locked.wrong} aria-describedby="bank-file-password-hint" />
+              <input id={`${idp}bank-file-password`} ref={passwordBox} type={showPassword ? 'text' : 'password'} autoComplete="off" spellCheck={false} autoCapitalize="off"
+                value={password} onChange={(e) => setPassword(e.target.value)} disabled={working} aria-invalid={locked.wrong} aria-describedby={`${idp}bank-file-password-hint`} />
               <button type="button" onClick={() => setShowPassword(!showPassword)} aria-pressed={showPassword} disabled={working}>{showPassword ? 'Hide' : 'Show'}</button>
               <button className="primary" disabled={!password || working}>Open</button>
               <button type="button" onClick={() => { forgetLocked(); setError(''); }} disabled={working}>Cancel</button>
             </div>
-            <p className="hint" id="bank-file-password-hint">The password is used only in this browser to open the file. It is not sent to the server or saved.
+            <p className="hint" id={`${idp}bank-file-password-hint`}>The password is used only in this browser to open the file. It is not sent to the server or saved.
               It is usually given in the email the statement came with, often made of part of the account holder&rsquo;s name and date of birth.</p>
           </div>
           {locked.wrong && <p className="alert bad" role="alert">That password did not open the file. Check it, including capital letters, and try again.</p>}
@@ -385,8 +394,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
             : known ? <p>This looks like a {bankName(known.bank)} download. Check which column holds what: once a statement reads cleanly, the layout is yours and remembered.</p>
             : <p>A layout the app has not seen. Check which column holds what: once a statement reads cleanly, the layout is remembered for next time.</p>}
           <div className="tools">
-            <div className="field"><label htmlFor="bank-bank">Bank</label>
-              <select id="bank-bank" value={bankCode} onChange={(e) => setBankPick(e.target.value)}>
+            <div className="field"><label htmlFor={`${idp}bank-bank`}>Bank</label>
+              <select id={`${idp}bank-bank`} value={bankCode} onChange={(e) => setBankPick(e.target.value)}>
                 <option value="">Not known</option>{layouts.banks.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
               </select>
               <small className="hint">{bankPick !== null ? 'Chosen by you.' : detected?.why === 'layout' ? 'From the layout.' : detected?.why === 'title' ? 'Named at the top of the file.' : detected?.why === 'ledger' ? `From the ledger name ${bank?.name}.` : 'Choose it, so the layout is kept with its bank.'}</small></div>
@@ -397,8 +406,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           </div>
           {showColumns && !known && <p className="hint">Only the heading row is sent to the AI, never the statement's lines.</p>}
           {columnsNote && <p className="alert plain" role="status">{columnsNote}</p>}
-          {showColumns && <><div className="field"><label htmlFor="bank-header">Heading row</label>
-            <select id="bank-header" value={file.header} onChange={(e) => pickRow(Number(e.target.value))}>
+          {showColumns && <><div className="field"><label htmlFor={`${idp}bank-header`}>Heading row</label>
+            <select id={`${idp}bank-header`} value={file.header} onChange={(e) => pickRow(Number(e.target.value))}>
               {file.rows.slice(0, 60).map((r, i) => <option key={i} value={i}>{placeOf(i + 1)}: {r.filter(Boolean).join(' · ').slice(0, 80) || '(empty)'}</option>)}
             </select></div>
           <div className="columns">
@@ -428,7 +437,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
               : <p className="pill bad">The balance does not add up: {placeOf(result.balance.brokenAt)}</p>)}
             {result.summary && <p className="pill good">Matches the statement's own summary: {listed(result.summary)}</p>}
             <button onClick={() => { setResult(null); setRows([]); setReconciling(false); }} disabled={working || reconciling}>Change the columns</button>
-            {!reconciling && bank && <button disabled={working || offline || !!blocked || !result.lines.length} onClick={() => setReconciling(true)}
+            {!reconciling && bank && <button className={reconcile ? 'primary' : ''} disabled={working || offline || !!blocked || !result.lines.length} onClick={() => setReconciling(true)}
               title={blocked ? 'The statement must read cleanly first.' : 'Match the statement with what is in Tally, and see what is missing on either side.'}>Reconcile with Tally</button>}
           </div>
           {result.skipped > 0 && (
@@ -442,8 +451,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near {placeOf(result.balance.brokenAt).replace(/^[RP]/, (x) => x.toLowerCase())}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 
           {reconciling && bank && <Reconcile company={company} ledgers={ledgers ?? []} bank={bank} statement={statement()} lines={result.lines} contraGuid={result.contraGuid}
-            placeOf={placeOf} offline={offline} onPosted={onPosted} ai={provider ? { id: provider.id, name: provider.name, agent: !!provider.agent } : null} back={() => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
-          {!reconciling && <>
+            placeOf={placeOf} offline={offline} onPosted={onPosted} ai={provider ? { id: provider.id, name: provider.name, agent: !!provider.agent } : null}
+            backLabel={reconcile ? 'Choose another statement' : undefined} back={reconcile ? () => { setReconciling(false); setResult(null); setRows([]); setFile(null); } : () => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
+          {!reconciling && !reconcile && <>
           <div className="tools">
             <div className="segments" role="group" aria-label="Show">
               {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name} <small>{count(f)}</small></button>)}

@@ -252,8 +252,9 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   Resuming = choosing the same file again: the fixed steps run again on it, which give the same items, and the last decision on each is shown.
   Entries left pending in a closed run of the same bank ledger are looked for in the next statement (by GUID).
 - `server/reconcile/routes.ts`: `/api/reconcile/start`, `review`, `close`, `trail`. Reads Tally only; per person, like the bank import.
-- **The page differs from the plan:** not a page of its own but "Reconcile with Tally" on the Bank import page, once a statement reads cleanly, so the
-  file, its password and its columns are handled once (`web/src/Reconcile.tsx`). Groups: Suggested, Not sure, In Tally not on the statement, Matched
+- **The page differs from the plan:** at first not a page of its own but "Reconcile with Tally" on the Bank import page, once a statement reads cleanly, so the
+  file, its password and its columns are handled once (`web/src/Reconcile.tsx`). Now also **Reconcile** in the sidebar: the same component as the
+  Bank import page with `reconcile` set (`BankImport.tsx`), so the same ledger, file, password and column steps, then straight to reconciling. Groups: Suggested, Not sure, In Tally not on the statement, Matched
   (accepted unless unticked). New vouchers are posted from there through `/api/entries` (prepare, approval naming the company, one at a time, stop at
   the first not confirmed). Corrections and deletions were at first listed for the person to do in Tally; now they are applied too (see "As built
   (corrections and deletions)"). The statement's proof is shown as decisions change.

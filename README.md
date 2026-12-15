@@ -21,6 +21,10 @@ Tally holds the books. The one database file keeps only what the bank import lea
   It can start from your past year of entries in Tally, and **What it learned** shows everything it knows, with Undo.
   It recognises the bank from the file and remembers each bank's columns once a statement reads cleanly. For a new layout the AI can propose
   the columns from the headings alone.
+- **Reconcile:** its own page in the sidebar. Choose the bank ledger and the statement, and the app matches it with Tally's entries: what is matched,
+  what is likely missing on either side and why (a lump sum against bills, a typing slip, an entry made twice, pending), and the reconciliation
+  statement. You decide each one; new vouchers, Bank Dates, corrections and deletions are approved and read back like any entry. Choices can be
+  saved part-way, earlier runs are listed with their audit trail, and a file for the auditor is made in the browser.
 - **AI box:** turns sentences into filled-in forms for anything the app can do: vouchers of every type offered, ledgers and groups, inventory masters, and edits, cancels or deletes of saved vouchers and ledgers. It shows what it understood and what is missing. It can never approve or post. You bring your own Claude or Groq key.
 - **Tally's own keys:** F4 to F9, Ctrl A, Alt C, F2, F3 and more. Press F1 in the app for the list. Every key also has a button.
 

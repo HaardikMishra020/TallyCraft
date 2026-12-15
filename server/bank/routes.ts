@@ -269,9 +269,12 @@ export function bankRoutes(d: Deps) {
         sureChanged: of.filter((x) => x.sureEnough && x.suggestedGuid !== x.ledgerGuid).length };
     });
     const byId = new Map(all.map((x) => [x.id, x]));
-    // An undo of an undo puts a decision back: shown as "Restored".
-    const recent = all.slice(-1000).reverse().map((x) => ({ ...x, undone: undone.has(x.id), restores: x.source === 'undo' && byId.get(x.undoes!)?.source === 'undo' }));
-    return { matches, recent, ways, trust: trustOf(all), counts: { posted: posted.length, history: kept.filter((x) => x.source === 'history').length }, rules: d.knowledge.rules(guid) };
+    // An undo of an undo puts a decision back: shown as "Restored". A decision kept but left out of the payees it knows says why, so the two
+    // lists never disagree silently: no payee words, or business words alone learned before those were left out ("TRADERS").
+    const notUsed = (x: (typeof all)[number]) => x.source === 'undo' || undone.has(x.id) ? '' : !x.key ? 'no words' : tooBroad(x.key) ? 'too broad' : '';
+    const recent = all.slice(-1000).reverse().map((x) => ({ ...x, undone: undone.has(x.id), restores: x.source === 'undo' && byId.get(x.undoes!)?.source === 'undo', notUsed: notUsed(x) }));
+    const broad = kept.filter((x) => x.key && tooBroad(x.key)).length;
+    return { matches, recent, broad, ways, trust: trustOf(all), counts: { posted: posted.length, history: kept.filter((x) => x.source === 'history').length }, rules: d.knowledge.rules(guid) };
   }
 
   /** Forgets one payee's words (or, with no words, everything for the company) by undoing its decisions, which can be undone again. */

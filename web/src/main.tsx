@@ -29,15 +29,15 @@ import { blank, blankMaster, blankVoucher, cardDraft, finished, sameForm, today,
 import './styles.css';
 
 const PAGES = {
-  write: 'Write', vouchers: 'Vouchers', bank: 'Bank import', knowledge: 'What it learned', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
+  write: 'Write', vouchers: 'Vouchers', bank: 'Bank import', knowledge: 'What it learned', reconcile: 'Reconcile', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
   item: 'Stock item', unit: 'Unit', 'stock-group': 'Stock group', category: 'Stock category', godown: 'Godown',
 } as const;
 type Named = keyof typeof PAGES;
 /** "voucher/" is followed by the name of a voucher type. */
 type Page = Named | `voucher/${string}` | `statement/${string}` | `report/${string}`;
-const MENU: Named[] = ['write', 'vouchers', 'bank', 'knowledge', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
-/** The menu: daily work, then the books, then the rest at the foot. "What it learned" sits under Bank import. */
-const DAILY: Named[] = ['write', 'vouchers', 'bank', 'knowledge'];
+const MENU: Named[] = ['write', 'vouchers', 'bank', 'knowledge', 'reconcile', 'ledgers', 'inventory', 'reports', 'activity', 'settings'];
+/** The menu: daily work, then the books, then the rest at the foot. "What it learned" sits under Bank import; Reconcile, its own page, after it. */
+const DAILY: Named[] = ['write', 'vouchers', 'bank', 'knowledge', 'reconcile'];
 const BOOKS: Named[] = ['ledgers', 'inventory', 'reports'];
 const NEW: Page[] = ['voucher/Contra', 'payment', 'receipt', 'voucher/Journal', 'voucher/Sales', 'voucher/Purchase', 'ledger', 'types'];
 const KEYS: Partial<Record<Page, string>> = { ...Object.fromEntries(Object.entries(TYPE_KEYS).map(([t, k]) => [`voucher/${t}`, k])), payment: 'F5', receipt: 'F6', types: 'F10', ledger: 'Alt C', settings: 'F12' }; // the same keys as in Tally
@@ -264,6 +264,11 @@ function App() {
         {company && (
           <div hidden={page !== 'bank'}>
             <BankImport key={company.guid} company={company} ledgers={ledgers} offline={!ready} ai={status.assistant} visible={page === 'bank'} onPosted={refresh} />
+          </div>
+        )}
+        {company && (
+          <div hidden={page !== 'reconcile'}>
+            <BankImport key={company.guid} reconcile company={company} ledgers={ledgers} offline={!ready} ai={status.assistant} visible={page === 'reconcile'} onPosted={refresh} />
           </div>
         )}
         {company && (

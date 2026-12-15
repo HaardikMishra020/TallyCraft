@@ -329,3 +329,25 @@ test('a head start from past vouchers in Tally, learned once, and seen, forgotte
     assert.deepEqual((await call(`bank/knowledge?company=${G}`)).body.counts, { posted: 0, history: 0 });
   } finally { stop(); }
 });
+
+test('every line in Recent learning is among the payees it knows, or says why not: an old "TRADERS" learned before business words alone were left out', async () => {
+  await start();
+  try {
+    // As the earlier version learned UPI/ACME/TRADERS/…: under "TRADERS" alone.
+    const old = new Knowledge(path.join(dir, 'tally-craft.db'));
+    old.record(G, [{ source: 'posted', key: 'TRADERS', direction: 'out', type: 'Payment', ledgerGuid: WALKIN, ledgerName: 'Walk-in', suggestedGuid: '', suggestedHow: 'none',
+      paise: 50000, day: 1, kind: '', entryDate: '20261101', sureEnough: false, draftId: 'old-1', bankGuid: BANK } as any]);
+    old.close();
+    // Now the same payee posted again: learned under its whole name.
+    const r = (await call('bank/read', { companyGuid: G, bankGuid: BANK, rows: [['01/12/2026', 'UPI/ACME/TRADERS/483912345678/PAY', '700.00', '', '99300.00']], columns: guessColumns(HEAD), first: 2 })).body;
+    const id = await postLine(r.lines[0], WALKIN);
+    assert.equal((await call('bank/learn', { companyGuid: G, bankGuid: BANK, lines: [{ draftId: id, narration: r.lines[0].narration, suggestedGuid: '', how: 'none', sureEnough: false }] })).body.learned, 1);
+
+    const k = (await call(`bank/knowledge?company=${G}`)).body;
+    assert.deepEqual(k.matches.map((m: any) => [m.key, m.direction]), [['ACME TRADERS', 'out']]);
+    assert.deepEqual(k.recent.map((d: any) => [d.key, d.notUsed]), [['ACME TRADERS', ''], ['TRADERS', 'too broad']]);
+    assert.equal(k.broad, 1);
+    const known = new Set(k.matches.map((m: any) => `${m.direction}|${m.key}`));
+    for (const d of k.recent) if (d.source !== 'undo' && !d.undone) assert.ok(known.has(`${d.direction}|${d.key}`) || d.notUsed, `${d.key} is in Recent learning but missing from the payees, with no reason`);
+  } finally { stop(); }
+});
