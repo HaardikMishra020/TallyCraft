@@ -156,7 +156,11 @@ test('the database file: made once, kept per person and company, and never holdi
   const layoutColumns = (raw.prepare('pragma table_info(layouts)').all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(layoutColumns, ['id', 'user_id', 'fingerprint', 'bank', 'columns', 'source', 'times', 'first_used', 'last_used'], 'headings only: no rows of a statement');
   // A file from phase 1 (schema 1) gains the new columns and the layouts table when opened, keeping what it held.
-  raw.exec('drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
+  const runColumns = (raw.prepare('pragma table_info(recon_runs)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(runColumns, ['id', 'book_id', 'bank_guid', 'fingerprint', 'period_from', 'period_to', 'started', 'closed'], 'a reconciliation keeps the fingerprint of the rows, never the rows');
+  const trailColumns = (raw.prepare('pragma table_info(recon_trail)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(trailColumns, ['id', 'run_id', 'at', 'item', 'category', 'method', 'confidence', 'proposal', 'evidence', 'decision', 'detail']);
+  raw.exec('drop table recon_trail; drop table recon_runs; drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
   raw.close();
   k = new Knowledge(file);
   assert.deepEqual(k.decisions('c1').map((d) => [d.ledgerName, d.entryDate, d.sureEnough]), [['Vehicle', '', false], ['Vehicle', '', false]]);

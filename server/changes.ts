@@ -1,7 +1,7 @@
 // Opening a saved voucher in a form, and what a change to a record is compared with (R8, R21).
 import { differences, str, type EntryInput } from './entries.ts';
 import type { EntryMessage, EntryType, MasterMessage, VoucherMessage } from './tally/catalog.ts';
-import type { Ledger, Setup, Voucher } from './tally/client.ts';
+import type { Ledger, Setup, Voucher, VoucherLine } from './tally/client.ts';
 import { kindOf, typeProblem, voucherDifferences, type VoucherInput } from './vouchers.ts';
 
 /** The exact version of a record that a person looked at. A ledger has no voucher number, so `masterId` is 0. */
@@ -55,11 +55,14 @@ export function openVoucher(v: Voucher, f: { ledgers: Ledger[]; setup: Setup }):
     const account = v.lines.find((l) => (receipt ? l.paise < 0 : l.paise > 0));
     const party = v.lines.find((l) => l !== account);
     if (account && party && ledger(account.ledger)!.kind !== 'other' && account.paise === -party.paise) {
-      if (account.bills.length || party.bank.length || bank.length > 1 || bank.some((b) => b.mode !== 'NEFT')) return no('It has bank details this app cannot show. Change it in Tally.');
+      // NEFT details, or plain ones of the type "Others" that only hold a Bank Date (R31), are what this app writes; anything else would be lost.
+      const plainBank = (b: VoucherLine['bank'][number]) => b.mode === 'NEFT' || (b.kind === 'Others' && !b.mode && !b.reference);
+      if (account.bills.length || party.bank.length || bank.length > 1 || !bank.every(plainBank)) return no('It has bank details this app cannot show. Change it in Tally.');
       if (party.bills.some((b) => b.type !== 'Agst Ref' && b.type !== 'New Ref')) return no('It has an advance, which this app cannot show. Change it in Tally.');
       const message: EntryMessage = {
         type: receipt ? 'Receipt' : 'Payment', date: v.date, party: party.ledger, account: account.ledger, paise: Math.abs(party.paise), narration: v.narration,
-        neftReference: bank[0]?.reference || null, bills: party.bills.map((b) => ({ name: b.name, type: b.type as 'Agst Ref' | 'New Ref', paise: Math.abs(b.paise) })),
+        neftReference: bank[0]?.mode === 'NEFT' ? bank[0].reference || null : null, bills: party.bills.map((b) => ({ name: b.name, type: b.type as 'Agst Ref' | 'New Ref', paise: Math.abs(b.paise) })),
+        bankDate: bank[0]?.bankDate || null,
       };
       if (differences(message, v).length) return no('It has details this app cannot show. Change it in Tally.');
       return { problem: '', opened: {
@@ -67,6 +70,7 @@ export function openVoucher(v: Voucher, f: { ledgers: Ledger[]; setup: Setup }):
           // Cash paid to cash is a mistake, so the party is left open for the right one.
           date: v.date, partyGuid: ledger(party.ledger)!.kind === 'other' ? ledger(party.ledger)!.guid : '', accountGuid: ledger(account.ledger)!.guid, amount: plain(party.paise),
           narration: v.narration, neftReference: message.neftReference ?? '', bills: message.bills.map((b) => ({ name: b.name, type: b.type, amount: plain(b.paise) })),
+          bankDate: message.bankDate ?? '',
         },
       } };
     }
@@ -154,7 +158,7 @@ function facts(m: EntryMessage | VoucherMessage | MasterMessage): [string, strin
   }
   if (isEntry(m)) {
     return [['Amount', amount(m.paise)], [m.type === 'Receipt' ? 'Received from' : 'Paid to', m.party], [m.type === 'Receipt' ? 'Into' : 'From', m.account], ['Date', day(m.date)],
-      ['NEFT reference', m.neftReference ?? ''], ['Bills', m.bills.map((b) => `${b.name} ${amount(b.paise)}`).sort().join(', ')], ['Narration', m.narration]];
+      ['NEFT reference', m.neftReference ?? ''], ['Bills', m.bills.map((b) => `${b.name} ${amount(b.paise)}`).sort().join(', ')], ['Narration', m.narration], ['Bank date', day(m.bankDate ?? '')]];
   }
   return [['Name', m.name], ['Group', m.group], ['Balance kept bill by bill', m.billWise ? 'Yes' : 'No'], ['Opening balance', m.opening ? sided(m.opening) : 'None'], ['GST type', m.dutyHead ?? '']];
 }

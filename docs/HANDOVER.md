@@ -68,6 +68,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Inventory | `web/src/Stock.tsx`, `server/stock.ts`, `createStock` and `inventory()` |
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
+| Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
 | What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `server/bank/layouts.ts` (statement layouts and which bank), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
@@ -82,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 273 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 283 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -134,6 +135,14 @@ are never learned from or made a rule, and ones from before are not used (marked
 lines that went to other ledgers is shown with them first, and saved only on "Save anyway". Changing how payee words are picked starts new keys
 for names banks split: what was learned for those under the old words is not found again and is learned anew.
 
+**Bank reconciliation, phase 1 built on the pretend Tally** (`docs/RECONCILE_PLAN.md`, "As built"): "Reconcile with Tally" on the Bank import
+page matches a statement with the bank ledger's entries, suggests what each leftover is (unrecorded, a lump sum against open bills, a part payment,
+a typing slip, a duplicate, pending) with its reason, and shows the reconciliation statement. Plain code, no AI. The graph is LangGraph (`@langchain/langgraph`);
+decisions and the audit trail are in the database by row number and GUID, never the statement. Not yet: the Tally checks (Bank Date not read or set),
+corrections and deletions done by the app, learning from what it posted, the AI agent for leftovers, and a whole month on the real Tally.
+The Bank Date was tried on the real Tally (R31): matched entries get it as a change of a receipt or payment, approved and read back; others are
+left to set in Tally. Entries reconciled in Tally before a statement are left out of it.
+
 **Local model (Ollama, Qwen 2.5 3B), code done, not yet run with a real Ollama:** `server/assistant/ollama.ts`, tested on a pretend Ollama
 (`test/local-ai.test.ts`). Off unless `TALLY_CRAFT_LOCAL_AI=1` (README, "The local model"); `TALLY_CRAFT_LOCAL_AI_REMOVE=1` deletes the downloaded model, and Ollama's lines are in the app's log. Not yet tried: building the image (the Ollama
 download and its checksum), a real answer through the app, and the Hindi miss measured on the server ("Sharma ji ko 5000 cash diye" came back as an edit).
@@ -156,4 +165,4 @@ download and its checksum), a real answer through the app, and the Hindi miss me
 ### Left in the sample company by testing
 
 Vastrado still holds ledgers `ZZ V Cust`, `ZZ V Purch`, `ZZ V Sales`, `ZZ V Supp`, `ZZ API TEST 06F33A Expense` and `ZZ API TEST 06F33A Supplier`, group `ZZ V Grp`,
-stock item `ZZ V Item2` and unit `zvc`. Both ZZ test companies also hold exceptions left by refusal tests (R29): in Tally press Alt+O, open Exceptions and remove them. ZZ API Test Co 2 holds test inventory: units `zpc`, `zkg`, `zmt`, group `ZZ Stock Grp`, category `ZZ Cat`, godown `ZZ Godown` and items `ZZ Item B`, `ZZ Item C`, `ZZ Cloth Roll`. Some are held by failed test imports. In Tally, press Alt+O, open Exceptions and clear those first. Then they can be deleted.
+stock item `ZZ V Item2` and unit `zvc`. ZZ API Test Co holds two ₹1 receipts from ZZ App Test Customer into ZZ Test Bank, narration `ZZ BANK DATE TEST` (nos. 8 and 9 of 1 Dec 2026), from the Bank Date checks (R31); delete them in Tally when no longer wanted. Both ZZ test companies also hold exceptions left by refusal tests (R29): in Tally press Alt+O, open Exceptions and remove them. ZZ API Test Co 2 holds test inventory: units `zpc`, `zkg`, `zmt`, group `ZZ Stock Grp`, category `ZZ Cat`, godown `ZZ Godown` and items `ZZ Item B`, `ZZ Item C`, `ZZ Cloth Roll`. Some are held by failed test imports. In Tally, press Alt+O, open Exceptions and clear those first. Then they can be deleted.

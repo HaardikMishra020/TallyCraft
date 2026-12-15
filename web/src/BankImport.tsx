@@ -15,6 +15,7 @@ import { SlowWait } from './Slow.tsx';
 /** "a, b and c". */
 const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 import { LedgerPicker } from './Picker.tsx';
+import { Reconcile } from './Reconcile.tsx';
 
 type Result = Omit<Read, 'lines'> & { lines: Suggested[]; contraGuid: string | null };
 type Done = 'checking' | 'posting' | 'posted' | 'failed';
@@ -46,6 +47,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
   const [result, setResult] = useState<Result | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
+  /** Reconciling this statement with Tally instead of entering its lines (Reconcile.tsx). */
+  const [reconciling, setReconciling] = useState(false);
   const [busy, setBusy] = useState('');
   /** The local model is being asked: it can take minutes. */
   const [asking, setAsking] = useState(false);
@@ -131,12 +134,15 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
-  /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
-  const readAgain = (confirm = false) => api<Result>('bank/read', {
-    companyGuid: company.guid, bankGuid, rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2,
-    places: file!.places?.slice(file!.header + 1) ?? null,
+  /** The statement's lines as the server reads them, for the bank import and for reconciling. */
+  const statement = () => ({
+    rows: file!.rows.slice(file!.header + 1), columns, first: file!.header + 2, places: file!.places?.slice(file!.header + 1) ?? null,
     // Only the period the title rows give, never the rows themselves: they hold the account's details.
     period: findPeriod(file!.rows.slice(0, file!.header)),
+  });
+  /** With the heading, a clean read confirms the layout; reading the same file again later sends none. */
+  const readAgain = (confirm = false) => api<Result>('bank/read', {
+    companyGuid: company.guid, bankGuid, ...statement(),
     ...(confirm ? { header: file!.rows[file!.header] ?? [], bank: bankCode, proposedBy } : {}),
   });
   async function readStatement() {
@@ -147,7 +153,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
       void loadLayouts();
       setResult(r);
       setRows(r.lines.map(rowOf));
-      setFilter('all');
+      setFilter('all'); setReconciling(false);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); setAsking(false); }
   }
 
@@ -177,7 +183,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
     const posted = rows.filter((r) => r.done === 'posted').length;
     const left = rows.filter((r) => !r.done && r.state !== 'entered' && r.state !== 'date').length + rows.filter((r) => r.done === 'failed').length;
     setDoneNote(`Done with ${file.name}: ${posted} line${posted === 1 ? '' : 's'} posted.${left ? ` ${left} ${left === 1 ? 'was' : 'were'} not posted: choose the file again to finish ${left === 1 ? 'it' : 'them'}. The posted lines will show as already in Tally.` : ''} Choose the next statement when ready.`);
-    setFile(null); setResult(null); setRows([]); setKnown(null); setFilter('all'); setConfirm(null); setRuleFor(null);
+    setFile(null); setResult(null); setRows([]); setKnown(null); setFilter('all'); setConfirm(null); setRuleFor(null); setReconciling(false);
     setError(''); setAiNote(''); setLearnNote('');
   }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -420,7 +426,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
               ? <p className="pill good">Balance checked: {money(result.balance.opening)} to {money(result.balance.closing)}</p>
               : <p className="pill bad">The balance does not add up: {placeOf(result.balance.brokenAt)}</p>)}
             {result.summary && <p className="pill good">Matches the statement's own summary: {listed(result.summary)}</p>}
-            <button onClick={() => { setResult(null); setRows([]); }} disabled={working}>Change the columns</button>
+            <button onClick={() => { setResult(null); setRows([]); setReconciling(false); }} disabled={working || reconciling}>Change the columns</button>
+            {!reconciling && bank && <button disabled={working || offline || !!blocked || !result.lines.length} onClick={() => setReconciling(true)}
+              title={blocked ? 'The statement must read cleanly first.' : 'Match the statement with what is in Tally, and see what is missing on either side.'}>Reconcile with Tally</button>}
           </div>
           {result.skipped > 0 && (
             <details className="left-out">
@@ -432,6 +440,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
           {result.problems.length > 0 && <ul className="alert bad" role="alert">{result.problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{result.problems.length > 10 && <li>And {result.problems.length - 10} more.</li>}<li>Nothing can be approved until the file reads cleanly: check the columns, or download the statement again.</li></ul>}
           {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near {placeOf(result.balance.brokenAt).replace(/^[RP]/, (x) => x.toLowerCase())}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 
+          {reconciling && bank && <Reconcile company={company} ledgers={ledgers ?? []} bank={bank} statement={statement()} lines={result.lines} contraGuid={result.contraGuid}
+            placeOf={placeOf} offline={offline} onPosted={onPosted} back={() => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
+          {!reconciling && <>
           <div className="tools">
             <div className="segments" role="group" aria-label="Show">
               {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name} <small>{count(f)}</small></button>)}
@@ -509,6 +520,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted }:
               <ul>{rules.map((r) => <li key={r.contains}><span>Narration contains <b>{r.contains}</b> → {r.ledgerName}{tooBroad(r.contains) && <> <span className="pill bad" title="Words like these are in many businesses' names, so the rule is not used. Delete it, and make one with the name.">Too broad: not used</span></>}</span><button className="quiet" onClick={() => void deleteRule(r.contains)}>Delete</button></li>)}</ul>
             </details>
           )}
+          </>}
         </>
       )}
 

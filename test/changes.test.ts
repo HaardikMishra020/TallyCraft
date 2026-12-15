@@ -388,3 +388,39 @@ test('R30 without its ID in the log, a change that makes a second voucher is rep
   assert.equal(d.state, 'mismatch');
   assert.match(d.note, /made a new receipt instead of changing this one/);
 });
+
+test('R31 a Bank Date is set as a change of that voucher, only on a day Tally keeps, read back, and kept through later changes', async () => {
+  await post(receipt({ accountGuid: BANK }));
+  let o = await open();
+  assert.ok(o.opened, o.problem);
+  assert.equal(o.opened.form.bankDate, '');
+  let r = await prepare(edited(o, { bankDate: '20260510' }));
+  assert.match(problems(r), /^bankDate: Education mode only keeps a bank date on the 1st, 2nd or 31st/);
+  assert.match(problems(await prepare(edited(o, { bankDate: '20990102' }))), /bank date cannot be in the future/);
+
+  r = await prepare(edited(o, { bankDate: '20260502' }));
+  assert.deepEqual(r.draft.changes.map((c: any) => `${c.what}: ${c.from} > ${c.to}`), ['Bank date: Blank > 02 May 2026']);
+  assert.equal((await act(r.draft)).state, 'posted');
+  assert.deepEqual(lastWrite().allledgerentries[1].bankallocations, [{ amount: '-100.00', bankersdate: '20260502' }], 'only the amount and the date: Tally makes them details of the type "Others"');
+
+  o = await open();
+  assert.equal(o.opened.form.bankDate, '20260502');
+  assert.equal((await act((await prepare(edited(o, { narration: 'rent' }))).draft)).state, 'posted');
+  assert.equal(lastWrite().allledgerentries[1].bankallocations[0].bankersdate, '20260502', 'a later change keeps it, since bank details are replaced as a whole');
+
+  // Tally drops a Bank Date on a refused day while reporting "altered"; the read-back catches it.
+  await call('POST', '/api/settings', { edition: 'full' });
+  const d = await act((await prepare(edited(await open(), { bankDate: '20260510' }))).draft);
+  assert.equal(d.state, 'mismatch');
+  assert.ok(d.differences.some((x: string) => /^Bank date: approved 20260510, Tally has blank/.test(x)), JSON.stringify(d.differences));
+});
+
+test('R31 bank details with a Bank Date set in Tally: NEFT ones open with it, a cheque does not open', async () => {
+  const made = (bank: object) => tally.save(tally.co, { date: '20260501', vouchertypename: 'Receipt', narration: 'n', partyledgername: 'Walk-in', allledgerentries: [
+    { ledgername: 'Walk-in', amount: '100.00' }, { ledgername: 'City Bank', amount: '-100.00', bankallocations: [{ amount: '-100.00', bankersdate: '20260502', ...bank }] }] }, 'Receipt');
+  let o = await open(made({ transactiontype: 'Inter Bank Transfer', transfermode: 'NEFT', instrumentnumber: 'N9' }));
+  assert.deepEqual([o.opened.form.neftReference, o.opened.form.bankDate], ['N9', '20260502']);
+  o = await open(made({ transactiontype: 'Cheque', instrumentnumber: '000123' }));
+  assert.equal(o.opened, null);
+  assert.match(o.problem, /bank details this app cannot show/);
+});

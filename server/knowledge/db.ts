@@ -52,6 +52,19 @@ const MIGRATIONS = [
    create table shared_removed (
      id integer primary key, what text not null check (what in ('layout', 'payee')), key text not null, removed integer not null,
      unique (what, key));`,
+  // Bank reconciliation (server/reconcile/): a run is one statement file of one bank ledger, known by the fingerprint of its rows, never the
+  // rows themselves. The audit trail is only added to: each suggestion, its evidence from Tally's own books, and what the person decided.
+  `create table recon_runs (
+     id integer primary key, book_id integer not null references books(id), bank_guid text not null, fingerprint text not null,
+     period_from text not null, period_to text not null, started integer not null, closed integer,
+     unique (book_id, bank_guid, fingerprint));
+   create table recon_trail (
+     id integer primary key, run_id integer not null references recon_runs(id), at integer not null,
+     item text not null, category text not null, method text not null default '', confidence text not null default '',
+     proposal text not null default '', evidence text not null default '',
+     decision text not null check (decision in ('suggested', 'accepted', 'changed', 'rejected', 'posted', 'failed', 'cleared', 'pending', 'closed')),
+     detail text not null default '');
+   create index recon_trail_by_run on recon_trail (run_id, item);`,
 ];
 
 /** One person's knowledge (`Knowledge.as`). */
@@ -62,6 +75,11 @@ export type Invite = { id: number; made: number; expires: number };
 /** The one person of the laptop version, and of the server until it has accounts. */
 export const OWNER = 1;
 export type NewDecision = Omit<Decision, 'id' | 'at' | 'undoes'> & { draftId: string; bankGuid: string; at?: number };
+export type ReconRun = { id: number; bankGuid: string; fingerprint: string; periodFrom: string; periodTo: string; started: number; closed: number | null };
+export type TrailDecision = 'suggested' | 'accepted' | 'changed' | 'rejected' | 'posted' | 'failed' | 'cleared' | 'pending' | 'closed';
+/** One step of the audit trail. `item` is "row:N" for a statement line or "tally:GUID" for an entry in Tally. Evidence holds Tally's own data only. */
+export type NewTrail = { item: string; category: string; method?: string; confidence?: string; proposal?: unknown; evidence?: string; decision: TrailDecision; detail?: string };
+export type Trail = Omit<NewTrail, 'proposal'> & { id: number; at: number; proposal: unknown };
 const DAY = 864e5;
 
 export class Knowledge {
@@ -206,6 +224,40 @@ export class Knowledge {
     });
   }
 
+  /** The run of one statement file of a bank ledger: found again by the fingerprint of its rows, else started. */
+  reconRun(companyGuid: string, bankGuid: string, fingerprint: string, period: { from: string; to: string }, user = OWNER): ReconRun {
+    const book = this.book(companyGuid, '', user);
+    this.#db.prepare(`insert into recon_runs (book_id, bank_guid, fingerprint, period_from, period_to, started) values (?, ?, ?, ?, ?, ?)
+      on conflict (book_id, bank_guid, fingerprint) do nothing`).run(book, bankGuid, fingerprint, period.from, period.to, this.#now());
+    return this.#runRow('where r.book_id = ? and r.bank_guid = ? and r.fingerprint = ?', book, bankGuid, fingerprint)[0];
+  }
+  /** Runs of a bank ledger, latest first: to carry what was pending into the next month. */
+  reconRuns(companyGuid: string, bankGuid: string, user = OWNER): ReconRun[] {
+    return this.#runRow('where r.book_id = ? and r.bank_guid = ? order by r.period_to desc, r.id desc', this.book(companyGuid, '', user), bankGuid);
+  }
+  #runRow(where: string, ...args: (string | number)[]): ReconRun[] {
+    return (this.#db.prepare(`select r.id, r.bank_guid as bankGuid, r.fingerprint, r.period_from as periodFrom, r.period_to as periodTo, r.started, r.closed
+      from recon_runs r ${where}`).all(...args) as any[]).map((r) => ({ ...r, id: Number(r.id), started: Number(r.started), closed: r.closed == null ? null : Number(r.closed) }));
+  }
+  /** Adds to a run's audit trail, only if the run is the person's own. */
+  reconTrail(runId: number, entries: NewTrail[], user = OWNER): number {
+    if (!this.#ownRun(runId, user)) return 0;
+    const add = this.#db.prepare(`insert into recon_trail (run_id, at, item, category, method, confidence, proposal, evidence, decision, detail) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    return this.#tx(() => entries.reduce((n, e) => n + Number(add.run(runId, this.#now(), e.item, e.category, e.method ?? '', e.confidence ?? '',
+      e.proposal ? JSON.stringify(e.proposal) : '', e.evidence ?? '', e.decision, e.detail ?? '').changes), 0));
+  }
+  reconTrailOf(runId: number, user = OWNER): Trail[] {
+    if (!this.#ownRun(runId, user)) return [];
+    return (this.#db.prepare(`select id, at, item, category, method, confidence, proposal, evidence, decision, detail from recon_trail where run_id = ? order by id`).all(runId) as any[])
+      .map((t) => ({ ...t, id: Number(t.id), at: Number(t.at), proposal: t.proposal ? JSON.parse(t.proposal) : null }));
+  }
+  reconClose(runId: number, user = OWNER) {
+    if (this.#ownRun(runId, user)) this.#db.prepare('update recon_runs set closed = ? where id = ? and closed is null').run(this.#now(), runId);
+  }
+  #ownRun(runId: number, user: number) {
+    return !!this.#db.prepare('select 1 from recon_runs r join books b on b.id = r.book_id where r.id = ? and b.user_id = ?').get(runId, user);
+  }
+
   /** A view of the knowledge of one person: what the bank import gets, so it cannot read or change anyone else's. */
   as(user: number) {
     return {
@@ -220,6 +272,11 @@ export class Knowledge {
       useLayout: (l: Pick<Layout, 'fingerprint' | 'bank' | 'columns' | 'source'>) => this.useLayout(l, user),
       deleteLayout: (fingerprint: string) => this.deleteLayout(fingerprint, user),
       backupIfDue: () => this.backupIfDue(),
+      reconRun: (companyGuid: string, bankGuid: string, fingerprint: string, period: { from: string; to: string }) => this.reconRun(companyGuid, bankGuid, fingerprint, period, user),
+      reconRuns: (companyGuid: string, bankGuid: string) => this.reconRuns(companyGuid, bankGuid, user),
+      reconTrail: (runId: number, entries: NewTrail[]) => this.reconTrail(runId, entries, user),
+      reconTrailOf: (runId: number) => this.reconTrailOf(runId, user),
+      reconClose: (runId: number) => this.reconClose(runId, user),
     };
   }
 
@@ -259,6 +316,8 @@ export class Knowledge {
     this.#tx(() => {
       const books = 'select id from books where user_id = ?';
       this.#db.prepare(`delete from decisions where book_id in (${books})`).run(user);
+      this.#db.prepare(`delete from recon_trail where run_id in (select id from recon_runs where book_id in (${books}))`).run(user);
+      this.#db.prepare(`delete from recon_runs where book_id in (${books})`).run(user);
       this.#db.prepare(`delete from rules where book_id in (${books})`).run(user);
       this.#db.prepare('delete from books where user_id = ?').run(user);
       this.#db.prepare('delete from layouts where user_id = ?').run(user);

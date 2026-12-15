@@ -27,7 +27,8 @@ export type Setup = { types: VoucherType[]; groups: Group[]; items: StockItem[];
 export type VoucherLine = {
   ledger: string; paise: number;
   bills: { name: string; type: string; paise: number }[];
-  bank: { mode: string; reference: string }[];
+  /** `kind` is Tally's transaction type ("Others", "Cheque", "Inter Bank Transfer"…); `bankDate` is the Bank Date it was reconciled on, or blank (R31). */
+  bank: { mode: string; reference: string; kind: string; bankDate: string }[];
 };
 export type VoucherItem = { item: string; quantity: string; rate: string; paise: number; godown: string; tracking: string; due: string; account: string };
 export type Voucher = {
@@ -424,7 +425,7 @@ function toVoucher(v: any): Voucher {
   const lines = orNull(() => list(v.allledgerentries).filter((l) => text(l?.ledgername)).map((l): VoucherLine => ({
     ledger: text(l.ledgername), paise: paise(l.amount),
     bills: list(l.billallocations).filter((b) => text(b?.name)).map((b) => ({ name: text(b.name), type: text(b.billtype), paise: paise(b.amount) })),
-    bank: list(l.bankallocations).filter((b) => text(b?.amount)).map((b) => ({ mode: text(b.transfermode), reference: text(b.instrumentnumber) })),
+    bank: list(l.bankallocations).filter((b) => text(b?.amount) || text(b?.bankersdate)).map((b) => ({ mode: text(b.transfermode), reference: text(b.instrumentnumber), kind: text(b.transactiontype), bankDate: dayOf(text(b.bankersdate)) })),
   })));
   return {
     guid: text(v.guid), masterId: int(v.masterid), alterId: int(v.alterid), type: text(v.metadata.vchtype),

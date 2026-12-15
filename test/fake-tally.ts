@@ -204,6 +204,11 @@ export class FakeTally {
     const accounts = (m.allinventoryentries ?? []).flatMap(({ accountingallocations = [], ...goods }: any) => accountingallocations.map((x: any) => ({ ...x, inventoryallocations: [goods] })));
     if (m.ledgerentries || accounts.length) m.allledgerentries = [m.ledgerentries[0], ...accounts, ...m.ledgerentries.slice(1)];
     m.allledgerentries ??= [];
+    // R31: a Bank Date on a day Education mode refuses is dropped without a word, and the details are replaced as a whole, so the voucher is no longer reconciled.
+    m.allledgerentries = m.allledgerentries.map((l: any) => (!l.bankallocations ? l : { ...l, bankallocations: l.bankallocations.map(({ bankersdate, ...b }: any) => ({
+      transactiontype: 'Others', date: m.date, ...b, // details sent without a type are saved as "Others", dated as the voucher
+      ...(bankersdate && (this.licensed || [1, 2, 31].includes(Number(bankersdate.slice(6)))) ? { bankersdate } : {}),
+    })) }));
     for (const i of m.allinventoryentries ?? []) for (const x of [i, ...i.batchallocations ?? []]) { // R18: rounded without a word
       const [, q, unit] = /^\s*([\d.]+) (.*)$/.exec(x.actualqty)!;
       const d = Number(c?.units.find((u) => u.metadata.name === unit)?.decimalplaces.value ?? 0);

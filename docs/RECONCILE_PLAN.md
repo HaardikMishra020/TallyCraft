@@ -1,6 +1,11 @@
 # Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
 
-Status: plan only, nothing built. Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
+Status: **Part A phase 1 built on the pretend Tally** (branch `reconcile`), with saved decisions, resume and the audit trail from phase 2. The three Tally
+checks are done (R31): the Bank Date is read, and set on receipts and payments. Not yet: Bank Dates on contras and other types, applying corrections and
+deletions, learning from what reconciling posted, a whole month on the real Tally, the agent (phase 3) and Part B.
+See "As built" at the end for where it differs from this plan.
+
+Plan: Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
 
 - **Part A, Reconcile the month:** a LangGraph workflow that reconciles a bank ledger in Tally against the bank's statement for one month.
   A fixed pipeline does the exact work; per-item agents with read-only tools investigate only what is left; a checker verifies every suggestion.
@@ -146,7 +151,7 @@ The evidence holds Tally's own data (party, bill numbers, amounts from the books
   may see ledgers and bills only when the person asks. So the agent runs only on "Ask the AI about these N items", and that button says
   what is sent. CLAUDE.md gets this as a new agreed exception, as it has for the bank import's Ask.
 
-### Tally checks first (TALLY_RULES, "Adding a new Tally request")
+### Tally checks first (TALLY_RULES, "Adding a new Tally request"): done 15 Dec 2026, see R31
 
 On a test company only, on the 1st, 2nd or 31st (Education mode):
 1. Reading the Bank Date of the bank ledger's vouchers: which field holds it and whether `vouchersBetween` can return it.
@@ -220,13 +225,40 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
 
 ## Decisions needed from the user
 
-1. Saved state as described (fingerprint, row numbers, voucher GUIDs, decisions; no statement data).
-2. The audit trail keeping Tally's data (parties, bill numbers, amounts) per suggestion.
+1. Saved state as described (fingerprint, row numbers, voucher GUIDs, decisions; no statement data). **Agreed.**
+2. The audit trail keeping Tally's data (parties, bill numbers, amounts) per suggestion. **Agreed.**
 3. The agent's exception: what it sends, only on "Ask the AI".
-4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) and `sqlite-vec` (a native SQLite extension, built per platform).
+4. New dependencies: `@langchain/langgraph` (with `@langchain/core`) **agreed and added**; `sqlite-vec` (a native SQLite extension, built per platform) not yet.
 
 ## To verify while building
 
 - `node:sqlite` loading an extension (`allowExtension`, `loadExtension`) on Node 26, in the Docker image and on Windows.
 - `@langchain/langgraph` current API for `interrupt`, `Send` (fan-out) and a custom checkpointer.
 - Each provider's tool-use API (Claude, Groq) from its current docs; Ollama's embedding endpoint and a small multilingual model.
+
+## As built (Part A, phase 1)
+
+- `server/reconcile/match.ts`: exact matching (a shared number within 10 days, else amount and direction within 3 days, unique both ways; one on the
+  very same day wins; same-day twins pair in order), typing slips, duplicates, pending, lump sums against open bills (up to 4 of the first 12, exact,
+  less TDS of 1, 2 or 10% to within ₹1, or up to ₹1 short), part payments, and `brsOf`, the reconciliation statement. Plain functions, no LangGraph.
+- `server/reconcile/graph.ts`: the LangGraph graph. `exact` → one `resolve` branch per item left (`Send`) → `check` → `review` (`interrupt`) →
+  `close` (`interrupt`, with what was posted). The checker drops any proposal the books do not bear out (a ledger not in the company, a bill not
+  open or with less due, bills over the amount, an entry not in Tally, two lines clearing one entry), and an entry a line already points at is not
+  shown again as missing from the statement.
+- **Saved state differs from the plan:** no custom checkpointer. The graph's state lives in memory (`MemorySaver`) and holds the statement only
+  while the run is open; the database keeps `recon_runs` (the fingerprint, which is a SHA-256 of the rows sent to the server, since the file's bytes
+  never leave the browser, and the period) and `recon_trail` (each suggestion with its evidence, each decision, each outcome; only added to).
+  Resuming = choosing the same file again: the fixed steps run again on it, which give the same items, and the last decision on each is shown.
+  Entries left pending in a closed run of the same bank ledger are looked for in the next statement (by GUID).
+- `server/reconcile/routes.ts`: `/api/reconcile/start`, `review`, `close`, `trail`. Reads Tally only; per person, like the bank import.
+- **The page differs from the plan:** not a page of its own but "Reconcile with Tally" on the Bank import page, once a statement reads cleanly, so the
+  file, its password and its columns are handled once (`web/src/Reconcile.tsx`). Groups: Suggested, Not sure, In Tally not on the statement, Matched
+  (accepted unless unticked). New vouchers are posted from there through `/api/entries` (prepare, approval naming the company, one at a time, stop at
+  the first not confirmed). Corrections and deletions are listed for the person to do in Tally. The statement's proof is shown as decisions change.
+- Tested in `test/reconcile.test.ts` (match functions, the statement, and a whole month through the web service on the pretend Tally).
+- **Tally checks (R31):** the Bank Date is `bankersdate` on the bank line's details, already in the voucher reads, so no new read was needed. Setting it is a
+  change of the voucher (the whole voucher, R21), so it rides on the existing change path: `EntryMessage.bankDate`, written by `writeEntry`, checked in
+  `entries.ts`, carried by `openVoucher` so later changes keep it, compared on read-back. Reconcile sets it on accepted matches that lack it, in the same
+  approval as the new vouchers; a voucher the change form cannot open (contras, cheques, other types) is listed to set in Tally. Open bills needed no
+  new request: one Bills Receivable or Payable read gives every party's bills with what is due on the date. Since `catalog.ts` changed, the desktop
+  connector needs a new build (its catalogue stamp).

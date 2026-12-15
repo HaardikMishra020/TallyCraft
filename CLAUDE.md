@@ -41,6 +41,10 @@ turned out wrong, some of which froze Tally.
   Payee words of business words alone (`tooBroad` in `server/bank/payee.ts`) are never learned from, shared or made a rule.
   Shared knowledge (`server/knowledge/shared.ts`) is worked out from everyone's own on each read, never stored, and never ticks a line: it may hold
   only payee words with a kind of ledger, and statement headings with columns, never names, ledgers, amounts or companies.
+- Bank reconciliation (`server/reconcile/`) only reads Tally and suggests; its order of steps is fixed in `graph.ts`, never chosen by an AI, and every
+  proposal passes the checker before it is shown. New vouchers go through `/api/entries` like the bank import's. Its database tables keep the rows'
+  fingerprint, row numbers, Tally GUIDs, decisions and Tally's own data as evidence (amounts only as they are, or would be, in Tally): never the
+  statement's narrations, references, balances or account numbers.
 - Never add automatic retries to a write.
 - Every open company can be posted to. The approval screen must always name the company. When testing on the real Tally, use only companies the user says are for testing.
 - The browser tab keeps drafts across updates. A field added to `DraftView` needs a default in `whole()` in `web/src/work.ts`.

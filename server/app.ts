@@ -23,6 +23,7 @@ import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
+import { reconcileRoutes } from './reconcile/routes.ts';
 import { Knowledge, OWNER } from './knowledge/db.ts';
 import { sharedLayouts, sharedPayees } from './knowledge/shared.ts';
 
@@ -192,9 +193,12 @@ export function createApp(config: Config, o: Options) {
     },
   });
 
+  const reconcile = reconcileRoutes({ client, edition: () => settings.edition, knowledge: knowledge.as(user), shared });
+
   async function api(method: string, url: URL, body: any, host = ''): Promise<unknown> {
     const [, , a, b, c] = url.pathname.split('/');
     if (a === 'bank') return bank(method, b, url, body);
+    if (a === 'reconcile') return reconcile(method, b, url, body);
     const day = (k: string) => {
       const v = url.searchParams.get(k) ?? '';
       if (!isDate(v)) throw new Refused('Choose a valid date.');

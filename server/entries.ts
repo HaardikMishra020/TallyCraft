@@ -18,6 +18,8 @@ export function latestAllowed(edition: Edition, today: string) {
 export type EntryInput = {
   type: EntryType; companyGuid: string; date: string; partyGuid: string; accountGuid: string; amount: string; narration: string;
   neftReference: string; bills: { name: string; type: 'Agst Ref' | 'New Ref'; amount: string }[];
+  /** The day the bank showed it (Bank Date), blank when not reconciled. Optional, so forms from before it still read. */
+  bankDate?: string;
 };
 export type Issue = { field: string; level: 'error' | 'warning'; message: string };
 export type Facts = {
@@ -52,7 +54,7 @@ export function readInput(x: any): EntryInput {
   return {
     type: x.type,
     companyGuid: str(x?.companyGuid), date: str(x?.date), partyGuid: str(x?.partyGuid), accountGuid: str(x?.accountGuid),
-    amount: str(x?.amount), narration: clean(x?.narration), neftReference: clean(x?.neftReference),
+    amount: str(x?.amount), narration: clean(x?.narration), neftReference: clean(x?.neftReference), bankDate: str(x?.bankDate),
     bills: (Array.isArray(x?.bills) ? x.bills.slice(0, 100) : []).map((b: any) => ({
       name: clean(b?.name), type: b?.type === 'New Ref' ? 'New Ref' : 'Agst Ref', amount: str(b?.amount),
     })),
@@ -120,12 +122,21 @@ export function checkEntry(input: EntryInput, f: Facts): { message: EntryMessage
     if (twin) warn('amount', `${input.type} ${twin.number || 'without a number'} has the same party, date and amount. Check that this is not a duplicate.`);
   }
 
+  const bankDate = input.bankDate ?? '';
+  if (bankDate) {
+    // Tally drops a Bank Date on a day Education mode refuses, and with it any before, while saying "altered" (R31).
+    if (!isDate(bankDate)) error('bankDate', 'Enter a valid bank date.');
+    else if (bankDate > f.today) error('bankDate', 'The bank date cannot be in the future.');
+    else if (bankDate < f.company.booksFrom) error('bankDate', 'The bank date is before the company\'s books begin.');
+    else if (!allowedOn(f.edition, bankDate)) error('bankDate', 'Education mode only keeps a bank date on the 1st, 2nd or 31st. If your Tally is licensed, change this in Settings.');
+  }
+
   if (issues.some((i) => i.level === 'error')) return { message: null, issues };
   return {
     issues,
     message: {
       type: input.type, date: input.date, party: party!.name, account: account!.name, paise: amount!, narration: input.narration,
-      neftReference: input.neftReference || null, bills,
+      neftReference: input.neftReference || null, bills, bankDate: bankDate || null,
     },
   };
 }
@@ -147,9 +158,8 @@ export function differences(m: EntryMessage, v: Voucher): string[] {
   const showBills = (bills: { name: string; type: string; paise: number }[]) =>
     bills.map((b) => `${b.name} ${b.type} ${(b.paise / 100).toFixed(2)}`).sort().join(', ');
   if (m.bills.length) same('Bills', showBills(m.bills.map((b) => ({ ...b, paise: sign * b.paise }))), showBills(v.lines.flatMap((l) => l.bills)));
-  if (m.neftReference) {
-    const bank = v.lines.flatMap((l) => l.bank);
-    same('Bank details', `NEFT ${m.neftReference}`, bank.map((b) => `${b.mode} ${b.reference}`).join(', '));
-  }
+  const bank = v.lines.flatMap((l) => l.bank);
+  if (m.neftReference) same('Bank details', `NEFT ${m.neftReference}`, bank.map((b) => `${b.mode} ${b.reference}`).join(', '));
+  same('Bank date', m.bankDate ?? '', bank.map((b) => b.bankDate).filter(Boolean).join(', ')); // R31: a refused one is gone, though Tally said "altered"
   return out;
 }

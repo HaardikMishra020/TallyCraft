@@ -30,6 +30,24 @@ const shift = (date: string, days: number) => {
   return d.toISOString().slice(0, 10).replaceAll('-', '');
 };
 
+/** A statement sent from the browser: its rows and columns, checked, and read into lines. Kept in memory only. */
+export function statementOf(body: any) {
+  const rows = body?.rows;
+  if (!Array.isArray(rows) || rows.length > 20_000 || !rows.every((r: unknown) => Array.isArray(r) && r.length <= 60 && r.every((c) => typeof c === 'string' && c.length <= 1000))) {
+    throw new Refused('The statement could not be read. Choose the file again.');
+  }
+  const columns = {} as Columns;
+  for (const k of ['date', 'narration', 'reference', 'withdrawal', 'deposit', 'amount', 'drcr', 'balance'] as const) {
+    const v = body?.columns?.[k];
+    columns[k] = Number.isInteger(v) && v >= -1 && v < 60 ? v : -1;
+  }
+  const first = Number.isInteger(body?.first) && body.first > 0 ? body.first : 1;
+  const p = body?.period;
+  const period = p && /^\d{8}$/.test(String(p.from)) && /^\d{8}$/.test(String(p.to)) && p.from <= p.to ? { from: String(p.from), to: String(p.to) } : null;
+  const places = Array.isArray(body?.places) && body.places.length === rows.length && body.places.every((x: unknown) => typeof x === 'string' && x.length <= 40) ? body.places as string[] : null;
+  return { rows: rows as string[][], columns, read: readLines(rows, columns, first, period, places) };
+}
+
 export function bankRoutes(d: Deps) {
   async function bankLedger(companyGuid: string, bankGuid: unknown) {
     const ledgers = await d.client.ledgers(companyGuid);
@@ -40,23 +58,10 @@ export function bankRoutes(d: Deps) {
 
   async function read(body: any) {
     const guid = String(body?.companyGuid ?? '');
-    const rows = body?.rows;
-    if (!Array.isArray(rows) || rows.length > 20_000 || !rows.every((r: unknown) => Array.isArray(r) && r.length <= 60 && r.every((c) => typeof c === 'string' && c.length <= 1000))) {
-      throw new Refused('The statement could not be read. Choose the file again.');
-    }
-    const columns = {} as Columns;
-    for (const k of ['date', 'narration', 'reference', 'withdrawal', 'deposit', 'amount', 'drcr', 'balance'] as const) {
-      const v = body?.columns?.[k];
-      columns[k] = Number.isInteger(v) && v >= -1 && v < 60 ? v : -1;
-    }
-    const first = Number.isInteger(body?.first) && body.first > 0 ? body.first : 1;
+    const { columns, read } = statementOf(body);
     const { ledgers, bank } = await bankLedger(guid, body?.bankGuid);
     const company = await d.client.company(guid);
     const setup = await d.client.setup(guid);
-    const p = body?.period;
-    const period = p && /^\d{8}$/.test(String(p.from)) && /^\d{8}$/.test(String(p.to)) && p.from <= p.to ? { from: String(p.from), to: String(p.to) } : null;
-    const places = Array.isArray(body?.places) && body.places.length === rows.length && body.places.every((x: unknown) => typeof x === 'string' && x.length <= 40) ? body.places as string[] : null;
-    const read = readLines(rows, columns, first, period, places);
     // A statement that read cleanly confirms its layout: the person's own from then on. A second read of the same file sends no heading.
     const header = Array.isArray(body?.header) && body.header.length <= 60 && body.header.every((h: unknown) => typeof h === 'string' && h.length <= 200) ? body.header as string[] : null;
     const fingerprint = header ? fingerprintOf(header) : '';

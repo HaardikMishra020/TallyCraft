@@ -110,6 +110,8 @@ export type EntryMessage = {
   type: EntryType; date: string; party: string; account: string; paise: number; narration: string;
   neftReference: string | null;
   bills: { name: string; type: 'Agst Ref' | 'New Ref'; paise: number }[];
+  /** The Bank Date the bank line was reconciled on (R31), kept through a change. Absent or null: none. */
+  bankDate?: string | null;
 };
 
 export const rupees = (p: number) =>
@@ -160,11 +162,15 @@ export function writeEntry(company: string, r: EntryMessage, to: Into) {
         },
         {
           ...line(r.account, -sign * r.paise, false),
-          ...(r.neftReference ? {
+          // Bank details are replaced as a whole (R21). A Bank Date alone makes details of the type "Others" (R31).
+          ...(r.neftReference || r.bankDate ? {
             bankallocations: [{
-              date: r.date, instrumentdate: r.date, transactiontype: 'Inter Bank Transfer', transfermode: 'NEFT',
-              paymentfavouring: r.party, bankpartyname: r.party, instrumentnumber: r.neftReference,
-              paymentmode: 'Transacted', amount: rupees(-sign * r.paise),
+              ...(r.neftReference ? {
+                date: r.date, instrumentdate: r.date, transactiontype: 'Inter Bank Transfer', transfermode: 'NEFT',
+                paymentfavouring: r.party, bankpartyname: r.party, instrumentnumber: r.neftReference, paymentmode: 'Transacted',
+              } : {}),
+              amount: rupees(-sign * r.paise),
+              ...(r.bankDate ? { bankersdate: r.bankDate } : {}),
             }],
           } : {}),
         },
