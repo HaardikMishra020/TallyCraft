@@ -4,11 +4,11 @@
 import { tooBroad } from './payee.ts';
 import type { Reader } from '../assistant/reader.ts';
 import type { Edition } from '../entries.ts';
-import type { Mine, NewDecision } from '../knowledge/db.ts';
+import type { Closeness, Mine, NewDecision } from '../knowledge/db.ts';
 import { effective, learned, trustOf } from '../knowledge/learn.ts';
 import { kindOf, layoutKey, payeeKey, type SharedLayout, type SharedPayee } from '../knowledge/shared.ts';
 import { localToday, Refused, type DraftView } from '../posting.ts';
-import type { TallyClient } from '../tally/client.ts';
+import type { Ledger, TallyClient } from '../tally/client.ts';
 import { columnsJob, job, MAX_ASK, placeAnswer } from './ask.ts';
 import { BANKS, BUILT_IN, checkColumns, fingerprintOf, type LayoutSource } from './layouts.ts';
 import { readLines, type Columns } from './lines.ts';
@@ -23,6 +23,9 @@ type Deps = {
   /** Knowledge shared by everyone on the site (knowledge/shared.ts), and the owner's say over it. Empty on the laptop. */
   shared: () => { payees: SharedPayee[]; layouts: SharedLayout[] };
   sharing: { owner: boolean; removed: () => { what: 'layout' | 'payee'; key: string; removed: number }[]; remove: (what: 'layout' | 'payee', key: string) => void; restore: (what: 'layout' | 'payee', key: string) => void };
+  /** Finding ledgers by meaning (assistant/meaning.ts): makes the vectors again when needed, and scores texts. Null when it is off. */
+  refreshMeaning?: (companyGuid: string, ledgers: Ledger[]) => void;
+  meantFor?: (companyGuid: string, texts: string[]) => Promise<Map<string, Closeness[]> | null>;
 };
 
 const shift = (date: string, days: number) => {
@@ -97,8 +100,12 @@ export function bankRoutes(d: Deps) {
     const { ledgers, bank } = await bankLedger(guid, body?.bankGuid); // first, so nothing is sent to the AI when Tally cannot be read
     const { reader, key } = await d.ai(body?.provider);
     const narrations = lines.map((l: any) => String(l.narration));
+    d.refreshMeaning?.(guid, ledgers);
     const raw = await askInGroups(reader, key, narrations);
-    return placeAnswer(raw, narrations, lines.map((l: any) => l.direction), ledgers, bank.guid);
+    // The names the AI read are looked up by meaning on this server when no ledger is called that: "food delivery" finds Staff Welfare.
+    const names = (Array.isArray((raw as any)?.lines) ? (raw as any).lines : []).flatMap((x: any) => (typeof x?.name === 'string' && x.name.trim() ? [x.name.trim()] : []));
+    const meant = await d.meantFor?.(guid, names);
+    return placeAnswer(raw, narrations, lines.map((l: any) => l.direction), ledgers, bank.guid, meant ? (n) => meant.get(n) : undefined);
   }
 
   /**

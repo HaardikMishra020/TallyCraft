@@ -1,6 +1,8 @@
 // Asks the AI about narrations the app could not place, and about the columns of a statement layout it does not know (from the headings only). Only the narrations are sent, with long numbers hidden: no amounts, dates,
 // balances or ledger names. The answer is not trusted: a name is kept only if it is in that narration, and the ledger is matched here.
 import { matchLedgers } from '../assistant/drafts.ts';
+import { meantOf } from '../assistant/meaning.ts';
+import type { Closeness } from '../knowledge/db.ts';
 import type { Job } from '../assistant/reader.ts';
 import type { Ledger } from '../tally/client.ts';
 import { kindOf } from '../knowledge/shared.ts';
@@ -42,7 +44,7 @@ export function job(narrations: string[]): Job {
 export type Answer = { type: BankType | null; counterGuid: string; note: string };
 
 /** What the answer means here, checked line by line. */
-export function placeAnswer(raw: unknown, narrations: string[], direction: ('in' | 'out')[], ledgers: Ledger[], bankGuid: string): Answer[] {
+export function placeAnswer(raw: unknown, narrations: string[], direction: ('in' | 'out')[], ledgers: Ledger[], bankGuid: string, meant?: (name: string) => Closeness[] | undefined): Answer[] {
   const got = new Map<number, { kind: Kind; name: string | null }>();
   for (const x of Array.isArray((raw as any)?.lines) ? (raw as any).lines : []) {
     if (Number.isInteger(x?.n) && (KINDS as readonly string[]).includes(x?.kind)) got.set(x.n, { kind: x.kind, name: typeof x.name === 'string' ? x.name : null });
@@ -52,7 +54,7 @@ export function placeAnswer(raw: unknown, narrations: string[], direction: ('in'
     if (!a || a.kind === 'unknown') return { type: null, counterGuid: '', note: 'The AI could not tell either. Choose the ledger.' };
     // The name must be in the narration as written; otherwise it was made up.
     const name = a.name && narration.toLowerCase().replace(/\s+/g, ' ').includes(a.name.toLowerCase().replace(/\s+/g, ' ').trim()) ? a.name.trim() : null;
-    return placeKind(a.kind, name, direction[i], ledgers, bankGuid, `The AI read this as ${a.kind.replace('-', ' ')}${name ? ` "${name}"` : ''}.`);
+    return placeKind(a.kind, name, direction[i], ledgers, bankGuid, `The AI read this as ${a.kind.replace('-', ' ')}${name ? ` "${name}"` : ''}.`, meant);
   });
 }
 
@@ -60,7 +62,7 @@ export function placeAnswer(raw: unknown, narrations: string[], direction: ('in'
  * A kind of ledger and maybe a name (from the AI, or payee words shared on the site) placed on a ledger of this company, matched here.
  * `say` starts the note. Never ticked: the person checks it.
  */
-export function placeKind(kind: Exclude<Kind, 'unknown'>, name: string | null, direction: 'in' | 'out', ledgers: Ledger[], bankGuid: string, say: string): Answer {
+export function placeKind(kind: Exclude<Kind, 'unknown'>, name: string | null, direction: 'in' | 'out', ledgers: Ledger[], bankGuid: string, say: string, meant?: (name: string) => Closeness[] | undefined): Answer {
     const parties = ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary');
     const a = { kind };
     if (a.kind === 'cash') {
@@ -79,6 +81,10 @@ export function placeKind(kind: Exclude<Kind, 'unknown'>, name: string | null, d
     if (!found.length && name) found = inNarration(name, parties);
     if (!found.length && byKind[a.kind]) found = parties.filter((l) => byKind[a.kind]!.test(l.name.toLowerCase()));
     if (!found.length && a.kind !== 'party') { const ofKind = parties.filter((l) => kindOf(l) === a.kind); if (ofKind.length === 1) found = ofKind; }
+    // Last, by meaning on this server, when no ledger is called that: only a suggestion, never ticked.
+    const m = !found.length && name ? meantOf(meant?.(name), parties) : null;
+    if (m?.pick) return { type, counterGuid: m.pick.guid, note: `${say} Closest by meaning: ${m.pick.name}. Check it.` };
+    if (m) return { type, counterGuid: '', note: `${say} Close by meaning: ${m.choices.map((l) => l.name).join(' or ')}. Choose one.` };
     if (found.length === 1) return { type, counterGuid: found[0].guid, note: `${say} Matched to ${found[0].name}. Check it.` };
     if (found.length > 1) return { type, counterGuid: '', note: `${say} Could be ${found.slice(0, 3).map((l) => l.name).join(' or ')}. Choose one.` };
     return { type, counterGuid: '', note: `${say} No ledger fits${name ? ` "${name}"` : ''}. Choose one, or make it.` };

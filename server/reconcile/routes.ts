@@ -1,15 +1,16 @@
 // /api/reconcile/*: one bank ledger against one statement file, through the workflow in graph.ts. Reads Tally only: a voucher the person
 // approves is posted by the browser through /api/entries like any other, and reported here afterwards for the audit trail.
+import { queryOf } from '../assistant/meaning.ts';
 import { createHash } from 'node:crypto';
 import { statementOf } from '../bank/routes.ts';
 import { suggest } from '../bank/suggest.ts';
 import type { Edition } from '../entries.ts';
 import { AiProblem, type Reader } from '../assistant/reader.ts';
-import type { Mine } from '../knowledge/db.ts';
+import type { Closeness, Mine } from '../knowledge/db.ts';
 import { learned, trustOf } from '../knowledge/learn.ts';
 import type { SharedPayee } from '../knowledge/shared.ts';
 import { localToday, Refused } from '../posting.ts';
-import type { TallyClient } from '../tally/client.ts';
+import type { Ledger, TallyClient } from '../tally/client.ts';
 import { reconcileGraph, type Applied, type Decided, type Item, type Proposal } from './graph.ts';
 import { bookOf, NEAR, WIDE } from './match.ts';
 import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts';
@@ -20,6 +21,9 @@ type Deps = {
   client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] };
   /** The AI provider the person chose, with its key, or a refusal; as for the bank import's Ask. */
   ai: (provider: unknown) => Promise<{ reader: Reader; key: string; id: string; name: string }>;
+  /** Finding ledgers by meaning (assistant/meaning.ts): makes the vectors again when needed, and scores texts. Null when it is off. */
+  refreshMeaning?: (companyGuid: string, ledgers: Ledger[]) => void;
+  meantFor?: (companyGuid: string, texts: string[]) => Promise<Map<string, Closeness[]> | null>;
 };
 
 const shift = (date: string, n: number) => {
@@ -83,6 +87,11 @@ export function reconcileRoutes(d: Deps) {
     const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
     const suggested = suggest(lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
     const [receivable, payable] = [await d.client.openBills(guid, 'Receipt', period.to, today), await d.client.openBills(guid, 'Payment', period.to, today)];
+    // Lines nothing placed are looked up by meaning on this server (assistant/meaning.ts): only by the app, never sent to an AI or kept.
+    d.refreshMeaning?.(guid, ledgers);
+    const unplaced = suggested.filter((s) => !s.counterGuid && s.state !== 'date').map((s) => ({ row: s.row, text: queryOf(s.key, s.narration) })).filter((x) => x.text);
+    const scores = await d.meantFor?.(guid, unplaced.map((x) => x.text));
+    const meant = scores ? new Map(unplaced.flatMap((x) => (scores.get(x.text) ? [[x.row, scores.get(x.text)!] as const] : []))) : undefined;
 
     // Tally's bank balance on the statement's last day: today's, less what moved after it. Never a period with a ledger list (R23).
     const after = period.to < today ? bookOf(await d.client.vouchers(guid, shift(period.to, 1), today), bank.name) : [];
@@ -93,7 +102,7 @@ export function reconcileRoutes(d: Deps) {
     d.knowledge.book(guid, company.name);
     const items = await graph.start(String(run.id), {
       lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
-      suggested, receivable, payable, periodTo: period.to, lowered: lowered(record),
+      suggested, receivable, payable, periodTo: period.to, lowered: lowered(record), meant,
     });
     // An entry from before this statement shows only when it was carried as pending, or it matched a line here.
     const shown = items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < period.from));
@@ -170,7 +179,7 @@ export function reconcileRoutes(d: Deps) {
       const line = loaded.lines.find((l) => l.row === it.row)!;
       const context = { line, loaded, learned: learnedNow, claimed };
       try {
-        const r = await askAgent(reader.agent(key, jobFor(line)), context);
+        const r = await askAgent(reader.agent(key, jobFor(line, !!loaded.meant?.get(line.row)?.length)), context);
         const [checked] = check([itemFrom(it, context, r, id, reader.model ?? name)], loaded);
         if (checked.proposal && checked.proposal.action !== 'post') claimed.add(checked.proposal.guid);
         done.push(checked);

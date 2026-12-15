@@ -4,7 +4,9 @@
 // it is shown. The graph's state lives in memory only (MemorySaver): the statement is never written anywhere. What is kept is the audit
 // trail and the decisions, by row number and Tally GUID (knowledge/db.ts), so the same file chosen again picks up where the person left off.
 import { Annotation, Command, END, interrupt, MemorySaver, Send, START, StateGraph } from '@langchain/langgraph';
+import { meantOf } from '../assistant/meaning.ts';
 import type { Line } from '../bank/lines.ts';
+import type { Closeness } from '../knowledge/db.ts';
 import type { BankType, Suggested } from '../bank/suggest.ts';
 import type { Bill, Ledger } from '../tally/client.ts';
 import { billCombinations, duplicates, exactMatch, partOf, pending, typos, type Book } from './match.ts';
@@ -36,6 +38,8 @@ export type Loaded = {
   receivable: Bill[]; payable: Bill[]; periodTo: string;
   /** Ways of finding that the person's own record says are not sure enough to call likely (trail.ts `lowered`): kept, out of how many. */
   lowered?: Map<string, { high: number; kept: number }>;
+  /** For lines nothing placed: how close each ledger is in meaning to the line's payee words (assistant/meaning.ts). Absent when that is off. */
+  meant?: Map<number, Closeness[]>;
 };
 
 const State = Annotation.Root({
@@ -79,13 +83,25 @@ export function resolveLine(row: number, w: S['work']): Item {
     return { ...it, group: 'suggested', category: 'typo', proposal: { action: 'correct', guid: slip.guid, paise: line.paise }, confidence: 'medium', method: 'typo',
       reason: `${slip.why}. Correct ${b.type} ${b.number} in Tally.`, evidence: `${b.type} ${b.number}: ${rupees(b.paise)} in Tally, ${slip.kind === 'swapped' ? 'two digits swapped' : 'one digit different'}` };
   }
-  const s = w.suggested.find((x) => x.row === row);
-  if (!s || s.state === 'date') return { ...it, category: 'date', reason: s?.note || 'Tally will not take this date.', evidence: 'Date not allowed' };
+  const found = w.suggested.find((x) => x.row === row);
+  if (!found || found.state === 'date') return { ...it, category: 'date', reason: found?.note || 'Tally will not take this date.', evidence: 'Date not allowed' };
+  let s = found;
+  let how: string = s.how;
+  if (!s.counterGuid) {
+    // Last, by meaning: never more than low, so never ticked, and the person checks it.
+    const type = line.direction === 'in' ? 'Receipt' : 'Payment';
+    const m = meantOf(w.meant?.get(row), w.ledgers.filter((l) => l.kind === 'other' && l.group !== 'Primary'));
+    if (m?.pick) { s = { ...s, type, counterGuid: m.pick.guid, note: `Closest by meaning to what the narration says: ${m.pick.name}. Check it.` }; how = 'meaning'; }
+    else if (m) {
+      return { ...it, method: 'meaning', reason: `Nothing in Tally or in what you taught the app says who this is. Close by meaning: ${m.choices.map((l) => l.name).join(', ')}. Choose one.`,
+        evidence: `close by meaning: ${m.choices.map((l) => l.name).join(', ')}`, alternatives: m.choices.map((l) => ({ proposal: { action: 'post', type, counterGuid: l.guid, bills: [] }, reason: 'Close by meaning' })) };
+    }
+  }
   if (!s.counterGuid) return { ...it, reason: s.note || 'Nothing in Tally or in what you taught the app says who this is. Choose the ledger.', evidence: s.note ? s.how : 'nothing found' };
   const ledger = w.ledgers.find((l) => l.guid === s.counterGuid)!;
-  let conf = confidenceOf(s);
+  let conf: Confidence = how === 'meaning' ? 'low' : confidenceOf(s);
   const post = (bills: { name: string; paise: number }[] = []): Proposal => ({ action: 'post', type: s.type, counterGuid: s.counterGuid, bills });
-  const base = { ...it, group: 'suggested' as const, method: s.how, confidence: conf };
+  const base = { ...it, group: 'suggested' as const, method: how, confidence: conf };
   const said = s.note || `${ledger.name}, from its name in the narration.`;
   /** The ledger's name once: the note often starts with it already. */
   const who = said.includes(ledger.name) ? said.replace(/\.$/, '') : `${ledger.name}: ${said.replace(/\.$/, '')}`;
@@ -96,18 +112,18 @@ export function resolveLine(row: number, w: S['work']): Item {
       conf = lower(conf, combos.length === 1 && combos[0].less === 0 ? 'high' : 'medium');
       const [best, ...rest] = combos;
       const settle = (c: typeof best) => c.bills.map((b, i) => ({ name: b.name, paise: i === c.bills.length - 1 ? b.paise - Math.max(0, c.less) : b.paise }));
-      return { ...base, category: best.bills.length > 1 ? 'lump' : 'unrecorded', confidence: conf, method: `${s.how}+bills`, proposal: post(settle(best)),
+      return { ...base, category: best.bills.length > 1 ? 'lump' : 'unrecorded', confidence: conf, method: `${how}+bills`, proposal: post(settle(best)),
         reason: `${who}. ${best.why}.${rest.length ? ` ${rest.length} other way${rest.length === 1 ? '' : 's'} to settle it below.` : ''}`,
-        evidence: `${ledger.name} (${s.how}); ${best.why}`, alternatives: [...rest.map((c) => ({ proposal: post(settle(c)), reason: c.why })), { proposal: post(), reason: '' }] };
+        evidence: `${ledger.name} (${how}); ${best.why}`, alternatives: [...rest.map((c) => ({ proposal: post(settle(c)), reason: c.why })), { proposal: post(), reason: '' }] };
     }
     const parts = partOf(line.paise, bills);
     if (parts.length) {
-      return { ...base, category: 'part', confidence: lower(conf, 'medium'), method: `${s.how}+bills`, proposal: post([{ name: parts[0].name, paise: line.paise }]),
-        reason: `${who}. ${parts[0].why}.`, evidence: `${ledger.name} (${s.how}); ${parts[0].why}`,
+      return { ...base, category: 'part', confidence: lower(conf, 'medium'), method: `${how}+bills`, proposal: post([{ name: parts[0].name, paise: line.paise }]),
+        reason: `${who}. ${parts[0].why}.`, evidence: `${ledger.name} (${how}); ${parts[0].why}`,
         alternatives: [...parts.slice(1).map((p) => ({ proposal: post([{ name: p.name, paise: line.paise }]), reason: p.why })), { proposal: post(), reason: '' }] };
     }
   }
-  return { ...base, category: 'unrecorded', proposal: post(), reason: `Not in Tally. ${who}.`, evidence: `${ledger.name} (${s.how})` };
+  return { ...base, category: 'unrecorded', proposal: post(), reason: `Not in Tally. ${who}.`, evidence: `${ledger.name} (${how})` };
 }
 
 /** One entry in Tally the statement does not show: a duplicate of one it does, or pending. */

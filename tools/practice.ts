@@ -85,8 +85,23 @@ const reader = {
 const root = path.resolve(import.meta.dirname, '..');
 process.on('uncaughtException', (e) => { console.error(e.message); process.exit(1); });
 const config = { ...loadConfig(root, { tallyPort, appPort: 4824 }), tallyPort, tally: 'direct' as const };
+// A pretend embedding model for finding ledgers by meaning: each word below belongs to one meaning, so "kiraya" is close to Office Rent
+// and "bijli" to Electricity Expenses. The real one runs in the server's Ollama (assistant/embed.ts).
+const MEANINGS = [['rent', 'kiraya', 'lease'], ['electricity', 'bijli', 'power', 'bescom'], ['salary', 'tankhwah', 'wages', 'payroll'], ['bank', 'charges', 'sms', 'fee']];
+const embedder = {
+  model: 'pretend-embed',
+  // A text with none of these words gets a place of its own (by a hash of its words), so that unrelated texts are not close to each other.
+  embed: async (texts: string[]) => texts.map((t) => {
+    const v = new Array(MEANINGS.length + 64).fill(0);
+    const ws = t.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+    for (const w of ws) MEANINGS.forEach((m, i) => { if (m.includes(w)) v[i] += 1; });
+    v[MEANINGS.length + [...ws.join(' ')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 64, 7)] += 0.2;
+    return Float32Array.from(v);
+  }),
+};
+
 const practice = createApp(config, {
-  webDir, signInFile: path.join(config.dataDir!, 'sign-in'), secrets: secretsFrom(), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader },
+  webDir, signInFile: path.join(config.dataDir!, 'sign-in'), secrets: secretsFrom(), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader }, embedder,
 });
 const appPort = await practice.listen();
 if (practice.setupCode) console.log(`First-time setup: open the site and enter this code to choose the password: ${practice.setupCode}`);

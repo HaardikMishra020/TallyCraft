@@ -1,9 +1,9 @@
 # Plan: bank reconciliation (LangGraph) and ledgers by meaning (vector search)
 
-Status: **Part A phases 1, 2 and 3 built on the pretend Tally; Part B (phase 4) built for the Write page, off until measured on the server.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
+Status: **Part A phases 1, 2 and 3 built on the pretend Tally; Part B built for the Write page (phase 4), reconciling and the bank import (phase 5), off until measured on the server.** The three Tally checks are done (R31): the Bank Date is read, and set on receipts and
 payments. The agent (phase 3) is tested with a pretend AI only, not yet with a real Claude or Groq key. Not yet: Bank Dates on contras and other
 types, applying corrections and deletions, learning from what reconciling posted, a whole month on the real Tally, the measurement of Part B with a
-real model, and Part B in reconciling and the bank import (phase 5).
+real model.
 See "As built" at the end for where it differs from this plan.
 
 Plan: Two parts that share one rule: **code does the exact work, AI only proposes, the person approves every write.**
@@ -335,3 +335,18 @@ Phase 1 alone should save most of the time: lump sums, typos, duplicates, recurr
   three closest for each phrase, and passes only with at least 5 more right than text alone and at most 1 wrong. Nothing is kept.
 - **Not yet:** the measurement with a real model, a page showing that vectors are being made, and phase 5 (reconciling's `ledgers_by_meaning` tool,
   the bank import's Ask).
+
+## As built (Part B in reconciling and the bank import, phase 5)
+
+Off with phase 4's switch: nothing here runs unless `TALLY_CRAFT_MEANING_MODEL` is set and the measurement passed.
+- **Reconciling** (`resolveLine` in `server/reconcile/graph.ts`): a line that the person's rules, past choices, names and keywords did not place is
+  looked up by its payee words, or its narration without numbers when there are none (`queryOf`). The text is embedded by the local model when the
+  run starts, kept only in the run's memory (`Loaded.meant`, scores by row), never written or sent to an AI. A clear lead gives a new receipt or
+  payment to that ledger, method `meaning`, **always low confidence** ("Unsure", not ticked; open bills are still looked at as for any ledger);
+  close ones become choices ("Close by meaning: …"). The evidence names only the ledger.
+- **The agent** gets `ledgers_by_meaning` only for a line that has scores. It takes no input: it shows the ledgers the app looked up for that line,
+  with how close each is, so the AI cannot choose what is looked up. This replaces the planned `ledgersByMeaning(text)`.
+- **The bank import's Ask** (`placeKind` in `server/bank/ask.ts`): when no ledger fits the name the AI read (by name, in the narration, by its kind),
+  the name is looked up by meaning: "The AI read this as expense "TEA STALL". Closest by meaning: Staff Welfare. Check it." Never ticked.
+  "The only ledger of that kind" still comes first.
+- **The practice app** has a pretend embedder (`tools/practice.ts`), so "kiraya" is suggested as Office Rent on the second reconcile of a file.

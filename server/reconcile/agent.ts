@@ -3,13 +3,16 @@
 //
 // What leaves the server, agreed with the user: the line's date, amount and direction, its narration with long numbers hidden, and what the
 // tools below return when the AI asks: ledger names, open bills with amounts, nearby Tally entries, and the person's past choices for
-// similar payee words. The tools only read what the run already holds; they never reach Tally, and never change anything.
+// similar payee words; and, when finding ledgers by meaning is on, the ledgers closest in meaning to the line (worked out on this server
+// before asking, so the AI cannot choose what is looked up). The tools only read what the run already holds; they never reach Tally, and
+// never change anything.
 //
 // Nothing the AI says is trusted. It may name only ledgers, bills and entries a tool showed it; the app maps those names itself, works out
 // the amounts itself, and the checker (graph.ts) verifies the result like any other proposal. Its confidence is always low. The reason shown
 // is built from the facts the app checked, never from the AI's words, and nothing the AI typed is kept: it could hold narration text.
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import { matchLedgers } from '../assistant/drafts.ts';
+import { FLOOR } from '../assistant/meaning.ts';
 import type { AgentCall, AgentChat, AgentJob, AgentTool } from '../assistant/reader.ts';
 import { masked } from '../bank/ask.ts';
 import type { Line } from '../bank/lines.ts';
@@ -30,6 +33,7 @@ export const TOOLS: AgentTool[] = [
   { name: 'past_choices', description: 'Ledgers the accountant chose before for bank lines with similar payee words, and how many times.', schema: obj({ words: text }) },
   { name: 'open_bills', description: 'Bills of one party ledger still open, owed in the direction of this line: bill number and amount due.', schema: obj({ ledger: text }) },
   { name: 'bill_combinations', description: 'Ways the open bills of one party add up to this line\'s amount exactly, or less TDS of 1, 2 or 10 percent, or with a round-off of up to 1 rupee; and bills this amount could be part of. All arithmetic is done here.', schema: obj({ ledger: text }) },
+  { name: 'ledgers_by_meaning', description: 'Ledgers of the company closest in meaning to this line\'s payee words or narration, worked out by the app, with how close each is (1 is the same meaning). Useful when no ledger has the name in the narration, such as "food delivery" for Staff Welfare. Closeness is a hint, not proof.', schema: obj({}) },
   { name: 'entries_near', description: 'Entries already in Tally for this bank account, the same direction, within 5 percent of the amount and 10 days of the date, not yet matched to another line. Each has an id to use in the answer.', schema: obj({}) },
   {
     name: 'answer', description: 'Your answer. Always finish by calling this, once.',
@@ -60,10 +64,10 @@ export type Context = {
   claimed: Set<string>;
 };
 
-/** The question for one line: only its date, direction, amount and narration with long numbers hidden. */
-export function jobFor(line: Line): AgentJob {
+/** The question for one line: only its date, direction, amount and narration with long numbers hidden. `meaning`: offer ledgers_by_meaning. */
+export function jobFor(line: Line, meaning = false): AgentJob {
   return {
-    system: SYSTEM, tools: TOOLS, maxTokens: 4096,
+    system: SYSTEM, tools: meaning ? TOOLS : TOOLS.filter((t) => t.name !== 'ledgers_by_meaning'), maxTokens: 4096,
     content: `Statement line: ${shown(line.date)}, money ${line.direction === 'in' ? 'into' : 'out of'} the bank, ₹${rupees(line.paise)}.\n<narration>\n${masked(line.narration).slice(0, 300)}\n</narration>`,
   };
 }
@@ -117,6 +121,12 @@ export function runTool(c: Context, call: AgentCall): string {
         add_up: billCombinations(c.line.paise, bills).slice(0, 5).map((x) => ({ bills: x.bills.map((b) => ({ bill: b.name, amount: rupees(b.paise) })), tds_percent: x.tds, less: rupees(x.less) })),
         part_of: partOf(c.line.paise, bills).map((p) => ({ bill: p.name, due: rupees(p.due) })),
       });
+    }
+    case 'ledgers_by_meaning': {
+      const near = c.loaded.meant?.get(c.line.row);
+      if (!near) return out({ error: 'No such tool.' });
+      const by = new Map(counterOf(c).filter((l) => l.kind === 'other').map((l) => [l.guid, l]));
+      return out({ ledgers: near.filter((s) => by.has(s.ref) && s.score >= FLOOR - 0.1).slice(0, 5).map((s) => ({ name: by.get(s.ref)!.name, kind: kindWord(by.get(s.ref)!), closeness: Number(s.score.toFixed(2)) })) });
     }
     case 'entries_near':
       return out({ entries: [...nearOf(c)].map(([id, b]) => ({ id, type: b.type, number: b.number, date: shown(b.date), amount: rupees(b.paise), ledgers: b.others.slice(0, 3) })) });

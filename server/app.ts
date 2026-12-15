@@ -18,7 +18,7 @@ import { ApprovalLog } from './log.ts';
 import { statementOf } from './statement.ts';
 import { isDate, latestAllowed, type Edition } from './entries.ts';
 import { localToday, Posting, Refused, type Settings } from './posting.ts';
-import { CompanyUnavailable, TallyClient, type Company } from './tally/client.ts';
+import { CompanyUnavailable, TallyClient, type Company, type Ledger } from './tally/client.ts';
 import { BadReply } from './tally/reply.ts';
 import { makeKey } from '../connector/pairing-key.ts';
 import { Relay } from './tally/relay.ts';
@@ -26,7 +26,7 @@ import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
 import { reconcileRoutes } from './reconcile/routes.ts';
-import { Knowledge, OWNER } from './knowledge/db.ts';
+import { Knowledge, OWNER, type Closeness } from './knowledge/db.ts';
 import { sharedLayouts, sharedPayees } from './knowledge/shared.ts';
 
 /** The reports the interface can ask for, by the short names in its addresses. */
@@ -119,6 +119,21 @@ export function createApp(config: Config, o: Options) {
     if (!chosen || key === null || key === undefined || (needsKey(chosen) && !key)) throw new Refused('Choose an AI provider and add your key in Settings first.');
     return key;
   };
+  /** Makes the company's vectors again in the background when its ledgers changed or they are old (meaning.ts). */
+  const refreshMeaning = (guid: string, ledgers: Ledger[]) => {
+    const today = localToday();
+    void meaning?.refresh(String(user), knowledge.as(user), guid, ledgers, async () => ({
+      items: (await client.inventory(guid)).items.map((i) => ({ guid: i.guid, name: i.name, names: i.names, under: i.under })),
+      vouchers: await client.vouchers(guid, `${Number(today.slice(0, 4)) - 1}${today.slice(4, 6)}01`, today),
+    }), (e) => console.error('Ledgers by meaning, not made:', e.message));
+  };
+  /** How close each ledger and item is to each text, with the vectors there are; null when off or the model cannot answer. Text matching still works then. */
+  const meantFor = async (guid: string, texts: string[]): Promise<Map<string, Closeness[]> | null> => {
+    if (!meaning || !texts.length) return null;
+    try { return await meaning.closest(knowledge.as(user), guid, [...new Set(texts)].slice(0, 100)); }
+    catch (e) { console.error('Ledgers by meaning, not used:', (e as Error).message); return null; }
+  };
+
   /** Fills in forms from the user's words. It cannot prepare, approve or post anything. */
   async function assist(body: any) {
     const guid = String(body?.companyGuid ?? '');
@@ -130,16 +145,9 @@ export function createApp(config: Config, o: Options) {
     const key = await keyFor(chosen);
     if (body?.provider !== chosen) throw new Refused('The AI provider was changed. Check the new one, then try again.');
     const today = localToday();
-    const mine = knowledge.as(user);
-    // The company's vectors are made again in the background when its ledgers changed; this request uses the ones there are.
-    void meaning?.refresh(String(user), mine, guid, ledgers, async () => ({
-      items: (await client.inventory(guid)).items.map((i) => ({ guid: i.guid, name: i.name, names: i.names, under: i.under })),
-      vouchers: await client.vouchers(guid, `${Number(today.slice(0, 4)) - 1}${today.slice(4, 6)}01`, today),
-    }), (e) => console.error('Ledgers by meaning, not made:', e.message));
+    refreshMeaning(guid, ledgers);
     const answer = await reader(chosen!).read(key, words, iso(today));
-    let meant: Awaited<ReturnType<Meaning['closest']>> | null = null;
-    try { meant = meaning ? await meaning.closest(mine, guid, namesIn(answer)) : null; }
-    catch (e) { console.error('Ledgers by meaning, not used:', (e as Error).message); } // matching by text still works
+    const meant = await meantFor(guid, namesIn(answer));
     const tasks = await draftTasks(answer, words, {
       edition: settings.edition, today, ledgers, openBills: (type, date) => client.openBills(guid, type, date, today),
       setup: () => client.setup(guid), inventory: () => client.inventory(guid), vouchers: (from, to) => client.vouchers(guid, from, to),
@@ -201,7 +209,7 @@ export function createApp(config: Config, o: Options) {
   }
 
   const bank = bankRoutes({
-    client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id), shared,
+    client, edition: () => settings.edition, knowledge: knowledge.as(user), draft: (id) => posting.get(id), shared, refreshMeaning, meantFor,
     sharing: { owner: !!signIn && user === OWNER, removed: () => knowledge.sharedRemoved(), remove: (w, k) => knowledge.removeShared(w, k), restore: (w, k) => knowledge.restoreShared(w, k) },
     ai: async (chosen) => {
       const key = await keyFor(provider);
@@ -211,7 +219,7 @@ export function createApp(config: Config, o: Options) {
   });
 
   const reconcile = reconcileRoutes({
-    client, edition: () => settings.edition, knowledge: knowledge.as(user), shared,
+    client, edition: () => settings.edition, knowledge: knowledge.as(user), shared, refreshMeaning, meantFor,
     ai: async (chosen) => {
       const key = await keyFor(provider);
       if (chosen !== provider) throw new Refused('The AI provider was changed. Check the new one, then try again.');

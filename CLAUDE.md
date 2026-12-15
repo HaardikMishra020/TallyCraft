@@ -34,7 +34,9 @@ turned out wrong, some of which froze Tally.
   in that same local Ollama (`TALLY_CRAFT_MEANING_MODEL`), never with Claude or Groq: they never leave the server, and only the vectors are stored
   (`meaning_vectors`, with GUIDs, no text). It is used only when no ledger is called what the person wrote, fills a field only as a suggestion
   ("Closest by meaning: … Check it.") above `FLOOR` and clearly ahead (`LEAD`), and is off unless the model is set, Ollama answers and sqlite-vec
-  loads. Change `FLOOR` or `LEAD` only from what `npm run measure-meaning` shows with the real model.
+  loads. Change `FLOOR` or `LEAD` only from what `npm run measure-meaning` shows with the real model. Reconciling and the bank import's Ask use it
+  too: a bank line's payee words or narration (numbers out) are embedded by that same local model to look it up, never stored or sent to an AI,
+  and a ledger found that way is always low confidence, so never ticked. The agent's `ledgers_by_meaning` tool only shows what the app looked up.
 - Users bring their own AI key (the local model needs none). Use only the provider they chose, with its own key, at a fixed address. Never switch to another by itself.
   To add one, write a `Reader` and list it in `providers.ts`. Check the provider's current docs first.
 - Bank import (`server/bank/`) only reads Tally and suggests. Each line the person approves goes through `/api/entries` like a typed entry, one at a time,

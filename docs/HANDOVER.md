@@ -83,7 +83,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 300 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 303 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -150,7 +150,8 @@ what it posted, and a whole month on the real Tally.
 the closest by meaning is filled in as a suggestion (`server/assistant/meaning.ts`, `embed.ts`; vectors in `meaning_vectors`, compared with sqlite-vec).
 Embedded by the local Ollama only, with `TALLY_CRAFT_MEANING_MODEL`. Tested with a pretend embedder and a pretend Ollama (`test/meaning.test.ts`).
 Before switching it on for people: run `npm run measure-meaning bge-m3` in the container with the model downloaded, and set `FLOOR` and `LEAD` in
-meaning.ts from what it shows. sqlite-vec's Linux build has not yet been loaded in the image.
+meaning.ts from what it shows. sqlite-vec's Linux build has not yet been loaded in the image. Phase 5 uses the same for reconciling (a line nothing
+placed is suggested by meaning, always "Unsure"), the agent's `ledgers_by_meaning` tool, and the bank import's Ask; the practice app has a pretend embedder.
 The Bank Date was tried on the real Tally (R31): matched entries get it as a change of a receipt or payment, approved and read back; others are
 left to set in Tally. Entries reconciled in Tally before a statement are left out of it.
 

@@ -37,7 +37,7 @@ const LAST: Record<string, string> = { accepted: 'you accepted the suggestion', 
 const STEP: Record<string, string> = { suggested: 'Suggested', accepted: 'Accepted', changed: 'Chose another', rejected: 'Rejected', pending: 'Left for later', posted: 'Posted to Tally', failed: 'Not done in Tally', cleared: 'Matched', closed: 'Closed' };
 /** How a suggestion was found, in words, for the auditor's files. */
 const methodOf = (m: string) => m.split('+').map((x) => ({ exact: 'Exact match', rule: 'Your rule', learned: 'Your past choices', transfer: 'Transfer between own accounts', name: 'Ledger name in the narration',
-  keyword: 'Keyword', shared: 'What others chose', ai: 'AI', bills: 'open bills', typo: 'Amounts differ by a slip', duplicate: 'Same entry twice', pending: 'Not on the statement' }[x] ?? x)).join(', against ');
+  keyword: 'Keyword', shared: 'What others chose', ai: 'AI', meaning: 'Closest by meaning', bills: 'open bills', typo: 'Amounts differ by a slip', duplicate: 'Same entry twice', pending: 'Not on the statement' }[x] ?? x)).join(', against ');
 const CATEGORY: Record<string, string> = { exact: 'Matched', unrecorded: 'Not in Tally', lump: 'Lump sum against bills', part: 'Part payment', typo: 'Typing slip', duplicate: 'Entered twice', pending: 'Not yet in the bank', tie: 'More than one fit', unknown: 'Not sure', date: 'Date differs' };
 
 /** Words for a proposal, with the names of the entries and ledgers it points at. */

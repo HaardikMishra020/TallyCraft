@@ -60,6 +60,9 @@ export function textsOf(src: Source): Text[] {
   return out;
 }
 
+/** What a bank line is looked up by: its payee words when the app found some, else its narration without numbers. Stays on the server. */
+export const queryOf = (key: string, narration: string) => key.trim() || plain(narration);
+
 /** Changes whenever a ledger is added, removed, renamed or altered. */
 export function stampOf(ledgers: Ledger[]): string {
   return createHash('sha256').update(ledgers.map((l) => `${l.guid}:${l.alterId}`).sort().join('|')).digest('hex').slice(0, 32);

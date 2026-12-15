@@ -7,6 +7,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from '../server/app.ts';
+import { placeAnswer } from '../server/bank/ask.ts';
+import { guessColumns } from '../server/bank/lines.ts';
+import { jobFor, runTool } from '../server/reconcile/agent.ts';
+import { resolveLine } from '../server/reconcile/graph.ts';
 import { draftTasks, type Books } from '../server/assistant/drafts.ts';
 import { BATCH, embedderFrom, EmbedProblem, ollamaEmbedder, type Embedder } from '../server/assistant/embed.ts';
 import { FLOOR, Meaning, meantOf, namesIn, PER_LEDGER, plain, stampOf, textsOf, type Source } from '../server/assistant/meaning.ts';
@@ -247,6 +251,87 @@ test('through the web service: the vectors are made in the background from Tally
     assert.ok(embedded[0].some((t) => t.startsWith('Staff Welfare')), 'the ledger names were embedded on the server');
     assert.deepEqual(embedded.at(-1), ['tea and snacks'], 'then only the name the AI read');
     assert.ok(sent.every((args) => !JSON.stringify(args).includes('Staff Welfare')), 'nothing about the ledgers went to the AI');
+    assert.equal(tally.writes.length, 0);
+  } finally { await app.close(); tally.stop(); }
+});
+
+// Phase 5: the same, for bank lines. Looked up on this server only, never more than low, so never ticked.
+const bankLine = (row: number, narration: string, direction: 'in' | 'out' = 'out') => ({ row, date: '20261202', narration, reference: '', paise: 45000, direction, balance: null });
+
+test('the bank import\'s Ask: a name the AI read that no ledger is called is looked up by meaning, only as a suggestion', () => {
+  const raw = { lines: [{ n: 1, kind: 'expense', name: 'CHAI POINT' }, { n: 2, kind: 'expense', name: 'MYSTERY' }] };
+  const narrations = ['UPI/CHAI POINT/OK', 'UPI/MYSTERY/OK'];
+  const scores = new Map([['CHAI POINT', [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.9 }, { ref: 'g-Office Rent', kind: 'ledger' as const, score: 0.3 }]],
+    ['MYSTERY', [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.7 }, { ref: 'g-Office Rent', kind: 'ledger' as const, score: 0.69 }]]]);
+  const [a, b] = placeAnswer(raw, narrations, ['out', 'out'], LEDGERS, 'g-HDFC Bank', (n) => scores.get(n));
+  assert.deepEqual(a, { type: 'Payment', counterGuid: 'g-Staff Welfare', note: 'The AI read this as expense "CHAI POINT". Closest by meaning: Staff Welfare. Check it.' });
+  assert.deepEqual(b, { type: 'Payment', counterGuid: '', note: 'The AI read this as expense "MYSTERY". Close by meaning: Staff Welfare or Office Rent. Choose one.' });
+  const [off] = placeAnswer(raw, narrations, ['out', 'out'], LEDGERS, 'g-HDFC Bank');
+  assert.equal(off.counterGuid, '', 'off: as before');
+});
+
+test('reconciling: a line nothing placed gets the closest ledger by meaning, low and checked, or a few to choose from; the agent may ask for them', () => {
+  const near = [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.92 }, { ref: 'g-Office Rent', kind: 'ledger' as const, score: 0.2 }];
+  const close = [{ ref: 'g-Staff Welfare', kind: 'ledger' as const, score: 0.7 }, { ref: 'g-Broadband Charges', kind: 'ledger' as const, score: 0.69 }];
+  const lines = [bankLine(2, 'UPI/CHAI POINT'), bankLine(3, 'UPI/SOMETHING'), bankLine(4, 'UPI/NOTHING')];
+  const suggested = lines.map((l) => ({ ...l, type: 'Payment', counterGuid: '', how: 'none', note: '', state: 'needs', duplicate: null, ruleWords: '', key: '', sure: null, tick: false }));
+  const work = { lines, ledgers: LEDGERS, bank: LEDGERS[1], book: [], suggested, receivable: [], payable: [], periodTo: '20261231', meant: new Map([[2, near], [3, close]]),
+    tieRows: new Map(), leftLines: lines, leftBook: [], matchedBook: [] } as any;
+  const one = resolveLine(2, work);
+  assert.deepEqual([one.group, one.category, one.confidence, one.method, one.proposal], ['suggested', 'unrecorded', 'low', 'meaning', { action: 'post', type: 'Payment', counterGuid: 'g-Staff Welfare', bills: [] }]);
+  assert.equal(one.reason, 'Not in Tally. Closest by meaning to what the narration says: Staff Welfare. Check it.');
+  assert.equal(one.evidence, 'Staff Welfare (meaning)', 'no narration in the trail');
+  const few = resolveLine(3, work);
+  assert.deepEqual([few.group, few.proposal, few.alternatives.map((a: any) => a.proposal.counterGuid)], ['unsure', null, ['g-Staff Welfare', 'g-Broadband Charges']]);
+  assert.equal(resolveLine(4, work).method, '', 'nothing close: as before');
+
+  // The agent's tool: offered only when there is something to show, ledgers only, worked out before asking.
+  assert.ok(!jobFor(lines[0]).tools.some((t) => t.name === 'ledgers_by_meaning'));
+  assert.ok(jobFor(lines[0], true).tools.some((t) => t.name === 'ledgers_by_meaning'));
+  const ctx = { line: lines[0], loaded: work, learned: new Map(), claimed: new Set<string>() };
+  assert.deepEqual(JSON.parse(runTool(ctx, { id: '1', name: 'ledgers_by_meaning', input: {} })), { ledgers: [{ name: 'Staff Welfare', kind: 'ledger', closeness: 0.92 }] });
+  assert.deepEqual(JSON.parse(runTool({ ...ctx, line: lines[2] }, { id: '1', name: 'ledgers_by_meaning', input: {} })), { error: 'No such tool.' });
+});
+
+test('through the web service: reconciling and the bank import\'s Ask use the vectors once made, and send nothing new to the AI', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-meaning-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '');
+  const tally = new FakeTally();
+  const G = 'aaaaaaaa-0000-0000-0000-000000000001', BANK = `${G}-2`;
+  tally.co.ledgers.push({ metadata: { type: 'Ledger', name: 'Staff Welfare', reservedname: '' }, guid: { type: 'String', value: `${G}-40` }, parent: { type: 'String', value: 'Indirect Expenses' },
+    isbillwiseon: { type: 'Logical', value: false }, alterid: { type: 'Number', value: ' 40' }, closingbalance: { type: 'Amount', value: '' } });
+  // A second expense ledger, so that "the only expense ledger" does not decide it before meaning does.
+  tally.co.ledgers.push({ metadata: { type: 'Ledger', name: 'Office Rent', reservedname: '' }, guid: { type: 'String', value: `${G}-41` }, parent: { type: 'String', value: 'Indirect Expenses' },
+    isbillwiseon: { type: 'Logical', value: false }, alterid: { type: 'Number', value: ' 41' }, closingbalance: { type: 'Amount', value: '' } });
+  const sent: unknown[] = [];
+  const ask = async (_key: string, job: any) => { sent.push(job); return { lines: [{ n: 1, kind: 'expense', name: 'TEA STALL' }] }; };
+  const embedded: string[][] = [];
+  const app = createApp({ tallyPort: await tally.start(), appPort: 0 }, { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir,
+    tallyTimeoutMs: 250, readers: { claude: { check: async () => {}, read: async () => ({ tasks: [] }), ask } as unknown as Reader }, embedder: pretend(embedded) });
+  const url = `http://127.0.0.1:${await app.listen()}`;
+  const call = async (u: string, body?: unknown) => {
+    const r = await fetch(`${url}/api/${u}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, body: await r.json() as any };
+  };
+  try {
+    await call('settings', { edition: 'full', provider: 'claude' });
+    await call('assistant/key', { provider: 'claude', key: 'sk-ant-' + 'k'.repeat(40) });
+    const rows = [['02/12/2026', 'UPI/412345678901/CHAI POINT/XYZZY', '450.00', '', '99550.00']];
+    const start = (n: number) => call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 + n });
+    const first = await start(0);
+    assert.equal(first.code, 200, JSON.stringify(first.body));
+    assert.equal(first.body.items[0].group, 'unsure', 'no vectors yet');
+    for (let i = 0; i < 50 && !embedded.length; i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 50));
+    const again = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows: [['02/12/2026', 'UPI/412345678901/CHAI POINT/XYZZY', '450.00', '', '99550.00'], ['02/12/2026', 'X', '1.00', '', '99549.00']], columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
+    const it = again.body.items.find((x: any) => x.row === 2);
+    assert.deepEqual([it.group, it.confidence, it.method, it.proposal?.counterGuid], ['suggested', 'low', 'meaning', `${G}-40`]);
+    assert.ok(embedded.some((texts) => texts.some((t) => /CHAI POINT/i.test(t))), 'the line was looked up on this server');
+
+    const asked = await call('bank/ask', { companyGuid: G, bankGuid: BANK, provider: 'claude', lines: [{ narration: 'UPI/TEA STALL/123456789', direction: 'out' }] });
+    assert.equal(asked.code, 200, JSON.stringify(asked.body));
+    assert.deepEqual([asked.body[0].counterGuid, asked.body[0].note], [`${G}-40`, 'The AI read this as expense "TEA STALL". Closest by meaning: Staff Welfare. Check it.']);
+    assert.ok(!JSON.stringify(sent).includes('Staff Welfare'), 'no ledger went to the AI');
     assert.equal(tally.writes.length, 0);
   } finally { await app.close(); tally.stop(); }
 });
