@@ -124,3 +124,23 @@ test('phase 5: "Ask the AI" goes in like a category, its answer straight to an E
   // A second one is refused by the checks (the editor's button is off too).
   assert.match(problems(addNode(w, 'ai', at, { after: 'party' }).w).join(' '), /ask the AI in one place only/);
 });
+
+test('the redesign: a step placed with a tool lands where it was clicked, nothing leads to it, and it is joined by dragging an exit', () => {
+  const before = blank();
+  const kept = frozen(before);
+  // The canvas centres the step on the click: what reaches addNode is its top-left corner.
+  const { w, id } = addNode(before, 'category', { x: 310.4, y: -42.6 }, { category: cat('bills') });
+  assert.equal(frozen(before), kept);
+  const n = w.nodes.find((x) => x.id === id)!;
+  assert.deepEqual([n.x, n.y], [310, -43]);
+  assert.deepEqual(n.strategies, cat('bills').strategies.map((s) => s.key));
+  // Its own exits go to the End at once (an answer may only end there); nothing leads to it yet.
+  assert.deepEqual(w.edges.filter((e) => e.from === id).map((e) => [e.port, e.to]).sort(), [['found', 'end'], ['nothing', 'end']]);
+  assert.ok(!w.edges.some((e) => e.to === id));
+  // Left alone it is a problem the checks name, so the canvas can mark it.
+  assert.ok(problems(w).some((p) => namedIn(p, w).includes(id)));
+  // Joined by dragging Start's exit to it.
+  assert.deepEqual(problems(connect(w, 'start', 'next', id)), []);
+  // A branch placed the same way looks at the kind of item by default.
+  assert.equal(addNode(w, 'branch', at).w.nodes.at(-1)!.on, 'kind');
+});

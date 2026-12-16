@@ -69,7 +69,7 @@ A change to a saved record takes the same path with a `target` (GUID, master ID 
 | Reports | `web/src/Reports.tsx`, `report()` in `server/tally/client.ts`, `report` in `catalog.ts` |
 | Bank statement import | `server/bank/` (reading, suggestions, AI, routes), `web/src/BankImport.tsx`, `docs/BANK_IMPORT_PLAN.md` |
 | Bank reconciliation | `server/reconcile/` (`match.ts` the matching, `graph.ts` the LangGraph workflow and checker, `trail.ts` the audit trail, `categories/` each item's own graph by category and strategy, `agent.ts` the AI agent, `steps.ts` each step followed live and kept for audit, `routes.ts`), `web/src/Reconcile.tsx` (on the Bank import page), `docs/RECONCILE_PLAN.md` |
-| The Playground (off unless switched on) | `server/playground/` (`graphs.ts` the built-in workflows from LangGraph's `getGraph()`, `workflow.ts` a person's workflow: its nodes, checks and compiler to a `StateGraph`, `run.ts` a read-only run on a statement, its live counts and the comparison with the built-in Reconcile, `routes.ts` the switch, who sees it, saving and running), `web/src/Playground.tsx`, `PlaygroundWorkflows.tsx` the editor `PlaygroundEditor.tsx` with `workflowEdit.ts` and the run view `PlaygroundRun.tsx` (React Flow and dagre, loaded only when opened), `server/playground/shape.ts` what both sides share, `docs/PLAYGROUND_PLAN.md` |
+| The Playground (off unless switched on) | `server/playground/` (`graphs.ts` the built-in workflows from LangGraph's `getGraph()`, `workflow.ts` a person's workflow: its nodes, checks and compiler to a `StateGraph`, `run.ts` a read-only run on a statement, its live counts and the comparison with the built-in Reconcile, `routes.ts` the switch, who sees it, saving and running), `web/src/Playground.tsx` (the gallery `PlaygroundGallery.tsx`, then the full canvas page `PlaygroundStudio.tsx` for a workflow or `PlaygroundDiagram.tsx` for a built-in graph; the canvas and step settings `PlaygroundEditor.tsx` with `workflowEdit.ts`; a run's results drawer `PlaygroundRun.tsx`; React Flow, dagre, react-resizable-panels and lucide-react icons, loaded only when opened), `server/playground/shape.ts` what both sides share, `docs/PLAYGROUND_PLAN.md` |
 | What the bank import learns | `server/knowledge/db.ts` (the SQLite file, migrations, backups), `learn.ts` (how sure, the app's own record, amount and day), `web/src/Knowledge.tsx` (the What it learned page), `server/bank/layouts.ts` (statement layouts and which bank), `docs/LEARNING_PLAN.md` |
 | Companies | `web/src/Companies.tsx` |
 | Pages, menu and keys | `web/src/main.tsx`, `web/src/keys.tsx` |
@@ -84,7 +84,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 368 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 369 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -167,6 +167,10 @@ unsaved changes kept in the tab), save, export and import them, and run one on a
 template gives exactly Reconcile's results. The run is followed live on the canvas (counts on each step and connection) and each item is
 compared with what the built-in Reconcile does, the differences marked and filterable. A workflow may have one "Ask the AI" step: the
 reconciliation agent itself, asked only after the person agrees for that run, at most 20 lines, keeping nothing.
+The page is laid out as Excalidraw is: a gallery of cards first, then one canvas as tall as the window with full screen (or, where the
+browser refuses that, covering the window), everything else floating over it: pick a tool (keys 1 to 6) and click to place a step, the
+chosen step's settings on the left, zoom, undo and tidy at the bottom; ▶ Run asks for the statement in a dialog and shows the results in a
+drawer under the canvas that can be resized or folded. Built-in graphs open read-only on the same canvas. Not yet looked at on a phone.
 On a site with accounts only the owner sees it until they choose "Everyone on this site"; the choice is in `data/playground.json`. The plan and what was built are in `docs/PLAYGROUND_PLAN.md`. The practice app has it switched on.
 
 **Local model (Ollama, Qwen 2.5 3B), code done, not yet run with a real Ollama:** `server/assistant/ollama.ts`, tested on a pretend Ollama

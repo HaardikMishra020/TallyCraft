@@ -155,3 +155,33 @@ Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format
   hidden and no other line; never an entry, an exact match or a line settled before it; nothing the AI typed or searched for, and no narration,
   in the reply, the progress or any file the app wrote; nothing in Tally; at most 20 lines; a failure stops the asking without a retry), and
   `test/playground-edit.test.ts` (the editor puts it in like a category, and only once).
+
+## The redesign (16 Dec 2026): laid out as Excalidraw is
+
+The first version was hard to take in: a small canvas, many buttons beside it, and a "fit" button that looked like full screen. The user's
+answers: the canvas fills the page area beside the app's menu with a real full-screen button; Excalidraw's layout in the app's own look (not
+hand-drawn); pick a tool and click to place; a gallery of cards first; a run's results in a drawer over the canvas; the statement asked for in a
+small dialog; built-in graphs on the same canvas, read-only. No minimap, right-click menu or snapping. Nothing is drawn by hand: React Flow's
+own `Panel`, `Background` (dots), `screenToFlowPosition`, zoom and fit; the browser's Fullscreen API and `<dialog>`; `react-resizable-panels`
+for the drawer and `lucide-react` for the icons.
+
+- **Gallery** (`web/src/PlaygroundGallery.tsx`): "Your workflows" (New, Import…, then each saved one with a small drawing, "Unsaved changes in
+  this tab" when there are, and a ⋯ menu: Open, Make a copy, Export, Delete with a confirm), then "Built in": the built-in Reconcile (read-only,
+  can be run and copied) and the reconciliation, item and party graphs. The owner's "Who sees the Playground" sits above.
+- **Canvas page** (`web/src/PlaygroundStudio.tsx`): as tall as the window below where it starts (`main` loses its width limit there), ⛶ for the
+  browser's full screen, or the canvas covering the window where the browser refuses it or does not answer within half a second; Esc leaves.
+  One bar across the top that wraps: ← back, the name (typed in place) and Saved / Not saved; the tools (Select, Who it is with, Category with
+  its list, Branch, Ask the AI (off once there is one), End; keys 1 to 6); the checks ("Passes the checks" or "⚠ N to fix", with the list,
+  each naming the step it is about), Save (Ctrl+S), ▶ Run, ⋯ (Export, Make a copy, Discard changes) and ⛶. On a narrow canvas the tools take
+  a row of their own and the checks show only their mark. Left: the chosen step's or connection's settings, only while one is chosen. Bottom
+  left: zoom − % + and fit, then undo, redo and tidy up. Bottom right: how to build it. Notes come and go at the bottom.
+- **Placing:** a tool, then a click on the empty canvas puts the step centred there (Enter: in the middle), and the tool goes back to Select.
+  A category's or Ask the AI's own exits go to the End at once; what leads to it is dragged by the person. The canvas no longer refits itself
+  after each change; it opens fitted, at most 100%.
+- **Built in:** the template opens read-only on the same page ("Make a copy to change", ▶ Run); a LangGraph graph opens in
+  `web/src/PlaygroundDiagram.tsx` with where it sits at the top and what a step does in a card (double-click opens a step's own graph).
+- **Run:** ▶ Run opens a dialog with the bank ledger and statement (the Reconcile reader); for a workflow with "Ask the AI", what would be
+  sent is said there and the person chooses. The page then splits: the canvas with live counts above (a click on a step or connection shows its
+  items, an item's path lights up), the results below in a drawer that is dragged to resize or folded with its button; "Another statement" and
+  "Back to editing" in its header. Editing is off during a run.
+- Tested: `test/playground-edit.test.ts` (placing a step at a point); the rest by hand in the practice app at the browser pane's size.

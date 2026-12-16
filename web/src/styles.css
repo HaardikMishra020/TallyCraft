@@ -675,27 +675,124 @@ dialog form { display: grid; gap: 14px; }
 .knowledge .rules .sheet li:last-child { border-bottom: 0; }
 .scroll tfoot td { position: sticky; bottom: 0; z-index: 1; background: var(--bg); box-shadow: inset 0 1px 0 var(--line); }
 
-/* The Playground (Playground.tsx): a canvas with a side panel. React Flow's own styles load with the page; these fit it to the app. */
-.playground { display: grid; gap: 10px; }
-.pg-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 20px; }
-.pg-head .hint { margin: 0; }
+/* The Playground (docs/PLAYGROUND_PLAN.md, the redesign). React Flow's own styles load with the page; these fit it to the app.
+   The gallery of cards (PlaygroundGallery.tsx), then the canvas page laid out as Excalidraw is (PlaygroundStudio.tsx): the canvas as tall as
+   the window, everything else floating over it in white cards, and the results of a run in a drawer under it. */
+main:has(.pg-studio) { max-width: none; padding-bottom: 0; }
+.playground { display: grid; gap: 18px; }
+.pg-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: flex-end; gap: 8px 20px; }
 .pg-who { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
 .pg-who select { min-width: 220px; }
-.pg-path ol { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+
+/* The gallery */
+.pg-gallery { display: grid; gap: 28px; }
+.pg-gallery section { display: grid; gap: 8px; }
+.pg-gallery h2 { font-size: 21px; }
+.pg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-top: 6px; }
+.pg-card { position: relative; }
+.pg-card-open, .pg-card-new { display: grid; align-content: start; justify-items: start; gap: 4px; width: 100%; height: 100%; min-height: 0; padding: 10px 12px 14px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--card); text-align: left; white-space: normal; font-weight: 400; }
+.pg-card-open:hover:not(:disabled), .pg-card-new:hover:not(:disabled) { background: var(--card); border-color: var(--mag); box-shadow: 0 8px 24px rgb(43 16 48 / .12); }
+.pg-card-open b, .pg-card-new b { font-size: 16px; font-weight: 650; padding-right: 30px; }
+.pg-card-open small, .pg-card-new small { color: var(--soft); font-size: 13px; line-height: 1.35; }
+.pg-card-new { align-content: center; justify-items: center; min-height: 230px; border-style: dashed; color: var(--plum); text-align: center; }
+.pg-thumb { width: 100%; height: 150px; margin-bottom: 6px; border-radius: 9px; background: var(--bg); overflow: hidden; pointer-events: none; }
+.pg-thumb .pg-canvas { height: 100%; border: 0; border-radius: 0; background: transparent; }
+.pg-thumb .react-flow__attribution { font-size: 8px; opacity: .6; }
+.pg-thumb .pg-count, .pg-thumb .pg-ports, .pg-thumb .react-flow__edge-text, .pg-thumb .react-flow__edge-textbg { display: none; }
+.pg-card-menu { position: absolute; top: 166px; right: 8px; }
+.pg-card-menu summary { list-style: none; }
+.pg-card-menu summary::-webkit-details-marker { display: none; }
+.pg-card-menu .pg-menu-list { position: absolute; right: 0; top: 36px; z-index: 5; min-width: 210px; }
+.danger-text { color: var(--bad); }
+
+/* The canvas page: its frame, as tall as the window below where it starts, or the whole screen. */
+.pg-studio { position: relative; display: flex; flex-direction: column; min-height: 460px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
+.pg-studio.full, .pg-studio:fullscreen { height: 100vh; border: 0; border-radius: 0; }
+.pg-studio.cover { position: fixed; inset: 0; z-index: 50; height: auto; }
+.pg-studio > .pg-canvas, .pg-split { flex: 1; min-height: 0; }
+.pg-canvas { position: relative; height: 100%; background: var(--card); }
+.pg-canvas .react-flow { color-scheme: light; } /* React Flow picks its colours with light-dark(); the app is light only */
+.pg-canvas.placing .react-flow__pane { cursor: crosshair; }
+.pg-canvas .react-flow__background { color: var(--line); }
+.pg-canvas .react-flow__panel { margin: 12px; }
+
+/* What floats over it: white cards with a soft shadow, as in Excalidraw. */
+.pg-float { border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 6px 22px rgb(43 16 48 / .10), 0 1px 3px rgb(43 16 48 / .08); }
+.pg-float button:not(.link):not(.primary):not(.danger) { min-height: 38px; padding: 0 12px; border-color: transparent; background: transparent; }
+.pg-float button:not(.link):not(.primary):not(.danger):hover:not(:disabled) { background: var(--hover); }
+.pg-float button.primary, .pg-float button.danger { min-height: 38px; padding: 0 14px; }
+.pg-icon { display: inline-flex; align-items: center; justify-content: center; gap: 0; min-width: 38px; padding: 0 !important; cursor: pointer; }
+summary.pg-icon { width: 38px; height: 38px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); }
+.pg-studio { container-type: size; } /* its height is set, so the panels can be sized to it */
+.pg-canvas .react-flow__panel.pg-top { right: 0; display: grid; gap: 10px; justify-items: start; max-height: calc(100% - 90px); pointer-events: none; }
+.pg-top-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; }
+.pg-top > *, .pg-top-row > * { pointer-events: auto; }
+.pg-top-row > .pg-title, .pg-top-row > .pg-actions { flex: 0 1 auto; min-width: 0; }
+.pg-top-row > .pg-tools-wrap { pointer-events: none; }
+.pg-tools-wrap > * { pointer-events: auto; }
+@container (max-width: 1080px) { .pg-top-row > .pg-tools-wrap { order: 3; flex-basis: 100%; } }
+@container (max-width: 820px) { .pg-wide { display: none; } }
+.pg-help-btn { margin-bottom: 26px !important; }
+.pg-title { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; }
+.pg-name { min-width: 0; width: clamp(130px, 24cqw, 280px); min-height: 38px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: transparent;
+  font: inherit; font-size: 17px; font-weight: 650; color: var(--ink); }
+input.pg-name:hover { border-color: var(--line); }
+input.pg-name:focus { border-color: var(--mag); outline: none; background: var(--card); }
+h2.pg-name { display: flex; align-items: center; width: auto; }
+.pg-tag { padding: 3px 9px; border-radius: 999px; background: var(--hover); color: var(--soft); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.pg-tag.warn { background: var(--warn-bg); color: var(--warn); }
+.pg-path ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; padding: 0 6px; list-style: none; font-size: 15px; }
 .pg-path li + li::before { content: '›'; margin-right: 4px; color: var(--soft); }
 .pg-path button.link { color: var(--plum); font-weight: 600; }
 .pg-path [aria-current] { font-weight: 650; }
-.pg-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
-.pg-canvas { height: min(72vh, 640px); min-height: 420px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
-.pg-side { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.pg-side h2 { margin: 0 0 6px; font-size: 19px; }
-.pg-side h3 { margin: 16px 0 6px; font-size: 15px; }
-.pg-side p { margin: 0 0 10px; }
-.pg-side .pg-kind { margin: 0 0 2px; color: var(--soft); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.pg-top .pg-card, .pg-help-card { position: relative; width: 320px; max-width: calc(100cqw - 24px); max-height: max(180px, calc(100cqh - 210px)); overflow: auto; padding: 14px 16px; }
+.pg-top .pg-card h2, .pg-help-card h2 { margin: 0 34px 6px 0; font-size: 18px; }
+.pg-top .pg-card h3 { margin: 14px 0 6px; font-size: 15px; }
+.pg-top .pg-card p { margin: 0 0 10px; }
+.pg-top .pg-card .field { margin: 0 0 10px; }
+.pg-top .pg-card select { width: 100%; }
+.pg-card-x { position: absolute; top: 8px; right: 8px; }
+.pg-kind { margin: 0 0 2px; color: var(--soft); font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
 .pg-steps { display: grid; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; }
 .pg-steps button.link { color: var(--plum); font-weight: 600; }
 .pg-steps small { color: var(--soft); }
-.pg-node { box-sizing: border-box; width: 100%; height: 100%; display: grid; align-content: center; gap: 2px; padding: 8px 12px; border: 1.5px solid var(--edge);
+.pg-help-card { max-height: 60vh; }
+.pg-help { display: grid; gap: 8px; margin: 0; padding-left: 18px; font-size: 14px; }
+
+/* The tools, top centre: icons with their number key, as in Excalidraw; the category list and the hint under them. */
+.pg-tools-wrap { display: grid; justify-items: center; gap: 8px; }
+.pg-tools { display: flex; gap: 2px; padding: 4px; }
+.pg-tool { position: relative; width: 42px; min-width: 42px; padding: 0 !important; }
+.pg-float .pg-tool[aria-pressed=true], .pg-float .pg-tool[aria-pressed=true]:hover:not(:disabled) { background: var(--receipt); color: var(--plum); box-shadow: inset 0 0 0 1px var(--mag); }
+.pg-key { position: absolute; right: 4px; bottom: 2px; font-size: 10px; font-weight: 600; color: var(--soft); }
+.pg-menu-list { display: grid; padding: 6px; min-width: 240px; }
+.pg-menu-list button { justify-content: flex-start; gap: 8px; text-align: left; }
+.pg-tools-wrap .pg-menu-list button { display: grid; justify-items: start; gap: 0; padding: 6px 12px !important; min-height: 0 !important; }
+.pg-menu-list small { color: var(--soft); font-size: 12px; font-weight: 400; }
+.pg-hint { margin: 0; padding: 6px 12px; font-size: 13px; color: var(--soft); }
+
+/* Top right: the checks, Save, Run, more, full screen. */
+.pg-bar-float { display: flex; align-items: center; gap: 4px; padding: 4px; }
+.pg-pop { position: relative; }
+.pg-popover { position: absolute; right: 0; top: 46px; z-index: 5; width: 360px; max-width: calc(100vw - 40px); padding: 12px 14px; font-size: 14px; }
+.pg-popover ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.pg-popover button.link { color: var(--bad); text-align: left; text-decoration: underline; font-weight: 450; }
+.pg-checks-badge { gap: 6px !important; font-size: 14px; }
+.pg-checks-badge.good { color: var(--good); }
+.pg-checks-badge.bad { color: var(--bad); }
+.pg-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; font-size: 14px; }
+
+/* Bottom left: zoom, then undo, redo, tidy up. */
+.pg-zoom { display: flex; align-items: center; gap: 2px; padding: 4px; }
+.pg-zoom-at { min-width: 58px; font-variant-numeric: tabular-nums; font-size: 14px; }
+.pg-zoom-gap { width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
+.pg-canvas .react-flow__panel.pg-toast { margin-bottom: 68px; } /* above the zoom bar on a narrow canvas */
+.pg-toast { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; font-size: 14px; }
+.pg-toast.bad { border-color: var(--bad); color: var(--bad); }
+
+/* The steps on the canvas */
+.pg-node { position: relative; box-sizing: border-box; width: 100%; height: 100%; display: grid; align-content: center; gap: 2px; padding: 8px 12px; border: 1.5px solid var(--edge);
   border-radius: 10px; background: var(--card); color: var(--ink); font-size: 14px; line-height: 1.25; cursor: pointer; }
 .pg-node b { font-weight: 650; }
 .pg-node small { color: var(--soft); font-size: 12px; }
@@ -704,45 +801,12 @@ dialog form { display: grid; gap: 14px; }
 .pg-node.pause { border-style: dashed; border-color: var(--warn); background: var(--warn-bg); }
 .pg-node.category { border-color: var(--mag); background: var(--receipt); }
 .pg-node.strategy { border-color: var(--payment-ink); background: var(--payment); }
+.pg-node.ai { border-style: dashed; border-color: var(--mag); }
 .pg-node.on { outline: 3px solid var(--mag); outline-offset: 2px; }
-.pg-canvas .react-flow__controls-button { width: 32px; height: 32px; min-height: 0; padding: 6px; border-radius: 0; } /* not the app's own buttons */
-.pg-canvas .react-flow__controls-button svg { width: 14px; height: 14px; }
-.pg-canvas .react-flow { color-scheme: light; } /* React Flow picks its colours with light-dark(); the app is light only */
 .pg-node .react-flow__handle { opacity: 0; pointer-events: none; }
 .pg-canvas .react-flow__edge.pg-edge path { stroke: var(--edge); stroke-width: 1.5; }
 .pg-canvas .react-flow__edge.maybe path { stroke-dasharray: 6 5; }
 .pg-canvas .react-flow__edge-text { fill: var(--soft); font-size: 12px; }
-@media (max-width: 900px) { .pg-body { grid-template-columns: 1fr; } .pg-canvas { height: 60vh; } }
-/* The Playground's own workflows (PlaygroundWorkflows.tsx): a list to choose from, what can be done with the chosen one, and a run's results. */
-.pg-yours { display: grid; gap: 12px; }
-.pg-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.pg-list button { display: grid; justify-items: start; gap: 2px; min-height: 52px; padding: 6px 14px; text-align: left; }
-.pg-list button small { color: var(--soft); font-size: 13px; font-weight: 400; }
-.pg-list button[aria-pressed='true'] { border-color: var(--mag); box-shadow: inset 0 0 0 1px var(--mag); }
-.pg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.pg-actions form { display: flex; gap: 8px; }
-.pg-actions input { min-width: 240px; }
-.pg-confirm { display: inline-flex; align-items: center; gap: 8px; }
-.pg-run > .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
-.pg-results { display: grid; gap: 10px; }
-.pg-results td small { color: var(--soft); }
-.pg-results td:first-child { min-width: 220px; max-width: 340px; }
-.pg-results td:last-child { min-width: 160px; }
-.pg-list button[aria-pressed='true'] small { color: inherit; opacity: .85; }
-.pg-results td:nth-child(2), .pg-results td:nth-child(3) { white-space: nowrap; }
-/* The Playground's editor (PlaygroundEditor.tsx): the bars above the canvas, the checks, the exits on each step, and the settings panel. */
-.pg-editor { display: grid; gap: 10px; }
-.pg-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
-.pg-bar .field { min-width: 260px; }
-.pg-palette { align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.pg-palette select { width: auto; }
-.pg-bar-label { color: var(--soft); font-weight: 600; font-size: 14px; }
-.pg-bar-gap { flex: 1; }
-.pg-checks { padding: 10px 14px; border-radius: 9px; background: var(--hover); font-size: 15px; }
-.pg-checks.good { background: var(--good-bg); color: var(--good); }
-.pg-checks.bad { background: var(--bad-bg); color: var(--bad); }
-.pg-checks ul { margin: 6px 0 0; padding-left: 20px; }
-.pg-checks button.link { color: inherit; text-align: left; text-decoration: underline; font-weight: 450; }
 .pg-node.edit { cursor: grab; }
 .pg-node.bad { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad-bg); }
 .pg-node.on.bad { outline-color: var(--bad); }
@@ -752,38 +816,57 @@ dialog form { display: grid; gap: 14px; }
 .pg-node.start.edit .react-flow__handle, .pg-node.end.edit .react-flow__handle { background: var(--mag); }
 .pg-canvas.editing .react-flow__edge.on path, .pg-canvas .react-flow__edge.selected path { stroke: var(--mag); stroke-width: 2.5; }
 .pg-canvas.editing .react-flow__edge:hover path { stroke: var(--plum); }
-.pg-side .field { margin: 0 0 10px; }
-.pg-side select { width: 100%; }
+/* While a connection is dragged, a step's target handle covers it, so a drop anywhere on the step connects. */
+.pg-node.edit .react-flow__handle.pg-drop { top: 0; left: 0; width: 100%; height: 100%; transform: none; border-radius: inherit; border: 2px dashed var(--mag); background: transparent; }
+.pg-node.edit .react-flow__handle.pg-drop.connectingto, .pg-node.edit .react-flow__handle.pg-drop.valid { background: color-mix(in srgb, var(--mag) 12%, transparent); }
 .pg-strategies { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
 .pg-strategies legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
 .pg-strategies label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; font-weight: 400; }
 .pg-strategies label input { margin-top: 3px; }
 .pg-strategies span { display: grid; gap: 1px; }
 .pg-strategies small { color: var(--soft); font-size: 13px; line-height: 1.3; }
-.pg-help { display: grid; gap: 8px; margin: 0; padding-left: 18px; font-size: 14px; }
-/* While a connection is dragged, a step's target handle covers it, so a drop anywhere on the step connects. */
-.pg-node.edit .react-flow__handle.pg-drop { top: 0; left: 0; width: 100%; height: 100%; transform: none; border-radius: inherit; border: 2px dashed var(--mag); background: transparent; }
-.pg-node.edit .react-flow__handle.pg-drop.connectingto, .pg-node.edit .react-flow__handle.pg-drop.valid { background: color-mix(in srgb, var(--mag) 12%, transparent); }
-/* A run on the canvas (PlaygroundRun.tsx): how many items went through each step and along each connection, one item's path lit, the rest dim. */
-.pg-node { position: relative; }
+
+/* A run: the counts on the canvas, one item's path lit and the rest dim; the drawer under it, resized by its separator. */
 .pg-count { position: absolute; top: -10px; right: -8px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px;
   background: var(--mag); color: var(--on-plum); font-size: 12px; font-weight: 700; line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
 .pg-node.lit { outline: 3px solid var(--mag); outline-offset: 2px; }
 .pg-node.dim { opacity: 0.45; }
 .pg-canvas .react-flow__edge.lit path { stroke: var(--mag); stroke-width: 3; stroke-dasharray: none; }
 .pg-canvas .react-flow__edge.dim, .pg-canvas .react-flow__edge.unused { opacity: 0.4; }
-.pg-meter { display: grid; gap: 4px; margin: 0 0 12px; font-weight: 600; font-size: 14px; }
+.pg-sep { position: relative; height: 10px; background: var(--bg); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); cursor: row-resize; }
+.pg-sep::after { content: ''; position: absolute; left: 50%; top: 3px; width: 44px; height: 3px; margin-left: -22px; border-radius: 3px; background: var(--edge); }
+.pg-sep:hover, .pg-sep[data-separator=active], .pg-sep:focus-visible { background: var(--hover); outline: none; }
+.pg-drawer { display: flex; flex-direction: column; gap: 8px; height: 100%; padding: 0 16px 10px; overflow: hidden; background: var(--card); }
+.pg-drawer > .scroll { flex: 1; min-height: 0; overflow: auto; }
+.pg-drawer-head { display: flex; align-items: center; gap: 8px; min-height: 48px; flex-shrink: 0; }
+.pg-drawer-head > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-drawer-head button { flex-shrink: 0; }
+.pg-drawer-head button { min-height: 36px; }
+.pg-drawer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex-shrink: 0; }
+.pg-drawer-bar .segments button { min-height: 36px; }
+.pg-drawer-bar .pill { font-size: 13px; }
+.pg-drawer-gap { flex: 1; }
+.pg-drawer .hint { margin: 0; }
+.pg-meters { display: grid; gap: 4px; max-width: 560px; }
+.pg-meter { display: grid; gap: 4px; margin: 0 0 8px; font-weight: 600; font-size: 14px; }
 .pg-meter progress { width: 100%; height: 10px; accent-color: var(--mag); }
-.pg-side .segments { margin: 0 0 10px; }
 .pg-results tr.differs td { background: var(--warn-bg); }
 .pg-results tr.picked td { box-shadow: inset 0 2px 0 var(--mag), inset 0 -2px 0 var(--mag); }
 .pg-results td button.link { text-align: left; font-size: 13px; color: var(--plum); }
+.pg-results td small { color: var(--soft); }
+.pg-results td:first-child { min-width: 220px; max-width: 340px; }
+.pg-results td:last-child { min-width: 160px; }
+.pg-results td:nth-child(2), .pg-results td:nth-child(3) { white-space: nowrap; }
 .pg-same { color: var(--soft); }
 .pg-diff { display: inline-block; margin-bottom: 3px; padding: 1px 7px; border-radius: 6px; background: var(--warn); color: var(--card); font-size: 12px; font-weight: 650; }
 .pg-theirs { min-width: 200px; }
-/* Ask the AI (phase 5): marked as the one step that sends something out, and asked about before a run. */
-.pg-node.ai { border-style: dashed; border-color: var(--mag); }
+
+/* ▶ Run: the statement in a dialog, and what "Ask the AI" would send. */
+dialog.pg-run-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc(100vh - 48px); margin: 24px auto auto; }
+.pg-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pg-dialog-head h2 { font-size: 21px; }
 .pg-ask { display: block; max-width: 760px; }
 .pg-ask p { margin: 0 0 12px; }
 .pg-ask .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 .pg-ask h2 { margin: 0 0 8px; font-size: 18px; }
+
