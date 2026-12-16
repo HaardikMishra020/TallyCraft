@@ -31,7 +31,7 @@ export const typo: Category = {
     && w.leftBook.some((b) => b.direction === x.line.direction && days(x.line.date, b.date) <= WIDE && String(b.paise).length === String(x.line.paise).length),
   unlikely: () => `no entry within ${WIDE} days has an amount of the same number of digits`,
   strategies: [
-    { key: 'swapped', label: 'Two digits swapped', run: slipOf('swapped') },
-    { key: 'digit', label: 'One digit different', run: slipOf('digit') },
+    { key: 'swapped', label: 'Two digits swapped', run: slipOf('swapped'), about: `The one entry within ${WIDE} days whose amount has two neighbouring digits swapped: corrected to the bank's amount.` },
+    { key: 'digit', label: 'One digit different', run: slipOf('digit'), about: `The one entry within ${WIDE} days whose amount differs in one digit: corrected to the bank's amount.` },
   ],
 };

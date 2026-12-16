@@ -674,3 +674,42 @@ dialog form { display: grid; gap: 14px; }
 .knowledge .rules .sheet li { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 16px; }
 .knowledge .rules .sheet li:last-child { border-bottom: 0; }
 .scroll tfoot td { position: sticky; bottom: 0; z-index: 1; background: var(--bg); box-shadow: inset 0 1px 0 var(--line); }
+
+/* The Playground (Playground.tsx): a canvas with a side panel. React Flow's own styles load with the page; these fit it to the app. */
+.playground { display: grid; gap: 10px; }
+.pg-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 20px; }
+.pg-head .hint { margin: 0; }
+.pg-who { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
+.pg-who select { min-width: 220px; }
+.pg-path ol { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+.pg-path li + li::before { content: '›'; margin-right: 4px; color: var(--soft); }
+.pg-path button.link { color: var(--plum); font-weight: 600; }
+.pg-path [aria-current] { font-weight: 650; }
+.pg-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
+.pg-canvas { height: min(72vh, 640px); min-height: 420px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden; }
+.pg-side { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.pg-side h2 { margin: 0 0 6px; font-size: 19px; }
+.pg-side h3 { margin: 16px 0 6px; font-size: 15px; }
+.pg-side p { margin: 0 0 10px; }
+.pg-side .pg-kind { margin: 0 0 2px; color: var(--soft); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.pg-steps { display: grid; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; }
+.pg-steps button.link { color: var(--plum); font-weight: 600; }
+.pg-steps small { color: var(--soft); }
+.pg-node { box-sizing: border-box; width: 100%; height: 100%; display: grid; align-content: center; gap: 2px; padding: 8px 12px; border: 1.5px solid var(--edge);
+  border-radius: 10px; background: var(--card); color: var(--ink); font-size: 14px; line-height: 1.25; cursor: pointer; }
+.pg-node b { font-weight: 650; }
+.pg-node small { color: var(--soft); font-size: 12px; }
+.pg-node .opens { color: var(--plum); font-weight: 600; }
+.pg-node.start, .pg-node.end { justify-items: center; border-radius: 999px; background: var(--plum); border-color: var(--plum); color: var(--on-plum); }
+.pg-node.pause { border-style: dashed; border-color: var(--warn); background: var(--warn-bg); }
+.pg-node.category { border-color: var(--mag); background: var(--receipt); }
+.pg-node.strategy { border-color: var(--payment-ink); background: var(--payment); }
+.pg-node.on { outline: 3px solid var(--mag); outline-offset: 2px; }
+.pg-canvas .react-flow__controls-button { width: 32px; height: 32px; min-height: 0; padding: 6px; border-radius: 0; } /* not the app's own buttons */
+.pg-canvas .react-flow__controls-button svg { width: 14px; height: 14px; }
+.pg-canvas .react-flow { color-scheme: light; } /* React Flow picks its colours with light-dark(); the app is light only */
+.pg-node .react-flow__handle { opacity: 0; pointer-events: none; }
+.pg-canvas .react-flow__edge.pg-edge path { stroke: var(--edge); stroke-width: 1.5; }
+.pg-canvas .react-flow__edge.maybe path { stroke-dasharray: 6 5; }
+.pg-canvas .react-flow__edge-text { fill: var(--soft); font-size: 12px; }
+@media (max-width: 900px) { .pg-body { grid-template-columns: 1fr; } .pg-canvas { height: 60vh; } }

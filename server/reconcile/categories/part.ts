@@ -12,6 +12,7 @@ export const part: Category = {
   unlikely: (x, w) => billsNot(x, w) || noneBigger(x, w),
   strategies: [{
     key: 'one-bill', label: 'Part of one open bill', said: billsSaid,
+    about: 'The amount is less than one open bill of the party: part of that bill, the closest in amount first.',
     run: (x, w) => {
       const b = billWise(x);
       if (!b) return billsNot(x, w) || null;

@@ -1,7 +1,7 @@
 import { BankImport } from './BankImport.tsx';
 import { AiActivity } from './Steps.tsx';
 import { Knowledge } from './Knowledge.tsx';
-import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/anek-latin/wght.css';
 import '@fontsource-variable/anek-devanagari/wght.css';
@@ -29,8 +29,11 @@ import { Voucher } from './Voucher.tsx';
 import { blank, blankMaster, blankVoucher, cardDraft, finished, sameForm, today, useWork, type ChangeWork, type Form, type MasterSlot, type VoucherSlot, type Work } from './work.ts';
 import './styles.css';
 
+/** Loaded only when opened, with React Flow and dagre: most people never see it. */
+const Playground = lazy(() => import('./Playground.tsx').then((m) => ({ default: m.Playground })));
+
 const PAGES = {
-  write: 'Write', vouchers: 'Vouchers', bank: 'Bank import', knowledge: 'What it learned', reconcile: 'Reconcile', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
+  write: 'Write', vouchers: 'Vouchers', bank: 'Bank import', knowledge: 'What it learned', reconcile: 'Reconcile', ledgers: 'Ledgers', inventory: 'Inventory', reports: 'Reports', activity: 'Activity', settings: 'Settings', playground: 'Playground', receipt: 'Receipt', payment: 'Payment', types: 'All types', ledger: 'Ledger', group: 'Group', change: 'Change', companies: 'Companies',
   item: 'Stock item', unit: 'Unit', 'stock-group': 'Stock group', category: 'Stock category', godown: 'Godown',
 } as const;
 type Named = keyof typeof PAGES;
@@ -205,7 +208,7 @@ function App() {
         <div className="group">{DAILY.map((p) => link(p, p === 'knowledge' ? 'sub' : undefined))}</div>
         <div className="group">{BOOKS.map((p) => link(p))}</div>
         <div className="foot-nav">
-          {link('activity')}{link('settings')}
+          {status.playground && link('playground')}{link('activity')}{link('settings')}
           <div className="pair"><button onClick={() => setDialog('goto')}>Go to <Key>Alt G</Key></button><button onClick={() => setDialog('keys')}>Keys <Key>F1</Key></button></div>
           {/* Who is signed in, on the site only (the laptop app has no accounts). Settings holds Sign out. */}
           {status.account && (
@@ -219,7 +222,7 @@ function App() {
       </nav>
       <main>
         {!ledgerIn(page) && !reportIn(page) && <h1 className={page === 'write' || page === 'change' || type || master || vtype || STOCK_PAGES[page] ? 'sr' : ''}>{page === 'change' ? mine.change?.subject ?? 'Change' : type || master || vtype ? `New ${nounOf(titleOf(page))}` : page === 'types' ? 'What do you want to make?' : titleOf(page)}</h1>}
-        {!ready && !company && page !== 'activity' && page !== 'settings' && page !== 'companies' ? (
+        {!ready && !company && page !== 'activity' && page !== 'settings' && page !== 'companies' && page !== 'playground' ? (
           <section className="note Receipt setup" role="alert">
             <Rosette />
             <h2>{status.tally === 'closed' ? 'Open Tally to start' : STATUS[status.tally]}</h2>
@@ -243,8 +246,11 @@ function App() {
         {page === 'activity' && <Activity version={`${company?.vouchers}|${mine.change?.draft?.state}|${mine.cards.map((c) => cardDraft(c)?.state)}|${[...Object.values(mine.forms), ...Object.values(mine.vouchers), ...Object.values(mine.masters)].map((x) => x.draft?.state)}`} companies={companies} />}
         {page === 'activity' && company && <AiActivity company={company} bankName={(g) => ledgers?.find((l) => l.guid === g)?.name ?? 'A bank ledger no longer in the company'} />}
         {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} account={status.account ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
+        {page === 'playground' && (status.playground
+          ? <Suspense fallback={<p className="empty" role="status">Loading the Playground…</p>}><Playground shownTo={status.playground.shownTo} canChange={status.playground.canChange} onChanged={refresh} /></Suspense>
+          : <div className="empty"><h2>The Playground is not switched on</h2><p>It is shown only where the server sets it up, and the owner chooses who sees it.</p></div>)}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
-        {page !== 'activity' && page !== 'settings' && page !== 'companies' && !company && ready && (
+        {page !== 'activity' && page !== 'settings' && page !== 'companies' && page !== 'playground' && !company && ready && (
           <div className="empty">
             <h2>{guid ? 'That company was closed in Tally' : 'No company is open in Tally'}</h2>
             <p><a className="button" href="#companies">Choose, open or create a company <Key>F3</Key></a></p>

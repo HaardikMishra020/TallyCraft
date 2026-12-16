@@ -28,6 +28,8 @@ export type Status = {
   connector?: { paired: boolean; online: boolean } | null;
   /** Server mode: who is signed in. */
   account?: { name: string; owner: boolean } | null;
+  /** The Playground, when this person may see it (server/playground/routes.ts). shownTo: the owner's choice, on a site with accounts. */
+  playground?: { shownTo: 'owner' | 'everyone' | null; canChange: boolean } | null;
   companies: OpenCompany[]; unconfirmed: DraftView[]; unresolved: LogEntry[];
 };
 

@@ -23,7 +23,7 @@ export const duplicate: Category = {
   possible: (x, w) => x.kind === 'entry' && w.matchedBook.some((m) => m.paise === x.entry.paise && m.direction === x.entry.direction),
   unlikely: () => 'no entry the statement shows has the same amount',
   strategies: [
-    { key: 'sameDate', label: 'Same date', run: twinOf(true), said: (it) => it.evidence },
-    { key: 'closeDates', label: 'Dates close', run: twinOf(false), said: (it) => it.evidence },
+    { key: 'sameDate', label: 'Same date', run: twinOf(true), said: (it) => it.evidence, about: 'An entry the statement already shows has the same ledgers, amount and date: likely entered twice.' },
+    { key: 'closeDates', label: 'Dates close', run: twinOf(false), said: (it) => it.evidence, about: `The same, a few days apart (up to ${NEAR}).` },
   ],
 };

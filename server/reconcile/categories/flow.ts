@@ -10,7 +10,7 @@ import { Annotation, END, Send, START, StateGraph } from '@langchain/langgraph';
 import type { Item } from '../graph.ts';
 import { CATEGORIES } from './index.ts';
 import { NEAR, WIDE } from '../match.ts';
-import { amountOf, chainOf, itemFor, type Category, type CategoryKey, type Found, type Step, type Subject, type Tried, type Work } from './kit.ts';
+import { amountOf, chainOf, itemFor, type Shape, type Category, type CategoryKey, type Found, type Step, type Subject, type Tried, type Work } from './kit.ts';
 import { partyOf } from './party.ts';
 
 /** How many categories are tried side by side in one round. */
@@ -106,7 +106,7 @@ function build() {
     });
   }
   const keys = CATEGORIES.map((c) => c.key);
-  const b = g as unknown as { addEdge(a: string, b: string): void; addConditionalEdges(a: string, f: (s: F) => unknown, ends: string[]): void; compile(o: object): { invoke(s: object, o?: object): Promise<F> } };
+  const b = g as unknown as { addEdge(a: string, b: string): void; addConditionalEdges(a: string, f: (s: F) => unknown, ends: string[]): void; compile(o: object): { invoke(s: object, o?: object): Promise<F>; getGraph(): unknown } };
   b.addEdge(START, 'party');
   b.addEdge('party', 'categorize');
   b.addConditionalEdges('categorize', next, [...keys, 'finish']);
@@ -116,6 +116,10 @@ function build() {
   return b.compile({ checkpointer: false });
 }
 const flow = build();
+
+/** The item's graph and each category's chain of strategies, as LangGraph describes them: for drawing (server/playground/graphs.ts). */
+export const flowShape = (): Shape => flow.getGraph() as unknown as Shape;
+export const chainShape = (key: CategoryKey): Shape => chains.get(key)!.graph();
 
 /** Settles one item: the item as it will be checked and shown, and how it was found. */
 export async function settle(subject: Subject, work: Work): Promise<{ item: Item; found: Found }> {

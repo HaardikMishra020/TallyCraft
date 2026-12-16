@@ -15,5 +15,6 @@ export const tie: Category = {
   key: 'tie', label: 'Equal fits', on: 'line',
   possible: (x, w) => x.kind === 'line' && w.tieRows.has(x.row),
   unlikely: () => 'no two entries in Tally fit it equally',
-  strategies: [{ key: 'equal', label: 'Several entries fit equally', run: equalFits }],
+  strategies: [{ key: 'equal', label: 'Several entries fit equally', run: equalFits,
+    about: 'Several entries in Tally fit the line equally: the same amount and direction, within 3 days. None is picked: you choose.' }],
 };

@@ -35,7 +35,12 @@ export type Subject =
  * One way of settling an item in a category. Returns the item as it should be shown, or, when it found nothing, why not in a sentence (or
  * null): the next is tried. `said` puts what it found in a sentence for "How it decided"; without it, the item's reason is used.
  */
-export type Strategy = { key: string; label: string; run: (x: Subject, w: Work) => Item | string | null; said?: (it: Item) => string };
+export type Strategy = {
+  key: string; label: string;
+  /** What it looks for, in a sentence, for the Playground's drawing (server/playground/graphs.ts). */
+  about: string;
+  run: (x: Subject, w: Work) => Item | string | null; said?: (it: Item) => string;
+};
 
 export type CategoryKey = 'tie' | 'typo' | 'bills' | 'part' | 'unrecorded' | 'duplicate' | 'pending';
 /**
@@ -81,6 +86,9 @@ const Chain = Annotation.Root({
 });
 type C = typeof Chain.State;
 
+/** A compiled graph's own description of its nodes and edges (LangGraph's getGraph()), for drawing it (server/playground/graphs.ts). */
+export type Shape = { nodes: Record<string, { id: string }>; edges: { source: string; target: string; conditional?: boolean }[] };
+
 /**
  * One link of a chain: what it is called, and what it finds for the input. Nothing found: why not, in a sentence (or null): the next is
  * tried. `said`: what it found, in a sentence.
@@ -96,7 +104,7 @@ export type Chained<O> = { found: O | null; strategy: string; tried: string[]; s
  * something is found. Compiled once, without a checkpointer: it runs inside a node of another graph and keeps nothing. Used for every
  * category (chainOf) and for finding a line's party (party.ts).
  */
-export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: I): Promise<Chained<O>> } {
+export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: I): Promise<Chained<O>>; graph(): Shape } {
   if (!links.length) throw new Error(`The chain ${name} has no strategies.`);
   const g = new StateGraph(Chain);
   for (const l of links) {
@@ -109,7 +117,7 @@ export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: 
   }
   const keys = links.map((l) => l.key);
   // The node names are only known at run time, so the builder is driven through its untyped face; each edge is still checked by LangGraph.
-  const b = g as unknown as { addEdge(a: string, b: string): void; addConditionalEdges(a: string, f: (s: C) => string, ends: string[]): void; compile(o: object): { invoke(s: object): Promise<C> } };
+  const b = g as unknown as { addEdge(a: string, b: string): void; addConditionalEdges(a: string, f: (s: C) => string, ends: string[]): void; compile(o: object): { invoke(s: object): Promise<C>; getGraph(): Shape } };
   b.addEdge(START, keys[0]);
   keys.forEach((k, i) => {
     const next = keys[i + 1];
@@ -117,7 +125,7 @@ export function chain<I, O>(name: string, links: Link<I, O>[]): { invoke(input: 
     else b.addEdge(k, END);
   });
   const compiled = b.compile({ checkpointer: false });
-  return { invoke: async (input) => { const r = await compiled.invoke({ input }); return { found: (r.found ?? null) as O | null, strategy: r.strategy, tried: r.tried, steps: r.steps }; } };
+  return { graph: () => compiled.getGraph(), invoke: async (input) => { const r = await compiled.invoke({ input }); return { found: (r.found ?? null) as O | null, strategy: r.strategy, tried: r.tried, steps: r.steps }; } };
 }
 
 /** A category as a chain of its strategies, each given the item and the run's work. */

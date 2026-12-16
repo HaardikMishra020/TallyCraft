@@ -44,6 +44,7 @@ function settled(x: Subject, p: Party, combos: Combination[]): Item {
  */
 const when = (key: string, label: string, fits: (best: Combination) => boolean, none: string): Strategy => ({
   key, label, said: billsSaid,
+  about: `A set of up to 4 of the party's open bills that adds up to the amount ${none}. The best fit first, the others as choices.`,
   run: (x, w) => {
     const b = billWise(x);
     if (!b) return billsNot(x, w) || null;

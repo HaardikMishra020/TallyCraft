@@ -422,7 +422,8 @@ test('through the web service: reconciling and the bank import\'s Ask use the ve
     const first = await start(0);
     assert.equal(first.code, 200, JSON.stringify(first.body));
     assert.equal(first.body.items[0].group, 'unsure', 'no vectors yet');
-    for (let i = 0; i < 50 && !embedded.length; i++) await new Promise((r) => setTimeout(r, 20));
+    // Wait for the ledgers' vectors, not just any embedding: the line itself is looked up first, before the vectors are made.
+    for (let i = 0; i < 150 && !embedded.some((texts) => texts.some((t) => t.startsWith('Staff Welfare'))); i++) await new Promise((r) => setTimeout(r, 20));
     await new Promise((r) => setTimeout(r, 50));
     const again = await call('reconcile/start', { companyGuid: G, bankGuid: BANK, rows: [['02/12/2026', 'UPI/412345678901/CHAI POINT/XYZZY', '450.00', '', '99550.00'], ['02/12/2026', 'X', '1.00', '', '99549.00']], columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 });
     const it = again.body.items.find((x: any) => x.row === 2);

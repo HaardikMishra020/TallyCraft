@@ -26,6 +26,7 @@ import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
 import { reconcileRoutes } from './reconcile/routes.ts';
+import { PlaygroundAccess, playgroundOn, playgroundRoutes } from './playground/routes.ts';
 import { Knowledge, OWNER, type Closeness } from './knowledge/db.ts';
 import { sharedLayouts, sharedPayees } from './knowledge/shared.ts';
 
@@ -46,6 +47,8 @@ type Options = {
   secrets?: Secrets;
   /** Finding ledgers by meaning. Default: from the server settings (embed.ts); null turns it off. */
   embedder?: Embedder | null;
+  /** The Playground (docs/PLAYGROUND_PLAN.md). Default: from the server setting TALLY_CRAFT_PLAYGROUND. */
+  playground?: boolean;
 };
 
 const TYPES: Record<string, string> = {
@@ -71,6 +74,10 @@ export function createApp(config: Config, o: Options) {
   let signIn: SignIn | null = null;
   try { if (onServer) signIn = new SignIn(o.signInFile ?? path.join(o.keyDir, 'sign-in'), knowledge, o.now, o.secrets?.passwordHash); }
   catch (e) { knowledge.close(); throw e; } // a broken password hash stops the app, and the database file is let go
+
+  /** The Playground: on for this server, and then for the owner alone or for everyone, as the owner chose. On the laptop, for its one person. */
+  const playground = (o.playground ?? playgroundOn(process.env)) ? new PlaygroundAccess(path.join(dataDir, 'playground.json')) : null;
+  const playgroundFor = (user: number) => !!playground && (!signIn || user === OWNER || playground.shownTo === 'everyone');
 
   /** Knowledge shared by everyone, worked out from each person's own. Only on a server: on the laptop there is one person. */
   const shared = () => {
@@ -195,6 +202,7 @@ export function createApp(config: Config, o: Options) {
       tally: problem ? (client.state === 'ready' ? 'error' : client.state) : 'ready', problem, edition: settings.edition, assistant: assistant(),
       connector: relay ? { paired: relay.paired, online: relay.online } : null,
       account: signIn ? { name: signIn.nameFor(user), owner: user === OWNER } : null,
+      playground: playgroundFor(user) ? { shownTo: signIn ? playground!.shownTo : null, canChange: !!signIn && user === OWNER } : null,
       companies,
       unconfirmed: posting.unconfirmed(),
       unresolved: log.unresolved().filter((e) => !posting.has(e.recordId)),
@@ -233,6 +241,13 @@ export function createApp(config: Config, o: Options) {
     const [, , a, b, c] = url.pathname.split('/');
     if (a === 'bank') return bank(method, b, url, body);
     if (a === 'reconcile') return reconcile(method, b, url, body);
+    // Not there at all for someone who may not see it.
+    if (a === 'playground') {
+      if (!playgroundFor(user)) return undefined;
+      const out = playgroundRoutes({ access: playground!, owner: user === OWNER, accounts: !!signIn })(method, b, body);
+      if (method === 'POST') status = null;
+      return out;
+    }
     const day = (k: string) => {
       const v = url.searchParams.get(k) ?? '';
       if (!isDate(v)) throw new Refused('Choose a valid date.');

@@ -104,6 +104,7 @@ const embedder = {
 
 const practice = createApp(config, {
   webDir, signInFile: path.join(config.dataDir!, 'sign-in'), secrets: secretsFrom(), logFile: path.join(keep, 'approvals.jsonl'), settingsFile: path.join(keep, 'settings.json'), keyDir: keep, tallyTimeoutMs: 1500, readers: { claude: reader, groq: reader }, embedder,
+  playground: true, // the practice app shows every screen, the Playground's included
 });
 const appPort = await practice.listen();
 if (practice.setupCode) console.log(`First-time setup: open the site and enter this code to choose the password: ${practice.setupCode}`);

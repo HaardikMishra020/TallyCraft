@@ -1,0 +1,64 @@
+# Plan: the Playground (workflow builder and visualizer)
+
+Agreed with the user on 16 Dec 2026. A separate module, off unless switched on, where the app's LangGraph workflows can be seen, built
+from nodes on a canvas (as in n8n), run and compared with the built-in ones. A proof of concept for how such a builder would be made and
+used: it never changes Tally.
+
+## Decisions (the user's answers)
+
+| Question | Decision |
+|---|---|
+| Scope | Show the built-in flows (reconciliation, and each item's graph by category) and build new workflows. |
+| Libraries | React Flow (`@xyflow/react`, MIT) draws the canvas; `@dagrejs/dagre` (MIT) lays graphs out; LangGraph runs them. No n8n, Flowise or Langflow: separate apps with their own servers, and none runs the app's own steps. |
+| Nodes | The app's own steps only: read the statement and Tally, exact match, who it is with, each category with its strategies, arbitrate, branch, next round, the checker, human review, Ask the AI, end. No HTTP or code nodes. |
+| Tally | Read and suggest only. There is no node that writes, and a test proves a run sends nothing to Tally. |
+| Show or hide | A server setting, `TALLY_CRAFT_PLAYGROUND=1`, switches the module on (off by default). On a site with accounts the owner chooses "only me" or "everyone". Off: no menu item, and its routes answer as if they did not exist. |
+| Storage | Workflows as JSON in `data/tally-craft.db`, per person (a new migration), with export and import as a `.json` file. Run results stay in memory only. |
+| Real use | A sandbox: the real Reconcile keeps its fixed order in code (CLAUDE.md). The saved format is versioned so it could be used for real later. |
+| Run data | The same as Reconcile: a bank ledger of an open company and an uploaded statement; Tally is only read. |
+| AI | One "Ask the AI" node: today's reconcile agent, unchanged (same tools, masking, checks and notice), only when the person runs it. |
+| Run view | Live on the canvas (each node lights up, counts on the edges, click a node for its items and an item for "How it decided"), a results table, and a comparison with what the built-in Reconcile suggests for the same statement. |
+
+## Built from what exists
+
+- The built-in flows are drawn from LangGraph's own `getGraph()` on the compiled graphs (`server/playground/graphs.ts`), never redrawn by
+  hand, so the picture cannot drift from the code. A node that runs another graph (an item's graph, a category's chain of strategies) opens it.
+- Each node of the builder wraps the code the real features run (`server/reconcile/`), so a workflow made of the built-in steps in the
+  built-in order gives exactly what Reconcile gives: the same oracle idea as `test/categories.test.ts`.
+- Live progress comes from LangGraph's `stream()` events.
+
+## Phases
+
+| Phase | Delivers | Proven by |
+|---|---|---|
+| 1 | The switch and the owner's choice, the menu item, and the built-in flows drawn read-only | Each drawing matches `getGraph()`; off means no menu item and no routes |
+| 2 | Node registry, the saved JSON format, the compiler (JSON to `StateGraph`), a run with a results table | The built-in template gives exactly Reconcile's results; no writes to Tally |
+| 3 | The editor: palette, connecting, a settings panel per node, checks before a run, save, load, export, import | Browser checks in the practice app; bad workflows refused with a reason |
+| 4 | The live run view and the comparison with the built-in Reconcile | A changed workflow shows the expected differences |
+| 5 | The "Ask the AI" node | The agent's privacy tests, run through the node |
+
+Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format.
+
+## Watch
+
+- React Flow and dagre add about 150 KB to the web app, loaded only when the Playground is opened (a separate chunk).
+- An item's graph runs inside the reconciliation's "settle each item" step: drawn as a graph of its own that the step opens, rather than
+  nested on one canvas.
+- Workflows are per person, not per company: no node setting names a company; the company is chosen when a workflow runs.
+
+## As built (phase 1, 16 Dec 2026)
+
+- **Switch:** `TALLY_CRAFT_PLAYGROUND=1` (`playgroundOn` in `server/playground/routes.ts`; `Options.playground` for tests and the practice app).
+  Off: `status.playground` is null, there is no menu item, and `/api/playground/*` answers 404 like a route that does not exist. On the laptop it
+  shows for its one person. On a site, only the owner until they choose "Everyone on this site" on the page; kept in `data/playground.json`
+  (a file, not a migration: one setting for the site, nothing per person yet). Only the owner may change it.
+- **Graphs:** `server/playground/graphs.ts` takes every node and edge from `getGraph()` of the compiled graphs: `shape()` on the reconcile graph,
+  `flowShape()`, `partyShape()` and `chainShape(key)` from the categories. It only adds words (a label and a sentence per node, from each
+  strategy's new `about` and each category's strategies) and which node opens which graph. A node without words is an error, so a new node in
+  the code cannot be drawn without saying what it does. Tested: each drawing has exactly LangGraph's nodes and edges (`test/playground.test.ts`).
+- **Page:** `web/src/Playground.tsx`, its own chunk (React Flow and dagre, about 300 KB, 103 KB gzipped: more than the 150 KB guessed) loaded
+  only when the page is opened. dagre lays out top to bottom; an edge that closes a loop (arbitrate sending the next two categories out) is drawn
+  but left out of the layout, and a row of categories is kept in their order of precedence. Click a step for what it does; double-click, or
+  "Open its graph", for a step that runs a graph of its own; the path at the top goes back up.
+- **Found while building:** React Flow 13 reads a bare number as pixels for the fit's padding, and picks its colours with CSS `light-dark()`,
+  so the canvas is pinned to light (the app has no dark theme); the app's own button styles had to be undone for its zoom buttons.

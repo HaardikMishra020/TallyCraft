@@ -104,6 +104,8 @@ On the server, in a container (the `Dockerfile` here, Node 26):
   thread, and only while the server is quiet (1-minute load under 1.5 and at least 4 GB of memory free; otherwise it waits, and gives up after
   20 minutes). While answering it uses about 2.4 GB of memory and one CPU; the model is unloaded after each answer, so between answers it uses almost none.
   The image grows by about 80 MB (only Ollama's CPU parts are kept), and `/data` by the model's 2 GB.
+- **The Playground (off by default):** `TALLY_CRAFT_PLAYGROUND=1` adds a Playground page that draws the app's workflows (reconciling, and how
+  each line is settled) as graphs. Only the owner sees it at first and can open it to everyone in it. It only reads; nothing on it reaches Tally.
 - **Finding ledgers by meaning (off until measured):** `TALLY_CRAFT_MEANING_MODEL=bge-m3` with `TALLY_CRAFT_LOCAL_AI=1` also downloads that embedding
   model (about 1.2 GB) after the other, and Write then offers "Closest by meaning: Staff Welfare" when no ledger is called what you wrote. The ledger
   names and narrations are embedded on the server only; the database keeps the numbers, not the words. A narration counts only for the expense or

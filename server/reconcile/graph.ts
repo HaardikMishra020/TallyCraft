@@ -11,7 +11,7 @@ import type { BankType, Suggested } from '../bank/suggest.ts';
 import type { Bill, Ledger } from '../tally/client.ts';
 import { exactMatch, type Book } from './match.ts';
 import { settle } from './categories/flow.ts';
-import { blank, rupees, type Found, type Subject, type Work } from './categories/kit.ts';
+import { blank, rupees, type Found, type Shape, type Subject, type Work } from './categories/kit.ts';
 
 export type Confidence = 'high' | 'medium' | 'low';
 /** What the app proposes for an item. `clear`: the line and the entry are the same payment (Tally's Bank Date is set once that request is checked). */
@@ -229,5 +229,7 @@ export function reconcileGraph(record: (runId: number, s: { items: Item[]; decis
       await memory.deleteThread(thread);
     },
     forget: (thread: string) => memory.deleteThread(thread),
+    /** The fixed steps as LangGraph describes them, for drawing (server/playground/graphs.ts). */
+    shape: () => app.getGraph() as unknown as Shape,
   };
 }

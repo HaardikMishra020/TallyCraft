@@ -9,6 +9,7 @@ export const unrecorded: Category = {
   unlikely: () => 'who it is with is not known',
   strategies: [{
     key: 'on-account', label: 'On account to the party',
+    about: 'The party is known and no bill settles it: a new receipt or payment on account.',
     said: (it) => (it.proposal?.action === 'post' ? `nothing to settle, so a new ${it.proposal.type.toLowerCase()} on account` : it.reason),
     run: (x) => {
       if (x.kind !== 'line' || !x.party) return 'who it is with is not known';

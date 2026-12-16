@@ -59,6 +59,9 @@ const STRATEGIES: PartyStrategy[] = [
 const parties = chain<{ line: Line; s: Suggested; w: Work }, NonNullable<Found>>('party', STRATEGIES.map((p) => ({ key: p.key, label: p.label, run: (u) => p.run(u.line, u.s, u.w),
   said: (f) => ('party' in f ? f.party.who : f.fallback.reason) })));
 
+/** The party strategies as LangGraph describes them, for drawing (server/playground/graphs.ts). */
+export const partyShape = () => parties.graph();
+
 /**
  * The party of a line: `party` when one is found; otherwise `fallback`, the item to show if no category finds anything either (the date is
  * not allowed, nobody found, or a few ledgers close by meaning to choose from). `tried`: the party strategies run, in order.

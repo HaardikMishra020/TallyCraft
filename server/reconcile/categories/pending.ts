@@ -23,8 +23,8 @@ export const pending: Category = {
   possible: (x) => x.kind === 'entry',
   unlikely: () => '',
   strategies: [
-    { key: 'cheque', label: 'A cheque the bank has not cleared', run: when((b) => cheque(b), 'no 6-digit cheque number on it') },
-    { key: 'late', label: 'Near the end of the month', run: when((b, w) => late(b, w.periodTo), 'more than 7 days before the end of the period') },
-    { key: 'check', label: 'Not on this statement: check it', run: when(() => true, '') },
+    { key: 'cheque', label: 'A cheque the bank has not cleared', about: 'It carries a 6-digit cheque number: left pending for next month.', run: when((b) => cheque(b), 'no 6-digit cheque number on it') },
+    { key: 'late', label: 'Near the end of the month', about: 'Within 7 days of the period\'s end: likely clears next month.', run: when((b, w) => late(b, w.periodTo), 'more than 7 days before the end of the period') },
+    { key: 'check', label: 'Not on this statement: check it', about: 'Anything else the statement does not show: left pending, and worth a look.', run: when(() => true, '') },
   ],
 };
