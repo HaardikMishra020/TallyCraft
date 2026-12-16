@@ -730,3 +730,37 @@ dialog form { display: grid; gap: 14px; }
 .pg-results td:last-child { min-width: 160px; }
 .pg-list button[aria-pressed='true'] small { color: inherit; opacity: .85; }
 .pg-results td:nth-child(2), .pg-results td:nth-child(3) { white-space: nowrap; }
+/* The Playground's editor (PlaygroundEditor.tsx): the bars above the canvas, the checks, the exits on each step, and the settings panel. */
+.pg-editor { display: grid; gap: 10px; }
+.pg-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+.pg-bar .field { min-width: 260px; }
+.pg-palette { align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.pg-palette select { width: auto; }
+.pg-bar-label { color: var(--soft); font-weight: 600; font-size: 14px; }
+.pg-bar-gap { flex: 1; }
+.pg-checks { padding: 10px 14px; border-radius: 9px; background: var(--hover); font-size: 15px; }
+.pg-checks.good { background: var(--good-bg); color: var(--good); }
+.pg-checks.bad { background: var(--bad-bg); color: var(--bad); }
+.pg-checks ul { margin: 6px 0 0; padding-left: 20px; }
+.pg-checks button.link { color: inherit; text-align: left; text-decoration: underline; font-weight: 450; }
+.pg-node.edit { cursor: grab; }
+.pg-node.bad { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad-bg); }
+.pg-node.on.bad { outline-color: var(--bad); }
+.pg-ports { display: flex; justify-content: space-around; margin-top: 2px; color: var(--soft); font-size: 11px; }
+.pg-node.edit .react-flow__handle { opacity: 1; pointer-events: auto; width: 11px; height: 11px; border: 2px solid var(--card); background: var(--plum); }
+.pg-node.edit .react-flow__handle-top { background: var(--edge); }
+.pg-node.start.edit .react-flow__handle, .pg-node.end.edit .react-flow__handle { background: var(--mag); }
+.pg-canvas.editing .react-flow__edge.on path, .pg-canvas .react-flow__edge.selected path { stroke: var(--mag); stroke-width: 2.5; }
+.pg-canvas.editing .react-flow__edge:hover path { stroke: var(--plum); }
+.pg-side .field { margin: 0 0 10px; }
+.pg-side select { width: 100%; }
+.pg-strategies { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
+.pg-strategies legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
+.pg-strategies label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; font-weight: 400; }
+.pg-strategies label input { margin-top: 3px; }
+.pg-strategies span { display: grid; gap: 1px; }
+.pg-strategies small { color: var(--soft); font-size: 13px; line-height: 1.3; }
+.pg-help { display: grid; gap: 8px; margin: 0; padding-left: 18px; font-size: 14px; }
+/* While a connection is dragged, a step's target handle covers it, so a drop anywhere on the step connects. */
+.pg-node.edit .react-flow__handle.pg-drop { top: 0; left: 0; width: 100%; height: 100%; transform: none; border-radius: inherit; border: 2px dashed var(--mag); background: transparent; }
+.pg-node.edit .react-flow__handle.pg-drop.connectingto, .pg-node.edit .react-flow__handle.pg-drop.valid { background: color-mix(in srgb, var(--mag) 12%, transparent); }

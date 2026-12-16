@@ -15,38 +15,10 @@ import { unmatched } from '../reconcile/categories/flow.ts';
 import { chainOf, itemFor, type Category, type CategoryKey, type Found, type Shape, type Step, type Subject, type Work } from '../reconcile/categories/kit.ts';
 import { partyOf } from '../reconcile/categories/party.ts';
 
-export const VERSION = 1;
-export type NodeType = 'start' | 'party' | 'category' | 'branch' | 'end';
-/** What a branch looks at: a statement line or an entry in Tally; money coming in or going out. */
-export type BranchOn = 'kind' | 'direction';
-export type WorkflowNode = {
-  id: string; type: NodeType;
-  /** A category node: which category, and which of its strategies run, in the category's own order. */
-  category?: CategoryKey; strategies?: string[];
-  on?: BranchOn;
-  /** Where the editor last put it (phase 3); the layout is worked out when absent. */
-  x?: number; y?: number;
-};
-/** From one node's exit (`port`) to the next node. */
-export type WorkflowEdge = { from: string; port: string; to: string };
-export type Workflow = { version: typeof VERSION; nodes: WorkflowNode[]; edges: WorkflowEdge[] };
+import { NODE_TYPES, PORT_WORDS, portsOf, VERSION, type Workflow, type WorkflowEdge, type WorkflowNode } from './shape.ts';
 
-/** The kinds of node, with their exits: what the palette offers (phase 3) and what the page draws. */
-export const NODE_TYPES: Record<NodeType, { label: string; about: string }> = {
-  start: { label: 'Start', about: 'An item left after the exact matches: a statement line, or an entry in Tally the statement does not show.' },
-  party: { label: 'Who it is with', about: 'For a statement line: who the money is with, from your rules, past decisions, names in the narration, then by meaning. An entry in Tally passes straight on.' },
-  category: { label: 'Category', about: 'Tries the chosen strategies of one category, in order. "found" when one finds an answer; "nothing" when none does, or the category cannot apply.' },
-  branch: { label: 'Branch', about: 'Sends the item one way or the other: a statement line or an entry in Tally, or money coming in or going out.' },
-  end: { label: 'End', about: 'The answer found, if any. Otherwise the item is left for you to choose, with what "Who it is with" said.' },
-};
-const BRANCH_PORTS: Record<BranchOn, string[]> = { kind: ['line', 'entry'], direction: ['in', 'out'] };
-/** The exits of a node, in the order they are drawn. */
-export function portsOf(n: WorkflowNode): string[] {
-  if (n.type === 'end') return [];
-  if (n.type === 'category') return ['found', 'nothing'];
-  if (n.type === 'branch') return BRANCH_PORTS[n.on ?? 'kind'] ?? [];
-  return ['next'];
-}
+export { NODE_TYPES, PORT_WORDS, portsOf, VERSION } from './shape.ts';
+export type { BranchOn, NodeType, Workflow, WorkflowEdge, WorkflowNode } from './shape.ts';
 
 /** The built-in Reconcile as a workflow: every category in its order of precedence, with all its strategies. */
 export function template(): Workflow {
@@ -65,7 +37,7 @@ const byKey = new Map<CategoryKey, Category>(CATEGORIES.map((c) => [c.key, c]));
 /** What a person sees for a node in a sentence: "Settles bills", "Branch (line or entry)". */
 export function labelOf(n: WorkflowNode): string {
   if (n.type === 'category') return byKey.get(n.category!)?.label ?? 'Category';
-  if (n.type === 'branch') return n.on === 'direction' ? 'Branch: money in or out' : 'Branch: line or entry';
+  if (n.type === 'branch') return n.on === 'direction' ? 'Money in or out?' : 'Line or entry?';
   return NODE_TYPES[n.type]?.label ?? n.type;
 }
 
@@ -119,7 +91,7 @@ export function validate(raw: unknown): { workflow: Workflow | null; problems: s
     if (!a || !b) { problems.push(`A connection from "${from.slice(0, 40)}" to "${to.slice(0, 40)}" joins a node that is not there.`); continue; }
     if (!portsOf(a).includes(port)) { problems.push(`${name(from)} has no exit "${port.slice(0, 40)}".`); continue; }
     if (b.type === 'start') { problems.push(`Nothing may lead back to Start (from ${name(from)}).`); continue; }
-    if (out.get(from)?.has(port)) { problems.push(`${name(from)} has two connections from "${port}": one only.`); continue; }
+    if (out.get(from)?.has(port)) { problems.push(`${name(from)} has two connections from "${PORT_WORDS[port]}": one only.`); continue; }
     out.set(from, (out.get(from) ?? new Map()).set(port, to));
     edges.push({ from, port, to });
   }
@@ -129,7 +101,7 @@ export function validate(raw: unknown): { workflow: Workflow | null; problems: s
   if (starts.length !== 1) problems.push(starts.length ? 'A workflow has one Start.' : 'A workflow needs a Start.');
   if (!nodes.some((n) => n.type === 'end')) problems.push('A workflow needs an End.');
   for (const n of nodes) {
-    for (const p of portsOf(n)) if (!out.get(n.id)?.has(p)) problems.push(`${name(n.id)} has nothing connected to "${p}".`);
+    for (const p of portsOf(n)) if (!out.get(n.id)?.has(p)) problems.push(`${name(n.id)} has nothing connected to "${PORT_WORDS[p]}".`);
     // An answer found is the answer: it goes to an End, never through another category that could find a second one.
     if (n.type === 'category' && out.get(n.id)?.get('found') && of.get(out.get(n.id)!.get('found')!)!.type !== 'end') problems.push(`${name(n.id)}: "found" must lead to an End.`);
   }

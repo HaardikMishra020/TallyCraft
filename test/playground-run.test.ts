@@ -74,8 +74,8 @@ test('a workflow is checked before it is saved or run, and each problem is said 
   assert.match(problemsOf({ ...w, nodes: [...w.nodes, { id: 'x', type: 'post' }] })[0], /unknown kind/, 'no node that writes, or any other');
   assert.match(problemsOf({ ...w, nodes: w.nodes.map((n) => (n.id === 'bills' ? { ...n, strategies: ['nope'] } : n)) }).join(' '), /no strategy called "nope".*no strategy chosen/);
   assert.match(problemsOf({ ...w, nodes: w.nodes.map((n) => (n.id === 'bills' ? { ...n, category: 'guess' } : n)) })[0], /names no category/);
-  assert.match(problemsOf({ ...w, edges: w.edges.filter((e) => !(e.from === 'bills' && e.port === 'nothing')) })[0], /"bills" \(Settles bills\) has nothing connected to "nothing"/);
-  assert.match(problemsOf({ ...w, edges: [...w.edges, { from: 'bills', port: 'nothing', to: 'end' }] })[0], /two connections from "nothing"/);
+  assert.match(problemsOf({ ...w, edges: w.edges.filter((e) => !(e.from === 'bills' && e.port === 'nothing')) })[0], /"bills" \(Settles bills\) has nothing connected to "found nothing"/);
+  assert.match(problemsOf({ ...w, edges: [...w.edges, { from: 'bills', port: 'nothing', to: 'end' }] })[0], /two connections from "found nothing"/);
   assert.match(problemsOf({ ...w, edges: w.edges.map((e) => (e.from === 'bills' && e.port === 'found' ? { ...e, to: 'part' } : e)) })[0], /"found" must lead to an End/);
   assert.match(problemsOf({ ...w, edges: w.edges.map((e) => (e.from === 'part' && e.port === 'nothing' ? { ...e, to: 'tie' } : e)) })[0], /round in a circle/);
   assert.match(problemsOf({ ...w, edges: [...w.edges, { from: 'end', port: 'next', to: 'party' }] })[0], /has no exit "next"/);

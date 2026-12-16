@@ -88,3 +88,30 @@ Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format
   (`BankImport` with `run`) and then shows the results table with "How it decided" and the path for each item.
 - **Proof:** the template against the built-in `settle` on 150 generated cases of every category and strategy (`PLAYGROUND_ALL=1` for 450),
   a whole run against Reconcile's checker, and through the routes against `reconcile/start` on the same statement with no Tally writes.
+
+## As built (phase 3, 16 Dec 2026)
+
+- **Editor** (`web/src/PlaygroundEditor.tsx`): "Edit" on a saved workflow, "Edit a copy" on the built-in one, "Copy", "New workflow" (Start to
+  End) and "Import a workflow…" all open it. The bar above the canvas adds the app's own steps (Who it is with, a category, Branch, End); with a
+  step chosen, the new one goes after it: on its free exit, or in between it and what came next, with the steps below moved down to make room.
+  A new category's "found" goes to an End at once, and so does its "found nothing" when nothing came after, so most additions pass the checks
+  straight away.
+- **Connecting:** each exit is its own handle along a step's bottom, labelled. Drag from one onto any part of another step (the whole step takes
+  the drop while a connection is dragged, not only React Flow's small handle); drag a connection's end to move it. One connection per exit:
+  a new one replaces the old. Nothing may lead to Start or to the step itself.
+- **Settings panel:** for a step, its category and strategies (always tried in the category's own order), what a branch looks at, and where
+  each exit leads, as dropdowns, so everything the mouse does can be done with the keyboard; for a connection, where it leads and removing it.
+  Delete removes the chosen step or connection (never Start). Undo and redo (Ctrl+Z, Ctrl+Y) cover every change, positions included; "Tidy up"
+  lays the steps out again.
+- **Checks:** the server's `validate`, a moment after each change (`POST playground/check`, which saves nothing). The problems are listed above
+  the canvas; a click on one chooses the step it names, and those steps are outlined in red. Save and "Run on a statement" stay off until it
+  passes. A run from the editor runs the workflow as it is, saved or not; "Back to the editor" returns to it unchanged.
+- **Unsaved changes** are kept only in the browser tab (`sessionStorage`), never on the server: a saved workflow's by its number, a new one's by
+  what it started from, so opening another never replaces them. They come back when it is opened again ("Your unsaved changes from before were
+  brought back."), and go on saving or "Discard changes".
+- **Import** opens the file in the editor unsaved, with only a workflow's own fields kept, so what is wrong with it is shown there and fixed
+  before it can be saved. Export is unchanged.
+- **Shared with the server:** `server/playground/shape.ts` holds the kinds of node, their exits and the exits' words, with no LangGraph, so the
+  editor uses the same ones (`web/src/workflowEdit.ts`, the editor's changes without React, tested in `test/playground-edit.test.ts` against
+  `validate`). The checks now name exits in words ("found nothing", "an entry in Tally") and branches as the canvas does ("Line or entry?").
+- **Found while building:** React Flow 13 passes node changes as a `NodeChangeset` (`applyTo`), not the array its own docs still show.
