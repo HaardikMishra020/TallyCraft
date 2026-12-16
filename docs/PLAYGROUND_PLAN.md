@@ -62,3 +62,29 @@ Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format
   "Open its graph", for a step that runs a graph of its own; the path at the top goes back up.
 - **Found while building:** React Flow 13 reads a bare number as pixels for the fit's padding, and picks its colours with CSS `light-dark()`,
   so the canvas is pinned to light (the app has no dark theme); the app's own button styles had to be undone for its zoom buttons.
+
+## As built (phase 2, 16 Dec 2026)
+
+- **What a workflow decides:** how each line or entry left after the exact matches is settled. The run's own steps stay fixed and the same as
+  Reconcile's: load (`loadStatement`, taken out of `reconcile/routes.ts`), the exact matches (`exactStep`, taken out of `graph.ts`), each item
+  through the workflow, then the checker on everything (`check`). So every suggestion of a workflow passes the same checker as Reconcile's.
+- **Nodes** (`server/playground/workflow.ts`): Start, Who it is with (the party chain), Category (one of the seven, with the strategies to try,
+  always in the category's own order), Branch (on line or entry, or on money in or out) and End. Exits: a category leaves by "found" (which must
+  lead to an End) or "found nothing"; a branch by its two answers; the rest by "next". Not built, from the first plan: an Arbitrate node and a
+  "next round" node. The built-in flow tries categories one at a time in order of precedence, which `test/playground-run.test.ts` shows gives
+  the same results, so a chain is enough.
+- **Saved format:** `{ version: 1, nodes: [{ id, type, category?, strategies?, on?, x?, y? }], edges: [{ from, port, to }] }`. `validate()`
+  checks it before it is saved or run and answers in sentences: at most 60 nodes and 200 edges, known types, categories and strategies, one Start,
+  an End, every exit connected once, nothing back to Start, no loops, every node reachable. Unknown fields are dropped. A workflow that does
+  not pass is not saved (the first plan allowed saving a broken one; the editor in phase 3 may need a draft kept in the browser instead).
+- **Compiler:** `compile()` makes a LangGraph `StateGraph` with one node per workflow node (`n_<id>`) and conditional edges on the exit taken.
+  A category of the wrong kind for the item passes it on without a step in "How it decided"; one that cannot apply says so ("Ruled out").
+- **Run** (`server/playground/run.ts`, `POST /api/playground/run`): one at a time on the server, reads Tally only, records no reconciliation and
+  keeps nothing. Each item comes back with the nodes it went through (`path`). The narrations stay in the browser, which shows them in the table.
+- **Stored:** a new migration adds `playground_workflows` (person, name, the JSON, times); at most 50 a person; only the person who saved one can
+  open, change or delete it, and removing a person removes theirs.
+- **Page:** "The built-in workflows" (phase 1) and "Your workflows": the built-in Reconcile as a template, the person's own, save a copy, export
+  and import as JSON, delete, and "Run on a statement", which reuses the Reconcile page's choice of bank, file and columns
+  (`BankImport` with `run`) and then shows the results table with "How it decided" and the path for each item.
+- **Proof:** the template against the built-in `settle` on 150 generated cases of every category and strategy (`PLAYGROUND_ALL=1` for 450),
+  a whole run against Reconcile's checker, and through the routes against `reconcile/start` on the same statement with no Tally writes.

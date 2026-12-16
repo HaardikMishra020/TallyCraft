@@ -25,7 +25,7 @@ import { Relay } from './tally/relay.ts';
 import { NoReply, NotSent, Transport } from './tally/transport.ts';
 import type { ReportName } from './tally/catalog.ts';
 import { bankRoutes } from './bank/routes.ts';
-import { reconcileRoutes } from './reconcile/routes.ts';
+import { reconcileRoutes, type Deps as ReconcileDeps } from './reconcile/routes.ts';
 import { PlaygroundAccess, playgroundOn, playgroundRoutes } from './playground/routes.ts';
 import { Knowledge, OWNER, type Closeness } from './knowledge/db.ts';
 import { sharedLayouts, sharedPayees } from './knowledge/shared.ts';
@@ -228,14 +228,17 @@ export function createApp(config: Config, o: Options) {
     },
   });
 
-  const reconcile = reconcileRoutes({
+  const reconcileDeps: ReconcileDeps = {
     client, edition: () => settings.edition, knowledge: knowledge.as(user), shared, refreshMeaning, meantFor,
     ai: async (chosen) => {
       const key = await keyFor(provider);
       if (chosen !== provider) throw new Refused('The AI provider was changed. Check the new one, then try again.');
       return { reader: reader(provider!), key, id: provider!, name: list[provider!]!.name };
     },
-  });
+  };
+  const reconcile = reconcileRoutes(reconcileDeps);
+  /** The Playground's routes for this person, when they may see it; its workflows run on the same reading of Tally as Reconcile. */
+  const playgroundApi = playground ? playgroundRoutes({ access: playground, owner: user === OWNER, accounts: !!signIn, knowledge: knowledge.as(user), reconcile: reconcileDeps }) : null;
 
   async function api(method: string, url: URL, body: any, host = ''): Promise<unknown> {
     const [, , a, b, c] = url.pathname.split('/');
@@ -244,8 +247,8 @@ export function createApp(config: Config, o: Options) {
     // Not there at all for someone who may not see it.
     if (a === 'playground') {
       if (!playgroundFor(user)) return undefined;
-      const out = playgroundRoutes({ access: playground!, owner: user === OWNER, accounts: !!signIn })(method, b, body);
-      if (method === 'POST') status = null;
+      const out = await playgroundApi!(method, b, url, body);
+      if (method === 'POST' && b === 'shown-to') status = null;
       return out;
     }
     const day = (k: string) => {
@@ -451,7 +454,7 @@ export function createApp(config: Config, o: Options) {
         const sent = Buffer.from(String(req.headers['x-app-token'] ?? ''));
         if (sent.length !== token.length || !timingSafeEqual(sent, Buffer.from(token))) return fail(401, 'The app was restarted. Reload this page.');
         const user = signIn?.userOf(req.headers.cookie) ?? OWNER;
-        const body = req.method === 'POST' ? await readJson(req, url.pathname === '/api/bank/read' ? 3_000_000 : 200_000) : null;
+        const body = req.method === 'POST' ? await readJson(req, url.pathname === '/api/bank/read' || url.pathname === '/api/playground/run' ? 3_000_000 : 200_000) : null;
         const [, , a, b] = url.pathname.split('/');
         const result = a === 'people' ? accounts(user, req.method ?? '', b, body) : await deskFor(user).api(req.method ?? '', url, body, req.headers.host ?? '');
         if (signIn && result && typeof result === 'object' && 'cookie' in result) { // a new password: this device stays signed in

@@ -11,15 +11,15 @@ import { learned, trustOf } from '../knowledge/learn.ts';
 import type { SharedPayee } from '../knowledge/shared.ts';
 import { localToday, Refused } from '../posting.ts';
 import type { Ledger, TallyClient } from '../tally/client.ts';
-import { reconcileGraph, type Applied, type Decided, type Item, type Proposal } from './graph.ts';
-import { bookOf, NEAR, WIDE } from './match.ts';
+import { reconcileGraph, type Applied, type Decided, type Item, type Loaded, type Proposal } from './graph.ts';
+import { bookOf, NEAR, WIDE, type Book } from './match.ts';
 import { lowered, recordOf, savedChoices, summaryOf, trailFor } from './trail.ts';
 import { askAgent, itemFrom, jobFor, MAX_ITEMS } from './agent.ts';
 import { check } from './graph.ts';
 import { Live, recorder, watchOk } from './steps.ts';
 import { categorySteps } from './categories/summary.ts';
 
-type Deps = {
+export type Deps = {
   client: TallyClient; edition: () => Edition; knowledge: Mine; shared: () => { payees: SharedPayee[] };
   /** The AI provider the person chose, with its key, or a refusal; as for the bank import's Ask. */
   ai: (provider: unknown) => Promise<{ reader: Reader; key: string; id: string; name: string }>;
@@ -49,6 +49,76 @@ function proposalOf(p: any): Proposal | null {
 }
 const idOk = (id: unknown): id is string => typeof id === 'string' && /^(row:\d{1,6}|tally:[\w-]{1,100})$/.test(id);
 
+/**
+ * Reads a statement and what Tally holds near it, for one bank ledger: the work a reconciliation is given (graph.ts `Loaded`). Reads only: Tally,
+ * and the person's own knowledge (rules, decisions, earlier runs). Shared with the Playground (server/playground/), which runs its own workflows
+ * on exactly the same work, so the two can be compared.
+ */
+export async function loadStatement(d: Deps, body: any, rec: Pick<ReturnType<typeof recorder>, 'add'>) {
+  const t0 = Date.now();
+  const guid = String(body?.companyGuid ?? '');
+  const { rows, read } = statementOf(body);
+  if (!read.lines.length) throw new Refused('No lines were read from the statement. Check the columns.');
+  if (read.problems.length) throw new Refused('Some rows of the statement could not be read. Fix the columns in Bank import first, then reconcile.');
+  if (read.balance?.brokenAt != null) throw new Refused('The statement\'s balance does not add up. Check the columns first, then reconcile.');
+  const ledgers = await d.client.ledgers(guid);
+  const bank = ledgers.find((l) => l.guid === body?.bankGuid && l.kind === 'bank');
+  if (!bank) throw new Refused('Choose the bank ledger this statement belongs to.');
+  const company = await d.client.company(guid);
+  const today = localToday();
+  const lines = read.lines;
+  const period = { from: read.period?.from ?? lines[0].date, to: read.period?.to ?? lines[lines.length - 1].date };
+  if (period.to > today) throw new Refused('The statement ends after today. Check the dates.');
+
+  // What this ledger's earlier runs left pending is looked at again: a cheque issued last month may clear on this statement.
+  const runs = d.knowledge.reconRuns(guid, bank.guid);
+  const carried = new Set<string>();
+  for (const r of runs.filter((x) => x.periodTo < period.from && x.closed)) {
+    const last = new Map<string, string>();
+    for (const t of d.knowledge.reconTrailOf(r.id)) if (t.item.startsWith('tally:')) last.set(t.item.slice(6), t.decision);
+    for (const [g, decision] of last) if (decision === 'pending') carried.add(g);
+  }
+  const from = shift(period.from, carried.size ? -92 : -WIDE);
+  const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, shift(period.to, NEAR) > today ? today : shift(period.to, NEAR));
+  // An entry Tally shows reconciled before this statement began (its Bank Date, R31) cannot be on it.
+  const book = bookOf(vouchers, bank.name).filter((b) => (b.date >= shift(period.from, -WIDE) || carried.has(b.guid)) && !(b.bankDate && b.bankDate < period.from));
+  rec.add({ kind: 'workflow', step: 'Read Tally', count: book.length, ms: Date.now() - t0,
+    outcome: `${book.length} entr${book.length === 1 ? 'y' : 'ies'} of ${bank.name} near the statement's ${lines.length} line${lines.length === 1 ? '' : 's'}${carried.size ? `, and ${carried.size} left pending before` : ''}` });
+
+  // The person's own record: a way of finding they often changed is no longer called likely.
+  const record = recordOf(runs.filter((r) => r.closed).map((r) => d.knowledge.reconTrailOf(r.id)));
+  const decisions = d.knowledge.decisions(guid);
+  const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
+  let t = Date.now();
+  const suggested = suggest(lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
+  const placed = suggested.filter((x) => x.counterGuid).length;
+  rec.add({ kind: 'workflow', step: 'Placed lines', count: placed, ms: Date.now() - t, outcome: `${placed} of ${lines.length} placed by names, rules and what it learned` });
+  t = Date.now();
+  const [receivable, payable] = [await d.client.openBills(guid, 'Receipt', period.to, today), await d.client.openBills(guid, 'Payment', period.to, today)];
+  rec.add({ kind: 'workflow', step: 'Read open bills', count: receivable.length + payable.length, ms: Date.now() - t, outcome: `${receivable.length} to receive, ${payable.length} to pay` });
+  t = Date.now();
+  // Lines nothing placed are looked up by meaning on this server (assistant/meaning.ts): only by the app, never sent to an AI or kept.
+  d.refreshMeaning?.(guid, ledgers);
+  const unplaced = suggested.filter((s) => !s.counterGuid && s.state !== 'date').map((s) => ({ row: s.row, text: queryOf(s.key, s.narration) })).filter((x) => x.text);
+  const scores = await d.meantFor?.(guid, unplaced.map((x) => x.text));
+  const meant = scores ? new Map(unplaced.flatMap((x) => (scores.get(x.text) ? [[x.row, scores.get(x.text)!] as const] : []))) : undefined;
+  if (scores) rec.add({ kind: 'workflow', step: 'Looked up by meaning', count: meant!.size, ms: Date.now() - t, outcome: `${unplaced.length} line${unplaced.length === 1 ? '' : 's'} looked up on this server` });
+
+  // Tally's bank balance on the statement's last day: today's, less what moved after it. Never a period with a ledger list (R23).
+  const after = period.to < today ? bookOf(await d.client.vouchers(guid, shift(period.to, 1), today), bank.name) : [];
+  const tallyClosing = bank.balance == null ? null : bank.balance + after.reduce((s, b) => s + (b.direction === 'in' ? b.paise : -b.paise), 0);
+
+  const loaded: Loaded = {
+    lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
+    suggested, receivable, payable, periodTo: period.to, lowered: lowered(record), meant,
+  };
+  return { guid, rows, read, lines, ledgers, bank, company, period, carried, book, loaded, tallyClosing };
+}
+
+/** An entry from before the statement shows only when it was carried as pending, or it matched a line here. */
+export const shownOf = (items: Item[], book: Book[], carried: Set<string>, periodFrom: string) =>
+  items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < periodFrom));
+
 export function reconcileRoutes(d: Deps) {
   // Only what is new is added, so a review after a save, or the same file reviewed again, does not repeat a step (trail.ts).
   const write = (runId: number, s: { items: Item[]; decisions: Decided[]; results: Applied[] }) => {
@@ -62,73 +132,17 @@ export function reconcileRoutes(d: Deps) {
 
   async function start(body: any) {
     const rec = recorderFor(body);
-    const t0 = Date.now();
-    const guid = String(body?.companyGuid ?? '');
-    const { rows, read } = statementOf(body);
-    if (!read.lines.length) throw new Refused('No lines were read from the statement. Check the columns.');
-    if (read.problems.length) throw new Refused('Some rows of the statement could not be read. Fix the columns in Bank import first, then reconcile.');
-    if (read.balance?.brokenAt != null) throw new Refused('The statement\'s balance does not add up. Check the columns first, then reconcile.');
-    const ledgers = await d.client.ledgers(guid);
-    const bank = ledgers.find((l) => l.guid === body?.bankGuid && l.kind === 'bank');
-    if (!bank) throw new Refused('Choose the bank ledger this statement belongs to.');
-    const company = await d.client.company(guid);
-    const today = localToday();
-    const lines = read.lines;
-    const period = { from: read.period?.from ?? lines[0].date, to: read.period?.to ?? lines[lines.length - 1].date };
-    if (period.to > today) throw new Refused('The statement ends after today. Check the dates.');
-
-    // What this ledger's earlier runs left pending is looked at again: a cheque issued last month may clear on this statement.
-    const runs = d.knowledge.reconRuns(guid, bank.guid);
-    const carried = new Set<string>();
-    for (const r of runs.filter((x) => x.periodTo < period.from && x.closed)) {
-      const last = new Map<string, string>();
-      for (const t of d.knowledge.reconTrailOf(r.id)) if (t.item.startsWith('tally:')) last.set(t.item.slice(6), t.decision);
-      for (const [g, decision] of last) if (decision === 'pending') carried.add(g);
-    }
-    const from = shift(period.from, carried.size ? -92 : -WIDE);
-    const vouchers = await d.client.vouchers(guid, from < company.booksFrom ? company.booksFrom : from, shift(period.to, NEAR) > today ? today : shift(period.to, NEAR));
-    // An entry Tally shows reconciled before this statement began (its Bank Date, R31) cannot be on it.
-    const book = bookOf(vouchers, bank.name).filter((b) => (b.date >= shift(period.from, -WIDE) || carried.has(b.guid)) && !(b.bankDate && b.bankDate < period.from));
-    rec.add({ kind: 'workflow', step: 'Read Tally', count: book.length, ms: Date.now() - t0,
-      outcome: `${book.length} entr${book.length === 1 ? 'y' : 'ies'} of ${bank.name} near the statement's ${lines.length} line${lines.length === 1 ? '' : 's'}${carried.size ? `, and ${carried.size} left pending before` : ''}` });
-
-    // The person's own record: a way of finding they often changed is no longer called likely.
-    const record = recordOf(runs.filter((r) => r.closed).map((r) => d.knowledge.reconTrailOf(r.id)));
-    const decisions = d.knowledge.decisions(guid);
-    const shared = new Map(d.shared().payees.map((p) => [`${p.direction}|${p.key}`, p]));
-    let t = Date.now();
-    const suggested = suggest(lines, { company, ledgers, bank, edition: d.edition(), today, rules: d.knowledge.rules(guid), vouchers, learned: learned(decisions, Date.now()), trust: trustOf(decisions), shared });
-    const placed = suggested.filter((x) => x.counterGuid).length;
-    rec.add({ kind: 'workflow', step: 'Placed lines', count: placed, ms: Date.now() - t, outcome: `${placed} of ${lines.length} placed by names, rules and what it learned` });
-    t = Date.now();
-    const [receivable, payable] = [await d.client.openBills(guid, 'Receipt', period.to, today), await d.client.openBills(guid, 'Payment', period.to, today)];
-    rec.add({ kind: 'workflow', step: 'Read open bills', count: receivable.length + payable.length, ms: Date.now() - t, outcome: `${receivable.length} to receive, ${payable.length} to pay` });
-    t = Date.now();
-    // Lines nothing placed are looked up by meaning on this server (assistant/meaning.ts): only by the app, never sent to an AI or kept.
-    d.refreshMeaning?.(guid, ledgers);
-    const unplaced = suggested.filter((s) => !s.counterGuid && s.state !== 'date').map((s) => ({ row: s.row, text: queryOf(s.key, s.narration) })).filter((x) => x.text);
-    const scores = await d.meantFor?.(guid, unplaced.map((x) => x.text));
-    const meant = scores ? new Map(unplaced.flatMap((x) => (scores.get(x.text) ? [[x.row, scores.get(x.text)!] as const] : []))) : undefined;
-    if (scores) rec.add({ kind: 'workflow', step: 'Looked up by meaning', count: meant!.size, ms: Date.now() - t, outcome: `${unplaced.length} line${unplaced.length === 1 ? '' : 's'} looked up on this server` });
-
-    // Tally's bank balance on the statement's last day: today's, less what moved after it. Never a period with a ledger list (R23).
-    const after = period.to < today ? bookOf(await d.client.vouchers(guid, shift(period.to, 1), today), bank.name) : [];
-    const tallyClosing = bank.balance == null ? null : bank.balance + after.reduce((s, b) => s + (b.direction === 'in' ? b.paise : -b.paise), 0);
-
+    const { guid, rows, read, lines, ledgers, bank, company, period, carried, book, loaded, tallyClosing } = await loadStatement(d, body, rec);
     const fingerprint = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     const run = d.knowledge.reconRun(guid, bank.guid, fingerprint, period);
     d.knowledge.book(guid, company.name);
     let review: number | null = null;
-    const items = await graph.start(String(run.id), {
-      lines, ledgers, bank, book: book.filter((b) => b.date >= shift(period.from, -WIDE) && b.date <= shift(period.to, NEAR) || carried.has(b.guid)),
-      suggested, receivable, payable, periodTo: period.to, lowered: lowered(record), meant,
-    }, (node, ms, n) => node === 'review' ? (review = ms) : rec.add({ kind: 'workflow', ms, count: n, ...{
+    const items = await graph.start(String(run.id), loaded, (node, ms, n) => node === 'review' ? (review = ms) : rec.add({ kind: 'workflow', ms, count: n, ...{
       exact: { step: 'Exact matches', outcome: `${n} line${n === 1 ? '' : 's'} matched on amount with the same number or date` },
       resolve: { step: 'Worked out the rest', outcome: `${n} line${n === 1 ? '' : 's'} and entr${n === 1 ? 'y' : 'ies'} left, each on its own` },
       check: { step: 'Checked every suggestion', outcome: n ? `${n} left out by the checker` : 'all passed' },
     }[node] }));
-    // An entry from before this statement shows only when it was carried as pending, or it matched a line here.
-    const shown = items.filter((it) => !(it.group === 'tally' && it.guid && !carried.has(it.guid) && book.find((b) => b.guid === it.guid)!.date < period.from));
+    const shown = shownOf(items, book, carried, period.from);
     // How each item shown was settled, by category (categories/summary.ts), then the wait for the review.
     for (const s of categorySteps(shown)) rec.add(s);
     if (review != null) rec.add({ kind: 'workflow', ms: review, step: 'Waiting for your review', count: null, outcome: 'nothing changes in Tally until you approve' });

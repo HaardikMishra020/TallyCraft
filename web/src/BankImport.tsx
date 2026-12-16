@@ -2,7 +2,7 @@
 // and each approved line is posted through the same prepare and approve steps as a typed entry, one at a time. Lines Tally confirmed are
 // then reported to the server, which learns from them; lines the app is sure of come ticked next time.
 import { tooBroad } from '../../server/bank/payee.ts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Answer } from '../../server/bank/ask.ts';
 import { bankName, detectBank, enough, findLayout, fingerprintOf, type Layout } from '../../server/bank/layouts.ts';
 import { COLUMN_NAMES, findHeader, findPeriod, guessColumns, NO_COLUMNS, type Columns, type Read } from '../../server/bank/lines.ts';
@@ -34,15 +34,19 @@ const FILTERS: [Filter, string][] = [['all', 'All'], ['ready', 'Ready'], ['needs
 const remembered = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private window */ } };
 
+/** What the Playground is given once a statement reads cleanly: to run a workflow of its own on, read-only (Playground.tsx). */
+export type StatementForRun = { bank: Ledger; statement: { rows: string[][]; columns: Columns; first: number }; lines: Read['lines']; placeOf: (row: number) => string; back: () => void };
+
 /**
  * The Bank import page, or with `reconcile` the Reconcile page: the same choice of bank ledger, file, password and columns, then straight to
- * reconciling with Tally instead of the lines to post.
+ * reconciling with Tally instead of the lines to post. With `run` as well (the Playground), what `run` shows instead of reconciling.
  */
-export function BankImport({ company, ledgers, offline, ai, visible, onPosted, reconcile = false }: {
+export function BankImport({ company, ledgers, offline, ai, visible, onPosted, reconcile = false, run }: {
   company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup; visible: boolean; onPosted: () => void; reconcile?: boolean;
+  run?: (s: StatementForRun) => ReactNode;
 }) {
-  /** Both pages stay in the page at once, so the Reconcile page's ids differ. */
-  const idp = reconcile ? 'recon-' : '';
+  /** The pages stay in the page at once, so the Reconcile page's and the Playground's ids differ. */
+  const idp = run ? 'pg-' : reconcile ? 'recon-' : '';
   const banks = (ledgers ?? []).filter((l) => l.kind === 'bank');
   const [bankGuid, setBankGuid] = useState<string>(() => remembered(`bank-ledger:${company.guid}`) ?? '');
   const bank = banks.find((l) => l.guid === bankGuid);
@@ -342,7 +346,9 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted, r
 
   return (
     <div className="bank">
-      {reconcile
+      {run
+        ? <p className="lede">Choose the bank ledger and a statement to run the workflow on. Tally is only read, and nothing is kept: no reconciliation is recorded.</p>
+        : reconcile
         ? <p className="lede">Choose the bank ledger and the statement downloaded from your bank as Excel, CSV or PDF. The app matches it with what is in Tally, shows what is missing on either side and why, and you decide each one. Nothing changes in Tally until you approve it.</p>
         : <p className="lede">Bring in a statement downloaded from your bank as Excel, CSV or PDF. Each line becomes a suggested receipt, payment or contra. Nothing reaches Tally until you approve it.</p>}
       <div className="tools">
@@ -359,7 +365,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted, r
           <button disabled={working || offline} onClick={() => void headStart()}>Learn from past entries</button></p>
       )}
       {!result && learnNote && <p className="alert plain" role="status">{learnNote}</p>}
-      {!result && bank && <ReconcileHistory company={company} bank={bank} />}
+      {!result && bank && !run && <ReconcileHistory company={company} bank={bank} />}
       {!file && doneNote && <p className="alert good" role="status">{doneNote}</p>}
       {busy && <p className="alert plain" role="status">{busy}</p>}
       {busy && asking && <SlowWait />}
@@ -438,7 +444,7 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted, r
             {result.summary && <p className="pill good">Matches the statement's own summary: {listed(result.summary)}</p>}
             <button onClick={() => { setResult(null); setRows([]); setReconciling(false); }} disabled={working || reconciling}>Change the columns</button>
             {!reconciling && bank && <button className={reconcile ? 'primary' : ''} disabled={working || offline || !!blocked || !result.lines.length} onClick={() => setReconciling(true)}
-              title={blocked ? 'The statement must read cleanly first.' : 'Match the statement with what is in Tally, and see what is missing on either side.'}>Reconcile with Tally</button>}
+              title={blocked ? 'The statement must read cleanly first.' : run ? 'Run the workflow on this statement, reading Tally only.' : 'Match the statement with what is in Tally, and see what is missing on either side.'}>{run ? 'Run the workflow' : 'Reconcile with Tally'}</button>}
           </div>
           {result.skipped > 0 && (
             <details className="left-out">
@@ -450,7 +456,8 @@ export function BankImport({ company, ledgers, offline, ai, visible, onPosted, r
           {result.problems.length > 0 && <ul className="alert bad" role="alert">{result.problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}{result.problems.length > 10 && <li>And {result.problems.length - 10} more.</li>}<li>Nothing can be approved until the file reads cleanly: check the columns, or download the statement again.</li></ul>}
           {result.balance?.brokenAt != null && <p className="alert bad">A line may be missing or misread near {placeOf(result.balance.brokenAt).replace(/^[RP]/, (x) => x.toLowerCase())}: the balance there does not follow from the line before. Check the file. Nothing can be approved until it adds up.</p>}
 
-          {reconciling && bank && <Reconcile company={company} ledgers={ledgers ?? []} bank={bank} statement={statement()} lines={result.lines} contraGuid={result.contraGuid}
+          {reconciling && bank && run?.({ bank, statement: statement(), lines: result.lines, placeOf, back: () => { setReconciling(false); setResult(null); setRows([]); setFile(null); } })}
+          {reconciling && bank && !run && <Reconcile company={company} ledgers={ledgers ?? []} bank={bank} statement={statement()} lines={result.lines} contraGuid={result.contraGuid}
             placeOf={placeOf} offline={offline} onPosted={onPosted} ai={provider ? { id: provider.id, name: provider.name, agent: !!provider.agent } : null}
             backLabel={reconcile ? 'Choose another statement' : undefined} back={reconcile ? () => { setReconciling(false); setResult(null); setRows([]); setFile(null); } : () => { setReconciling(false); void readAgain().then((fresh) => { setResult(fresh); setRows((all) => all.map((x) => { const n = fresh.lines.find((l) => l.row === x.row); return x.done || x.changed || !n ? x : rowOf(n); })); }, () => {}); }} />}
           {!reconciling && !reconcile && <>

@@ -84,12 +84,20 @@ const MIGRATIONS = [
      kind text not null check (kind in ('workflow', 'ai')), row integer, step text not null, tool text not null, provider text not null,
      model text not null, count integer, ms integer not null, tokens_in integer, tokens_out integer, outcome text not null);
    create index recon_steps_by_run on recon_steps (run_id, id);`,
+  // The Playground's workflows (server/playground/): each person's own, as the JSON of workflow.ts, checked before it is saved. How a workflow
+  // settles an item, never a statement, a company or anything read from Tally: runs are not kept.
+  `create table playground_workflows (
+     id integer primary key, user_id integer not null references users(id), name text not null, body text not null,
+     created integer not null, updated integer not null);
+   create index playground_workflows_by_user on playground_workflows (user_id, updated);`,
 ];
 
 /** One person's knowledge (`Knowledge.as`). */
 export type Mine = ReturnType<Knowledge['as']>;
 export type Person = { id: number; name: string; created: number; lastSeen: number };
 export type Invite = { id: number; made: number; expires: number };
+/** A Playground workflow as listed (server/playground/routes.ts). */
+export type SavedWorkflow = { id: number; name: string; created: number; updated: number };
 
 /** The one person of the laptop version, and of the server until it has accounts. */
 export const OWNER = 1;
@@ -315,6 +323,24 @@ export class Knowledge {
     return !!this.#db.prepare('select 1 from recon_runs r join books b on b.id = r.book_id where r.id = ? and b.user_id = ?').get(runId, user);
   }
 
+  /** The person's saved workflows, last changed first, without their bodies. */
+  workflows(user = OWNER): SavedWorkflow[] {
+    return (this.#db.prepare('select id, name, created, updated from playground_workflows where user_id = ? order by updated desc, id desc').all(user) as any[])
+      .map((r) => ({ id: Number(r.id), name: r.name, created: Number(r.created), updated: Number(r.updated) }));
+  }
+  /** One of the person's workflows with its JSON, or null when it is not theirs. */
+  workflow(id: number, user = OWNER): (SavedWorkflow & { body: string }) | null {
+    const r = this.#db.prepare('select id, name, body, created, updated from playground_workflows where id = ? and user_id = ?').get(id, user) as any;
+    return r ? { id: Number(r.id), name: r.name, body: r.body, created: Number(r.created), updated: Number(r.updated) } : null;
+  }
+  /** Saves a new workflow (id null) or changes one of the person's own. Returns its id, or null when that id is not theirs. */
+  saveWorkflow(id: number | null, name: string, body: string, user = OWNER): number | null {
+    if (id == null) return Number(this.#db.prepare('insert into playground_workflows (user_id, name, body, created, updated) values (?, ?, ?, ?, ?)').run(user, name, body, this.#now(), this.#now()).lastInsertRowid);
+    const changed = this.#db.prepare('update playground_workflows set name = ?, body = ?, updated = ? where id = ? and user_id = ?').run(name, body, this.#now(), id, user).changes;
+    return changed ? id : null;
+  }
+  deleteWorkflow(id: number, user = OWNER) { this.#db.prepare('delete from playground_workflows where id = ? and user_id = ?').run(id, user); }
+
   /** A view of the knowledge of one person: what the bank import gets, so it cannot read or change anyone else's. */
   as(user: number) {
     return {
@@ -340,6 +366,10 @@ export class Knowledge {
       meaningSet: (companyGuid: string, model: string) => this.meaningSet(companyGuid, model, user),
       putMeaning: (companyGuid: string, model: string, stamp: string, rows: MeaningRow[]) => this.putMeaning(companyGuid, model, stamp, rows, user),
       closest: (companyGuid: string, model: string, v: Float32Array) => this.closest(companyGuid, model, v, user),
+      workflows: () => this.workflows(user),
+      workflow: (id: number) => this.workflow(id, user),
+      saveWorkflow: (id: number | null, name: string, body: string) => this.saveWorkflow(id, name, body, user),
+      deleteWorkflow: (id: number) => this.deleteWorkflow(id, user),
     };
   }
 
@@ -412,6 +442,7 @@ export class Knowledge {
       this.#db.prepare(`delete from meaning_sets where book_id in (${books})`).run(user);
       this.#db.prepare('delete from books where user_id = ?').run(user);
       this.#db.prepare('delete from layouts where user_id = ?').run(user);
+      this.#db.prepare('delete from playground_workflows where user_id = ?').run(user);
       this.#db.prepare('update invites set used_by = null, expires = 0 where used_by = ?').run(user);
       this.#db.prepare('delete from users where id = ?').run(user);
     });

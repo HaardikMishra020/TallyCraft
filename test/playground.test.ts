@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { createApp } from '../server/app.ts';
+import { guessColumns } from '../server/bank/lines.ts';
 import { builtInGraphs, type Diagram } from '../server/playground/graphs.ts';
 import { playgroundOn } from '../server/playground/routes.ts';
 import { CATEGORIES } from '../server/reconcile/categories/index.ts';
@@ -122,4 +123,92 @@ test('on a site: the owner sees it first, chooses who else does, and only the ow
   assert.equal((await asha('POST', 'playground/shown-to', { shownTo: 'owner' })).code, 409, 'not hers to choose');
   assert.equal((await owner('POST', 'playground/shown-to', { shownTo: 'owner' })).code, 200);
   assert.equal((await asha('GET', 'playground/graphs')).code, 404, 'taken back');
+});
+
+// Phase 2: workflows of one's own, saved per person, and run on a statement exactly as Reconcile reads it, keeping nothing.
+test('a run of the built-in template gives what Reconcile gives for the same statement, writes nothing to Tally and records no reconciliation', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tally-playground-run-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '');
+  const tally = new FakeTally();
+  const app = createApp({ tallyPort: await tally.start(), appPort: 0 }, { webDir: dir, logFile: path.join(dir, 'log.jsonl'), settingsFile: path.join(dir, 'settings.json'), keyDir: dir, tallyTimeoutMs: 250, playground: true });
+  const base = `http://127.0.0.1:${await app.listen()}`;
+  const call = async (url: string, body?: unknown) => {
+    const r = await fetch(`${base}/api/${url}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-app-token': app.token }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { code: r.status, body: await r.json() as any };
+  };
+  const G = 'aaaaaaaa-0000-0000-0000-000000000001', BANK = `${G}-2`;
+  try {
+    await call('settings', { edition: 'full' });
+    const entry = (date: string, type: 'Receipt' | 'Payment', party: string, rupees: string) => tally.save(tally.co, { date, vouchertypename: type, narration: `${type} ${party}`, allledgerentries: [
+      { ledgername: 'City Bank', amount: type === 'Receipt' ? `-${rupees}` : rupees }, { ledgername: party, amount: type === 'Receipt' ? rupees : `-${rupees}` }] });
+    tally.bill('INV-141', 'Sharma Traders', '12000.00', '20261101');
+    tally.bill('INV-142', 'Sharma Traders', '11600.00', '20261102');
+    entry('20261201', 'Receipt', 'Sharma Traders', '5000.00');
+    entry('20261202', 'Payment', 'Walk-in', '1200.00');
+    entry('20261203', 'Payment', 'Walk-in', '1200.00');
+    entry('20261207', 'Payment', 'Walk-in', '5340.00');
+    entry('20261206', 'Payment', 'Walk-in', '900.00');
+    const rows = [
+      ['01/12/2026', 'NEFT CR-HDFC0001-SHARMA TRADERS-OUR CO-UTR1', '', '5000.00', '105000.00'],
+      ['02/12/2026', 'UPI/412345678901/WALK IN', '1200.00', '', '103800.00'],
+      ['05/12/2026', 'NEFT CR-HDFC0001-SHARMA TRADERS-OUR CO-UTR2', '', '23600.00', '127400.00'],
+      ['06/12/2026', 'SMS ALERT CHG', '11.80', '', '127388.20'],
+      ['07/12/2026', 'UPI/412345678902/WALK IN', '5430.00', '', '121958.20'],
+    ];
+    const statement = { companyGuid: G, bankGuid: BANK, rows, columns: guessColumns(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']), first: 2 };
+
+    const list = (await call('playground/workflows')).body;
+    assert.deepEqual(list.workflows, []);
+    assert.equal(list.categories.length, 7);
+    const mine = await call('playground/run', { ...statement, workflow: list.template });
+    assert.equal(mine.code, 200, JSON.stringify(mine.body));
+    assert.deepEqual((await call(`reconcile/runs?company=${G}&bank=${BANK}`)).body.runs, [], 'the run recorded no reconciliation');
+    assert.equal(tally.writes.length, 0);
+
+    const theirs = await call('reconcile/start', statement);
+    const plain = (items: any[]) => items.map(({ found: _f, path: _p, before: _b, saved: _s, ...it }: any) => it).sort((a, b) => a.id.localeCompare(b.id));
+    assert.deepEqual(plain(mine.body.items), plain(theirs.body.items), 'the same items as Reconcile');
+    assert.deepEqual(Object.keys(mine.body.entries).sort(), Object.keys(theirs.body.entries).sort());
+    const lump = mine.body.items.find((it: any) => it.id === 'row:4');
+    assert.deepEqual([lump.category, lump.found.label, lump.path], ['lump', 'Settles bills', ['start', 'party', 'tie', 'typo', 'bills', 'end']]);
+    assert.ok(!JSON.stringify(mine.body).includes('NEFT CR'), 'the narrations stay in the browser');
+
+    // Without the bills category, the lump sum is left on account instead.
+    const t = list.template;
+    const noBills = { ...t, nodes: t.nodes.filter((n: any) => n.id !== 'bills'), edges: t.edges.filter((e: any) => e.from !== 'bills').map((e: any) => (e.to === 'bills' ? { ...e, to: 'part' } : e)) };
+    const saved = await call('playground/save', { name: '  Without bills ', workflow: noBills });
+    assert.equal(saved.code, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved.body.workflows.map((w: any) => w.name), ['Without bills']);
+    const again = await call('playground/run', { ...statement, id: saved.body.id });
+    const changed = again.body.items.find((it: any) => it.id === 'row:4');
+    assert.notEqual(changed.category, 'lump');
+    assert.ok(!changed.path.includes('bills'));
+    assert.equal(tally.writes.length, 0);
+  } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('workflows are checked before they are saved, kept per person, and only the person who saved one can open, change or delete it', async () => {
+  const { as, form, cookieOf } = await start({ server: true, playground: true });
+  const owner = await as(cookieOf(await form('/auth/sign-in', { name: 'owner', password: OWNER_PW })));
+  await owner('POST', 'playground/shown-to', { shownTo: 'everyone' });
+  const link = new URL((await owner('POST', 'people/invite', {})).body.link);
+  const asha = await as(cookieOf(await form('/auth/join', { code: link.searchParams.get('code')!, name: 'Asha', password: ASHA_PW, again: ASHA_PW })));
+
+  const { template } = (await owner('GET', 'playground/workflows')).body;
+  const broken = { ...template, edges: template.edges.slice(1) };
+  assert.deepEqual((await owner('POST', 'playground/check', { workflow: broken })).body.problems.length > 0, true);
+  const refused = await owner('POST', 'playground/save', { name: 'Broken', workflow: broken });
+  assert.equal(refused.code, 409);
+  assert.match(refused.body.error, /cannot be saved yet: "start" \(Start\) has nothing connected to "next"/);
+  assert.equal((await owner('POST', 'playground/save', { name: '', workflow: template })).code, 409);
+
+  const id = (await owner('POST', 'playground/save', { name: 'Mine', workflow: template })).body.id;
+  assert.deepEqual((await owner('GET', `playground/workflow?id=${id}`)).body.workflow, template);
+  assert.deepEqual((await asha('GET', 'playground/workflows')).body.workflows, [], 'not hers');
+  assert.equal((await asha('GET', `playground/workflow?id=${id}`)).code, 409);
+  assert.equal((await asha('POST', 'playground/save', { id, name: 'Taken', workflow: template })).code, 409, 'she cannot change it');
+  await asha('POST', 'playground/delete', { id });
+  assert.equal((await owner('GET', 'playground/workflows')).body.workflows.length, 1, 'nor delete it');
+  assert.equal((await owner('POST', 'playground/save', { id, name: 'Renamed', workflow: template })).body.workflows[0].name, 'Renamed');
+  assert.deepEqual((await owner('POST', 'playground/delete', { id })).body.workflows, []);
 });

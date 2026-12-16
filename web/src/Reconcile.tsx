@@ -445,7 +445,7 @@ const MARK = { true: ['✓', 'found'], false: ['✗', 'found nothing'], null: ['
  * "How it decided": every step the app took for an item, from the exact match to the checker, each with what it found or why not. Closed
  * until asked for. Built for this run only (server/reconcile/categories/flow.ts): never saved.
  */
-function HowItDecided({ trail }: { trail: NonNullable<Item['found']>['trail'] }) {
+export function HowItDecided({ trail }: { trail: NonNullable<Item['found']>['trail'] }) {
   if (!trail.length) return null;
   return (
     <details className="recon-how">

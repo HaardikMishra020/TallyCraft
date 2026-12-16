@@ -40,7 +40,7 @@ const chains = new Map(CATEGORIES.map((c) => [c.key, chainOf(c)]));
 const names = (keys: CategoryKey[]) => keys.map((k) => byKey.get(k)!.label).join(keys.length === 2 ? ' and ' : ', ');
 
 /** Why the item was left after the exact matches: the first step of "How it decided". */
-function unmatched(x: Subject, w: Work): Step {
+export function unmatched(x: Subject, w: Work): Step {
   if (x.kind === 'entry') {
     return { stage: 'Exact match', ok: false, text: `No line on the statement of ${amountOf(x.entry.paise, x.entry.direction)} within ${NEAR} days (or ${WIDE} with the same cheque or reference number)` };
   }

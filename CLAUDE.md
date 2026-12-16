@@ -1,7 +1,7 @@
 # Tally Craft
 
 Web interface for TallyPrime. Tally holds the books. The app's only database, `data/tally-craft.db` (SQLite, `server/knowledge/`),
-holds what the bank import learned, its rules, reconciliation runs, the vectors for finding ledgers by meaning, and on a server the accounts
+holds what the bank import learned, its rules, reconciliation runs, the vectors for finding ledgers by meaning, each person's Playground workflows, and on a server the accounts
 (names, password hashes, invite hashes), nothing else.
 
 Read `docs/TALLY_RULES.md` before touching anything that reaches Tally. It records assumptions that

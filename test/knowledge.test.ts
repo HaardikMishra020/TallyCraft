@@ -167,7 +167,9 @@ test('the database file: made once, kept per person and company, and never holdi
   assert.deepEqual(setColumns, ['id', 'book_id', 'model', 'stamp', 'built']);
   const vectorColumns = (raw.prepare('pragma table_info(meaning_vectors)').all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(vectorColumns, ['set_id', 'ref', 'kind', 'source', 'v'], 'vectors and GUIDs only: never the names or narrations they were made from');
-  raw.exec('drop table recon_steps; drop table meaning_vectors; drop table meaning_sets; drop table recon_trail; drop table recon_runs; drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
+  const workflowColumns = (raw.prepare('pragma table_info(playground_workflows)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(workflowColumns, ['id', 'user_id', 'name', 'body', 'created', 'updated'], 'a workflow, by person: no company, statement or run');
+  raw.exec('drop table playground_workflows; drop table recon_steps; drop table meaning_vectors; drop table meaning_sets; drop table recon_trail; drop table recon_runs; drop table shared_removed; alter table decisions drop column kind; drop table invites; alter table users drop column last_seen; alter table users drop column password; drop table layouts; alter table decisions drop column sure_enough; alter table decisions drop column entry_date; pragma user_version = 1');
   raw.close();
   k = new Knowledge(file);
   assert.deepEqual(k.decisions('c1').map((d) => [d.ledgerName, d.entryDate, d.sureEnough]), [['Vehicle', '', false], ['Vehicle', '', false]]);

@@ -108,6 +108,24 @@ export function check(items: Item[], w: Loaded): Item[] {
   });
 }
 
+/** The exact matches, and the work the items left are settled with. Shared with the Playground's runs (server/playground/run.ts). */
+export function exactStep(loaded: Loaded): { matched: Item[]; work: Work } {
+  const x = exactMatch(loaded.lines, loaded.book);
+  const matched = x.matched.map((m): Item => {
+    const b = loaded.book.find((y) => y.guid === m.guid)!;
+    return { ...blank(`row:${m.row}`, m.row, m.guid), group: 'matched', category: 'exact', proposal: { action: 'clear', guid: m.guid }, confidence: 'high', method: 'exact',
+      reason: `${m.why}: ${b.type} ${b.number}, ${b.others[0] ?? ''}${b.bankDate ? `. Bank Date in Tally: ${b.bankDate.slice(6)}-${b.bankDate.slice(4, 6)}` : ''}`, evidence: `${m.why}: ${b.type} ${b.number}` };
+  });
+  const matchedBook = loaded.book.filter((b) => x.matched.some((m) => m.guid === b.guid));
+  return { matched, work: { ...loaded, tieRows: new Map(x.ties.map((t) => [t.row, t.guids])), leftLines: x.lines, leftBook: x.book, matchedBook } };
+}
+
+/** The items left after the exact matches, each settled on its own: the statement's lines, then Tally's entries up to the period's end. */
+export const subjectsOf = (w: Work): Subject[] => [
+  ...w.leftLines.map((line): Subject => ({ kind: 'line', row: line.row, line, party: null })),
+  ...w.leftBook.filter((b) => b.date <= w.periodTo).map((entry): Subject => ({ kind: 'entry', guid: entry.guid, entry })),
+];
+
 /** The workflow, with its own memory of runs in progress. `record` writes the audit trail; it is the only thing that leaves memory. */
 export function reconcileGraph(record: (runId: number, s: { items: Item[]; decisions: Decided[]; results: Applied[] }) => void) {
   /**
@@ -127,15 +145,9 @@ export function reconcileGraph(record: (runId: number, s: { items: Item[]; decis
   };
   const graph = new StateGraph(State)
     .addNode('exact', (s: S) => {
-      const x = exactMatch(s.loaded.lines, s.loaded.book);
-      const matched = x.matched.map((m): Item => {
-        const b = s.loaded.book.find((y) => y.guid === m.guid)!;
-        return { ...blank(`row:${m.row}`, m.row, m.guid), group: 'matched', category: 'exact', proposal: { action: 'clear', guid: m.guid }, confidence: 'high', method: 'exact',
-          reason: `${m.why}: ${b.type} ${b.number}, ${b.others[0] ?? ''}${b.bankDate ? `. Bank Date in Tally: ${b.bankDate.slice(6)}-${b.bankDate.slice(4, 6)}` : ''}`, evidence: `${m.why}: ${b.type} ${b.number}` };
-      });
-      const matchedBook = s.loaded.book.filter((b) => x.matched.some((m) => m.guid === b.guid));
+      const { matched, work } = exactStep(s.loaded);
       const key = randomUUID();
-      works.set(key, { ...s.loaded, tieRows: new Map(x.ties.map((t) => [t.row, t.guids])), leftLines: x.lines, leftBook: x.book, matchedBook });
+      works.set(key, work);
       return { matched, work: key };
     })
     // Each item is settled by its own graph, by category (categories/flow.ts).
@@ -159,9 +171,7 @@ export function reconcileGraph(record: (runId: number, s: { items: Item[]; decis
     .addEdge(START, 'exact')
     // One branch per item left: each is resolved on its own, so one item's details never reach another's.
     .addConditionalEdges('exact', (s: S) => {
-      const w = works.get(s.work)!;
-      const sends = [...w.leftLines.map((l) => new Send('resolve', { kind: 'line', key: l.row, work: s.work })),
-        ...w.leftBook.filter((b) => b.date <= w.periodTo).map((b) => new Send('resolve', { kind: 'entry', key: b.guid, work: s.work }))];
+      const sends = subjectsOf(works.get(s.work)!).map((x) => new Send('resolve', { kind: x.kind, key: x.kind === 'line' ? x.row : x.guid, work: s.work }));
       return sends.length ? sends : 'check';
     }, ['resolve', 'check'])
     .addEdge('resolve', 'check')

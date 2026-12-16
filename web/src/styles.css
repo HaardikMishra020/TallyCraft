@@ -713,3 +713,20 @@ dialog form { display: grid; gap: 14px; }
 .pg-canvas .react-flow__edge.maybe path { stroke-dasharray: 6 5; }
 .pg-canvas .react-flow__edge-text { fill: var(--soft); font-size: 12px; }
 @media (max-width: 900px) { .pg-body { grid-template-columns: 1fr; } .pg-canvas { height: 60vh; } }
+/* The Playground's own workflows (PlaygroundWorkflows.tsx): a list to choose from, what can be done with the chosen one, and a run's results. */
+.pg-yours { display: grid; gap: 12px; }
+.pg-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.pg-list button { display: grid; justify-items: start; gap: 2px; min-height: 52px; padding: 6px 14px; text-align: left; }
+.pg-list button small { color: var(--soft); font-size: 13px; font-weight: 400; }
+.pg-list button[aria-pressed='true'] { border-color: var(--mag); box-shadow: inset 0 0 0 1px var(--mag); }
+.pg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pg-actions form { display: flex; gap: 8px; }
+.pg-actions input { min-width: 240px; }
+.pg-confirm { display: inline-flex; align-items: center; gap: 8px; }
+.pg-run > .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
+.pg-results { display: grid; gap: 10px; }
+.pg-results td small { color: var(--soft); }
+.pg-results td:first-child { min-width: 220px; max-width: 340px; }
+.pg-results td:last-child { min-width: 160px; }
+.pg-list button[aria-pressed='true'] small { color: inherit; opacity: .85; }
+.pg-results td:nth-child(2), .pg-results td:nth-child(3) { white-space: nowrap; }

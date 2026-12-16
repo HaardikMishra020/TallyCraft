@@ -247,7 +247,8 @@ function App() {
         {page === 'activity' && company && <AiActivity company={company} bankName={(g) => ledgers?.find((l) => l.guid === g)?.name ?? 'A bank ledger no longer in the company'} />}
         {page === 'settings' && <Settings edition={status.edition} assistant={status.assistant} connector={status.connector ?? null} account={status.account ?? null} disabled={status.tally === 'app'} onSaved={refresh} />}
         {page === 'playground' && (status.playground
-          ? <Suspense fallback={<p className="empty" role="status">Loading the Playground…</p>}><Playground shownTo={status.playground.shownTo} canChange={status.playground.canChange} onChanged={refresh} /></Suspense>
+          ? <Suspense fallback={<p className="empty" role="status">Loading the Playground…</p>}><Playground shownTo={status.playground.shownTo} canChange={status.playground.canChange} onChanged={refresh}
+            run={company ? { company, ledgers, offline: !ready, ai: status.assistant } : null} /></Suspense>
           : <div className="empty"><h2>The Playground is not switched on</h2><p>It is shown only where the server sets it up, and the owner chooses who sees it.</p></div>)}
         {page === 'companies' && <Companies companies={companies} ready={ready} guid={guid} arrived={setGuid} choose={(g) => { setGuid(g); open(before); }} back={() => open(before)} />}
         {page !== 'activity' && page !== 'settings' && page !== 'companies' && page !== 'playground' && !company && ready && (

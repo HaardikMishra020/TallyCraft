@@ -6,6 +6,7 @@ import '@xyflow/react/dist/style.css';
 import { useMemo, useState } from 'react';
 import type { Diagram, DiagramNode } from '../../server/playground/graphs.ts';
 import { api, useData } from './api.ts';
+import { Workflows, type RunSetup } from './PlaygroundWorkflows.tsx';
 
 const SIZE = { small: { width: 96, height: 36 }, step: { width: 210, height: 66 } };
 const KIND: Record<DiagramNode['kind'], string> = { start: '', end: '', step: 'Step', pause: 'Pauses for you', category: 'Category', strategy: 'Strategy' };
@@ -53,7 +54,7 @@ function forward(d: Diagram): Diagram['edges'] {
 }
 
 /** Positions from dagre, top to bottom. React Flow places a node by its top-left corner, dagre by its centre. */
-function laidOut(d: Diagram, selected: string | null): { nodes: Node<Data>[]; edges: Edge[] } {
+export function laidOut(d: Diagram, selected: string | null): { nodes: Node<Data>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'TB', nodesep: 36, ranksep: 64, marginx: 16, marginy: 16 });
   g.setDefaultEdgeLabel(() => ({}));
@@ -81,32 +82,43 @@ function laidOut(d: Diagram, selected: string | null): { nodes: Node<Data>[]; ed
   return { nodes, edges };
 }
 
-export function Playground({ shownTo, canChange, onChanged }: { shownTo: 'owner' | 'everyone' | null; canChange: boolean; onChanged: () => void }) {
-  const { data, error } = useData<{ graphs: Diagram[] }>('playground/graphs', '');
-  const [at, setAt] = useState('reconcile');
-  const [selected, setSelected] = useState<string | null>(null);
+/** A graph on the canvas, read-only: click a node to choose it, double-click to open the graph it runs, if any. */
+export function Canvas({ diagram, selected, onSelect, onOpen, label }: {
+  diagram: Diagram; selected: string | null; onSelect: (id: string | null) => void; onOpen?: (id: string) => void; label: string;
+}) {
+  const drawn = useMemo(() => laidOut(diagram, selected), [diagram, selected]);
+  return (
+    <div className="pg-canvas" aria-label={label}>
+      <ReactFlow key={diagram.id} nodes={drawn.nodes} edges={drawn.edges} nodeTypes={TYPES} fitView fitViewOptions={FIT} minZoom={0.3} maxZoom={1.6}
+        nodesDraggable={false} nodesConnectable={false} zoomOnDoubleClick={false} elementsSelectable proOptions={{ hideAttribution: false }}
+        onNodeClick={(_, n) => onSelect(n.id)} onNodeDoubleClick={(_, n) => onOpen?.(n.id)} onPaneClick={() => onSelect(null)}>
+        <Background gap={20} size={1} />
+        <Controls showInteractive={false} />
+      </ReactFlow>
+    </div>
+  );
+}
+
+type Tab = 'built-in' | 'yours';
+
+export function Playground({ shownTo, canChange, onChanged, run }: {
+  shownTo: 'owner' | 'everyone' | null; canChange: boolean; onChanged: () => void;
+  /** What a workflow runs on: the open company and its ledgers. Null when no company is open. */
+  run: RunSetup | null;
+}) {
+  const [tab, setTab] = useState<Tab>('built-in');
   const [saving, setSaving] = useState('');
-  const byId = useMemo(() => new Map((data?.graphs ?? []).map((g) => [g.id, g])), [data]);
-  const diagram = byId.get(at) ?? null;
-  const drawn = useMemo(() => (diagram ? laidOut(diagram, selected) : null), [diagram, selected]);
-  const node = diagram?.nodes.find((n) => n.id === selected) ?? null;
-
-  /** The graphs this one sits in, outermost first, for the path at the top. */
-  const path: Diagram[] = [];
-  for (let d = diagram; d; d = d.parent ? byId.get(d.parent.diagram) ?? null : null) path.unshift(d);
-  const go = (id: string, select: string | null = null) => { setAt(id); setSelected(select); };
-
   const choose = async (to: 'owner' | 'everyone') => {
     setSaving('');
     try { await api('playground/shown-to', { shownTo: to }); onChanged(); } catch (e) { setSaving((e as Error).message); }
   };
-
-  if (error) return <p className="alert bad" role="alert">{error}</p>;
-  if (!data || !diagram || !drawn) return <p className="empty" role="status">Loading the workflows…</p>;
   return (
     <div className="playground">
       <div className="pg-head">
-        <p className="hint">The app's workflows, drawn from the LangGraph graphs the app runs. Read only for now: building and running your own come next.</p>
+        <div className="segments" role="group" aria-label="Show">
+          <button aria-pressed={tab === 'built-in'} onClick={() => setTab('built-in')}>The built-in workflows</button>
+          <button aria-pressed={tab === 'yours'} onClick={() => setTab('yours')}>Your workflows</button>
+        </div>
         {canChange && shownTo && (
           <label className="pg-who">Who sees the Playground
             <select value={shownTo} onChange={(e) => void choose(e.target.value as 'owner' | 'everyone')}>
@@ -116,6 +128,30 @@ export function Playground({ shownTo, canChange, onChanged }: { shownTo: 'owner'
           </label>
         )}
       </div>
+      {tab === 'built-in' ? <BuiltIn /> : <Workflows run={run} />}
+    </div>
+  );
+}
+
+/** The app's own workflows, exactly as LangGraph describes them (server/playground/graphs.ts). */
+function BuiltIn() {
+  const { data, error } = useData<{ graphs: Diagram[] }>('playground/graphs', '');
+  const [at, setAt] = useState('reconcile');
+  const [selected, setSelected] = useState<string | null>(null);
+  const byId = useMemo(() => new Map((data?.graphs ?? []).map((g) => [g.id, g])), [data]);
+  const diagram = byId.get(at) ?? null;
+  const node = diagram?.nodes.find((n) => n.id === selected) ?? null;
+
+  /** The graphs this one sits in, outermost first, for the path at the top. */
+  const path: Diagram[] = [];
+  for (let d = diagram; d; d = d.parent ? byId.get(d.parent.diagram) ?? null : null) path.unshift(d);
+  const go = (id: string, select: string | null = null) => { setAt(id); setSelected(select); };
+
+  if (error) return <p className="alert bad" role="alert">{error}</p>;
+  if (!data || !diagram) return <p className="empty" role="status">Loading the workflows…</p>;
+  return (
+    <>
+      <p className="hint">The app's workflows, drawn from the LangGraph graphs it runs. Reconcile always runs these, in this order.</p>
       <div className="pg-path" role="navigation" aria-label="Where this graph sits">
         <ol>
           {path.map((d, i) => (
@@ -125,15 +161,8 @@ export function Playground({ shownTo, canChange, onChanged }: { shownTo: 'owner'
         </ol>
       </div>
       <div className="pg-body">
-        <div className="pg-canvas" aria-label={`Graph: ${diagram.title}`}>
-          <ReactFlow key={diagram.id} nodes={drawn.nodes} edges={drawn.edges} nodeTypes={TYPES} fitView fitViewOptions={FIT} minZoom={0.3} maxZoom={1.6}
-            nodesDraggable={false} nodesConnectable={false} zoomOnDoubleClick={false} elementsSelectable proOptions={{ hideAttribution: false }}
-            onNodeClick={(_, n) => setSelected(n.id)} onNodeDoubleClick={(_, n) => { const o = diagram.nodes.find((x) => x.id === n.id)?.opens; if (o) go(o); }}
-            onPaneClick={() => setSelected(null)}>
-            <Background gap={20} size={1} />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </div>
+        <Canvas diagram={diagram} selected={selected} onSelect={setSelected} label={`Graph: ${diagram.title}`}
+          onOpen={(id) => { const o = diagram.nodes.find((x) => x.id === id)?.opens; if (o) go(o); }} />
         <aside className="pg-side">
           {node ? (
             <>
@@ -158,6 +187,6 @@ export function Playground({ shownTo, canChange, onChanged }: { shownTo: 'owner'
           )}
         </aside>
       </div>
-    </div>
+    </>
   );
 }
