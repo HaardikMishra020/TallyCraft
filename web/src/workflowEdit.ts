@@ -49,29 +49,31 @@ export const disconnect = (w: Workflow, from: string, port: string): Workflow =>
 /**
  * Adds a node. With `after`, its first free exit leads to the new node; when it has none, the new node goes in between: the exit that led on
  * from `after` now leads to it, and the new node's first exit to where that went (a category's "nothing", so what it does not settle goes
- * on as before). A new category's "found" goes to an End at once, and so does its "found nothing" when nothing came after.
+ * on as before). A new category's (or Ask the AI's) "found" goes to an End at once, and so does its "found nothing" when nothing came after.
  */
 export function addNode(w: Workflow, type: Exclude<NodeType, 'start'>, at: At, o: { category?: Palette['categories'][number]; on?: BranchOn; after?: string } = {}): { w: Workflow; id: string } {
   const id = uniqueId(w, type === 'category' ? o.category!.key : type);
   const node: WorkflowNode = { id, type, x: Math.round(at.x), y: Math.round(at.y) };
   if (type === 'category') Object.assign(node, { category: o.category!.key, strategies: o.category!.strategies.map((s) => s.key) });
   if (type === 'branch') node.on = o.on ?? 'kind';
+  // Nodes with "found" and "found nothing": a category and Ask the AI.
+  const settles = (t: NodeType) => t === 'category' || t === 'ai';
   let next: Workflow = { ...w, nodes: [...w.nodes, node] };
   if (o.after && next.nodes.some((n) => n.id === o.after)) {
     const free = freeExit(next, o.after);
     if (free) next = connect(next, o.after, free, id);
     else {
       const before = next.nodes.find((n) => n.id === o.after)!;
-      const port = before.type === 'category' ? 'nothing' : portsOf(before)[0];
+      const port = settles(before.type) ? 'nothing' : portsOf(before)[0];
       const was = next.edges.find((e) => e.from === o.after && e.port === port);
       if (port) next = connect(next, o.after, port, id);
-      const mine = type === 'category' ? 'nothing' : portsOf(node)[0];
+      const mine = settles(type) ? 'nothing' : portsOf(node)[0];
       if (was && mine) next = connect(next, id, mine, was.to);
     }
   }
   // An answer a category finds may only go to an End: its "found" is connected to one at once, the End it was put before if it was one.
   // Added at the end of a chain, what it does not settle goes to that End too: left for the person to choose.
-  if (type === 'category') {
+  if (settles(type)) {
     const ahead = next.edges.find((e) => e.from === id && e.port === 'nothing')?.to;
     const end = next.nodes.find((n) => n.id === ahead && n.type === 'end') ?? next.nodes.find((n) => n.type === 'end');
     if (end) next = connect(next, id, 'found', end.id);

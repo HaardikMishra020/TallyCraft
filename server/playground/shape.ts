@@ -3,7 +3,7 @@
 import type { CategoryKey } from '../reconcile/categories/kit.ts';
 
 export const VERSION = 1;
-export type NodeType = 'start' | 'party' | 'category' | 'branch' | 'end';
+export type NodeType = 'start' | 'party' | 'category' | 'branch' | 'ai' | 'end';
 /** What a branch looks at: a statement line or an entry in Tally; money coming in or going out. */
 export type BranchOn = 'kind' | 'direction';
 export type WorkflowNode = {
@@ -24,6 +24,7 @@ export const NODE_TYPES: Record<NodeType, { label: string; about: string }> = {
   party: { label: 'Who it is with', about: 'For a statement line: who the money is with, from your rules, past decisions, names in the narration, then by meaning. An entry in Tally passes straight on.' },
   category: { label: 'Category', about: 'Tries the chosen strategies of one category, in order. "found" when one finds an answer; "nothing" when none does, or the category cannot apply.' },
   branch: { label: 'Branch', about: 'Sends the item one way or the other: a statement line or an entry in Tally, or money coming in or going out.' },
+  ai: { label: 'Ask the AI', about: 'For a statement line: the AI agent you chose (Claude or Groq) looks into it, only when you agree before the run, at most 20 lines a run. It is sent the line\'s date, amount and narration with long numbers hidden, and what its read-only tools find in your books. The app checks its answer, which is always low confidence; nothing it says is kept. "found" when it suggests something that passes the check; "nothing" otherwise, for an entry in Tally, or when the AI is not asked.' },
   end: { label: 'End', about: 'The answer found, if any. Otherwise the item is left for you to choose, with what "Who it is with" said.' },
 };
 /** Each exit in words: on its connection, in the settings and in what the checks say. */
@@ -32,7 +33,7 @@ const BRANCH_PORTS: Record<BranchOn, string[]> = { kind: ['line', 'entry'], dire
 /** The exits of a node, in the order they are drawn. */
 export function portsOf(n: WorkflowNode): string[] {
   if (n.type === 'end') return [];
-  if (n.type === 'category') return ['found', 'nothing'];
+  if (n.type === 'category' || n.type === 'ai') return ['found', 'nothing'];
   if (n.type === 'branch') return BRANCH_PORTS[n.on ?? 'kind'] ?? [];
   return ['next'];
 }

@@ -111,3 +111,16 @@ test('where steps are put is kept, rounded, through the checks; and a problem na
   assert.deepEqual(namedIn('The connections go round in a circle through "tie" (Equal fits).', all), ['tie']);
   assert.deepEqual(namedIn('A workflow needs an End.', all), []);
 });
+
+test('phase 5: "Ask the AI" goes in like a category, its answer straight to an End, and in one place only', () => {
+  const t = template();
+  // Put in after the last category: what nothing settled goes to it, and on to the End as before when it finds nothing.
+  const { w, id } = addNode(t, 'ai', at, { after: 'pending' });
+  assert.equal(id, 'ai');
+  assert.equal(labelOf(w.nodes.find((n) => n.id === id)!, palette), 'Ask the AI');
+  assert.deepEqual(w.edges.filter((e) => e.from === 'ai' || e.to === 'ai').map((e) => `${e.from}.${e.port}>${e.to}`).sort(), ['ai.found>end', 'ai.nothing>end', 'pending.nothing>ai']);
+  assert.deepEqual(problems(w), []);
+  assert.ok(compile(validate(w).workflow!).graph().nodes.n_ai);
+  // A second one is refused by the checks (the editor's button is off too).
+  assert.match(problems(addNode(w, 'ai', at, { after: 'party' }).w).join(' '), /ask the AI in one place only/);
+});

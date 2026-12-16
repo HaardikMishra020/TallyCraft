@@ -141,7 +141,7 @@ export function Workflows({ run }: { run: RunSetup | null }) {
         <section className="pg-run" aria-label={`Run ${running.name}`}>
           <p className="row"><b>Running “{running.name}”</b> <button onClick={() => setRunning(null)}>{editing ? 'Back to the editor' : 'Back to the workflow'}</button></p>
           <BankImport key={run.company.guid} reconcile company={run.company} ledgers={run.ledgers} offline={run.offline} ai={run.ai} visible onPosted={() => {}}
-            run={(s) => <Results key={s.statement.first + s.bank.guid} s={s} company={run.company} ledgers={run.ledgers ?? []} opened={running} palette={data} />} />
+            run={(s) => <Results key={s.statement.first + s.bank.guid} s={s} company={run.company} ledgers={run.ledgers ?? []} opened={running} palette={data} ai={run.ai} />} />
         </section>
       )}
     </div>

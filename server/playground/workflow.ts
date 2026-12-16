@@ -14,6 +14,7 @@ import { CATEGORIES } from '../reconcile/categories/index.ts';
 import { unmatched } from '../reconcile/categories/flow.ts';
 import { chainOf, itemFor, type Category, type CategoryKey, type Found, type Shape, type Step, type Subject, type Work } from '../reconcile/categories/kit.ts';
 import { partyOf } from '../reconcile/categories/party.ts';
+import type { Line } from '../bank/lines.ts';
 
 import { NODE_TYPES, PORT_WORDS, portsOf, VERSION, type Workflow, type WorkflowEdge, type WorkflowNode } from './shape.ts';
 
@@ -100,10 +101,12 @@ export function validate(raw: unknown): { workflow: Workflow | null; problems: s
   const starts = nodes.filter((n) => n.type === 'start');
   if (starts.length !== 1) problems.push(starts.length ? 'A workflow has one Start.' : 'A workflow needs a Start.');
   if (!nodes.some((n) => n.type === 'end')) problems.push('A workflow needs an End.');
+  // A line is never sent to the AI twice in one run.
+  if (nodes.filter((n) => n.type === 'ai').length > 1) problems.push('A workflow may ask the AI in one place only: keep one "Ask the AI".');
   for (const n of nodes) {
     for (const p of portsOf(n)) if (!out.get(n.id)?.has(p)) problems.push(`${name(n.id)} has nothing connected to "${PORT_WORDS[p]}".`);
     // An answer found is the answer: it goes to an End, never through another category that could find a second one.
-    if (n.type === 'category' && out.get(n.id)?.get('found') && of.get(out.get(n.id)!.get('found')!)!.type !== 'end') problems.push(`${name(n.id)}: "found" must lead to an End.`);
+    if ((n.type === 'category' || n.type === 'ai') && out.get(n.id)?.get('found') && of.get(out.get(n.id)!.get('found')!)!.type !== 'end') problems.push(`${name(n.id)}: "found" must lead to an End.`);
   }
   if (problems.length) return { workflow: null, problems };
 
@@ -132,7 +135,9 @@ const Run = Annotation.Root({
   port: Annotation<string>({ reducer: (_a, b) => b, default: () => '' }),
   fallback: Annotation<Item | null>({ reducer: (_a, b) => b, default: () => null }),
   result: Annotation<Item | null>({ reducer: (_a, b) => b, default: () => null }),
-  found: Annotation<{ category: CategoryKey; strategy: string } | null>({ reducer: (_a, b) => b, default: () => null }),
+  found: Annotation<{ category: CategoryKey | 'ai'; strategy: string } | null>({ reducer: (_a, b) => b, default: () => null }),
+  /** Asks the AI about a line (run.ts), when the person agreed to it for this run; null otherwise. */
+  ask: Annotation<Asker | null>({ reducer: (_a, b) => b, default: () => null }),
   tried: Annotation<string[]>({ reducer: (a, b) => [...a, ...b], default: () => [] }),
   trail: Annotation<Step[]>({ reducer: (a, b) => [...a, ...b], default: () => [] }),
   /** The workflow's nodes, in the order the item went through them: for the live view (phase 4). */
@@ -143,9 +148,15 @@ type R = typeof Run.State;
 /** LangGraph's node names are the workflow's, prefixed so they never clash with a name of the state. */
 const nodeName = (id: string) => `n_${id}`;
 
+/**
+ * The "Ask the AI" node's work, given by the run: the agent's answer for one line, checked by the app. `found` when it suggests something that
+ * passed the check; otherwise `item` may hold its options (left unsure), and `note` says why in the app's own words, never the AI's.
+ */
+export type Asker = (line: Line, before: Item) => Promise<{ found: boolean; item: Item | null; note: string }>;
+
 export type Compiled = {
-  /** Settles one item, as categories/flow.ts `settle` does, and says which nodes it went through. */
-  settle(subject: Subject, work: Work): Promise<{ item: Item; found: Found; path: string[] }>;
+  /** Settles one item, as categories/flow.ts `settle` does, and says which nodes it went through. `ask`: only when the person agreed. */
+  settle(subject: Subject, work: Work, ask?: Asker | null): Promise<{ item: Item; found: Found; path: string[] }>;
   /** The compiled graph as LangGraph describes it. */
   graph(): Shape;
 };
@@ -167,11 +178,13 @@ export function compile(w: Workflow): Compiled {
   const compiled = g.compile({ checkpointer: false });
   return {
     graph: () => compiled.getGraph(),
-    async settle(subject, work) {
+    async settle(subject, work, ask = null) {
       const t = Date.now();
-      const s = await compiled.invoke({ subject, work }, { recursionLimit: 2 * w.nodes.length + 10 });
-      const c = s.found ? byKey.get(s.found.category)! : null;
-      const found: Found = c
+      const s = await compiled.invoke({ subject, work, ask }, { recursionLimit: 2 * w.nodes.length + 10 });
+      const c = s.found && s.found.category !== 'ai' ? byKey.get(s.found.category)! : null;
+      const found: Found = s.found?.category === 'ai'
+        ? { category: 'none', label: 'Ask the AI', strategy: s.found.strategy, tried: s.tried, rounds: s.categories, ms: Date.now() - t, trail: s.trail }
+        : c
         ? { category: c.key, label: c.label, strategy: s.found!.strategy, tried: s.tried, rounds: s.categories, ms: Date.now() - t, trail: s.trail }
         : { category: 'none', label: 'Nothing found', strategy: '', tried: s.tried, rounds: s.categories, ms: 0, trail: s.trail };
       return { item: s.result!, found, path: s.path.map((p) => p.slice(2)) };
@@ -188,6 +201,14 @@ function stepOf(n: WorkflowNode): (s: R) => Promise<Partial<R>> | Partial<R> {
       if (s.subject.kind !== 'line') return { port: 'next', path };
       const p = await partyOf(s.subject.line, s.work);
       return { port: 'next', path, subject: { ...s.subject, party: p.party }, fallback: p.fallback, tried: p.tried.map((t) => `Who it is with: ${t}`), trail: p.steps };
+    };
+    case 'ai': return async (s) => {
+      // Lines only: an entry in Tally is never sent. And only when the person agreed before this run.
+      if (s.subject.kind !== 'line') return { port: 'nothing', path };
+      if (!s.ask) return { port: 'nothing', path, trail: [{ stage: 'Ask the AI', ok: false, text: 'Not asked: the run was started without asking the AI' }] };
+      const r = await s.ask(s.subject.line, s.fallback ?? itemFor(s.subject));
+      if (!r.found) return { port: 'nothing', path, tried: ['Ask the AI'], trail: [{ stage: 'Ask the AI', ok: false, text: r.note }], ...(r.item ? { fallback: r.item } : {}) };
+      return { port: 'found', path, tried: ['Ask the AI'], result: r.item, found: { category: 'ai', strategy: r.item!.method }, trail: [{ stage: 'Ask the AI', ok: true, text: r.note }, { stage: 'Chosen', ok: true, text: 'Ask the AI' }] };
     };
     case 'branch': return (s) => ({ path, port: n.on === 'direction' ? (s.subject.kind === 'line' ? s.subject.line.direction : s.subject.entry.direction) : s.subject.kind });
     case 'end': return (s) => {

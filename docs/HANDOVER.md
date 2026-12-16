@@ -84,7 +84,7 @@ Node runs the server's TypeScript directly, so there is no server build. Restart
 
 ## Testing
 
-- `npm test` has 364 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
+- `npm test` has 368 tests on `test/fake-tally.ts`, which copies what the real Tally did, failures included. Tests named R1, R2 and so on hold the matching rule.
 - `npm run practice` is for screens. It can lose replies, freeze or add a company on demand; see the top of `tools/practice.ts`.
 - `tools/tally-test.mjs` tries requests on the real Tally. Use `write` only on a sample company.
 - `npm run test:connector` runs them all again with Tally behind the connector. The desktop app's window (`connector-app/`) has no automated tests: open it by hand after a change.
@@ -160,14 +160,14 @@ The Bank Date was tried on the real Tally (R31): matched entries get it as a cha
 left to set in Tally. Entries reconciled in Tally before a statement are left out of it. Accepted typing slips and duplicates are corrected or
 deleted from the reconcile screen through the existing change and delete steps (receipts and payments without bills only), not yet tried on the real Tally.
 
-**Playground (phases 1 to 4 of 5), built, off unless the server sets `TALLY_CRAFT_PLAYGROUND=1`:** the built-in workflows drawn read-only on a canvas,
+**Playground (phases 1 to 5, all built), built, off unless the server sets `TALLY_CRAFT_PLAYGROUND=1`:** the built-in workflows drawn read-only on a canvas,
 exactly as LangGraph describes the compiled graphs (reconciliation, each item's graph, the party chain and each category's chain of strategies).
 Each person can build workflows of their own on the canvas for settling the items left after the exact matches (checked as they change,
 unsaved changes kept in the tab), save, export and import them, and run one on a statement: read-only, nothing kept, and the built-in
 template gives exactly Reconcile's results. The run is followed live on the canvas (counts on each step and connection) and each item is
-compared with what the built-in Reconcile does, the differences marked and filterable.
-On a site with accounts only the owner sees it until they choose "Everyone on this site"; the choice is in `data/playground.json`. Phase 5
-(the AI node) is in `docs/PLAYGROUND_PLAN.md`. The practice app has it switched on.
+compared with what the built-in Reconcile does, the differences marked and filterable. A workflow may have one "Ask the AI" step: the
+reconciliation agent itself, asked only after the person agrees for that run, at most 20 lines, keeping nothing.
+On a site with accounts only the owner sees it until they choose "Everyone on this site"; the choice is in `data/playground.json`. The plan and what was built are in `docs/PLAYGROUND_PLAN.md`. The practice app has it switched on.
 
 **Local model (Ollama, Qwen 2.5 3B), code done, not yet run with a real Ollama:** `server/assistant/ollama.ts`, tested on a pretend Ollama
 (`test/local-ai.test.ts`). Off unless `TALLY_CRAFT_LOCAL_AI=1` (README, "The local model"); `TALLY_CRAFT_LOCAL_AI_REMOVE=1` deletes the downloaded model, and Ollama's lines are in the app's log. Not yet tried: building the image (the Ollama

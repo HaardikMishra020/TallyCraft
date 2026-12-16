@@ -781,3 +781,9 @@ dialog form { display: grid; gap: 14px; }
 .pg-same { color: var(--soft); }
 .pg-diff { display: inline-block; margin-bottom: 3px; padding: 1px 7px; border-radius: 6px; background: var(--warn); color: var(--card); font-size: 12px; font-weight: 650; }
 .pg-theirs { min-width: 200px; }
+/* Ask the AI (phase 5): marked as the one step that sends something out, and asked about before a run. */
+.pg-node.ai { border-style: dashed; border-color: var(--mag); }
+.pg-ask { display: block; max-width: 760px; }
+.pg-ask p { margin: 0 0 12px; }
+.pg-ask .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.pg-ask h2 { margin: 0 0 8px; font-size: 18px; }

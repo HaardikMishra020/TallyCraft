@@ -6,8 +6,9 @@ import type { Mine } from '../knowledge/db.ts';
 import { CATEGORIES } from '../reconcile/categories/index.ts';
 import { loadStatement, shownOf, type Deps } from '../reconcile/routes.ts';
 import { builtInGraphs } from './graphs.ts';
+import { learned } from '../knowledge/learn.ts';
 import { watchOk } from '../reconcile/steps.ts';
-import { compare, newProgress, runBuiltIn, runWorkflow, type Progress, type RunItem } from './run.ts';
+import { compare, newProgress, runBuiltIn, runWorkflow, type AgentSetup, type Progress, type RunItem } from './run.ts';
 import { compile, NODE_TYPES, template, validate } from './workflow.ts';
 
 export type ShownTo = 'owner' | 'everyone';
@@ -70,6 +71,15 @@ export function playgroundRoutes(o: { access: PlaygroundAccess; owner: boolean; 
     const { workflow, problems } = body?.id != null ? saved(body.id) : validate(body?.workflow);
     if (!workflow) throw new Refused(`This workflow cannot run yet: ${problems.slice(0, 5).join(' ')}`);
     if (running) throw new Refused('A workflow is already running. Wait for it to finish.');
+    // "Ask the AI" asks only when the person agreed for this run (`ask: true`, after the page said what is sent), with the provider they chose.
+    // Without it the node passes every line on, so the rest of the workflow can be tried without the AI.
+    let agent: AgentSetup | null = null;
+    if (body?.ask === true && workflow.nodes.some((n) => n.type === 'ai')) {
+      const { reader, key, id, name } = await o.reconcile.ai(body?.provider);
+      if (!reader.agent) throw new Refused(`The AI agent works with Claude or Groq, which can use tools. ${name} cannot yet: choose Claude or Groq in Settings, or run without asking the AI.`);
+      const chat = reader.agent;
+      agent = { chat: (job) => chat(key, job), provider: id, model: reader.model ?? name, learned: learned(o.reconcile.knowledge.decisions(String(body?.companyGuid ?? '')), Date.now()) };
+    }
     running = true;
     const p = newProgress();
     if (watchOk(body?.watch)) progress = { watch: body.watch, p };
@@ -77,12 +87,12 @@ export function playgroundRoutes(o: { access: PlaygroundAccess; owner: boolean; 
       const t = Date.now();
       // The same work as Reconcile's, without recording anything: no run, no trail, no steps.
       const { loaded, book, carried, period } = await loadStatement(o.reconcile, body, { add: () => {} });
-      const mine = await runWorkflow(loaded, compile(workflow), p);
+      const mine = await runWorkflow(loaded, compile(workflow), p, agent);
       // The built-in Reconcile on the same work, to say what the workflow changes. The phase 2 tests show the template changes nothing.
       const items = shownOf(compare(mine, await runBuiltIn(loaded, p)), book, carried, period.from) as RunItem[];
       p.phase = 'done';
       return {
-        period, ms: Date.now() - t, items,
+        period, ms: Date.now() - t, items, ai: agent ? { model: agent.model, asked: p.asked, stopped: p.aiStopped } : null,
         entries: Object.fromEntries(book.map((b) => [b.guid, { type: b.type, number: b.number, date: b.date, paise: b.paise, direction: b.direction, others: b.others }])),
         lines: loaded.lines.map((l) => ({ row: l.row, date: l.date, paise: l.paise, direction: l.direction })),
       };

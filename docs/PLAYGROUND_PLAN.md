@@ -135,3 +135,23 @@ Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format
   that pays two bills, and the progress answers for the latest run only, with counts that match the items' paths).
 - **Found while building:** an item's category is not the workflow category that found it: a payment not in Tally can be found by "Settles
   bills" (it then suggests a new payment against the bill), so the comparison keeps the finding category too, and the tests use it.
+
+## As built (phase 5, 16 Dec 2026)
+
+- **The "Ask the AI" node** (`ai` in `server/playground/shape.ts`) is the reconciliation agent itself (`server/reconcile/agent.ts`): the same
+  question (the line's date, amount and narration with long numbers hidden), the same read-only tools, limits and checks, and `itemFrom` for
+  its answer, which is always low confidence. Exits as a category's: "found" (must lead to an End) and "found nothing". One per workflow, so a
+  line is never sent twice in a run. An entry in Tally passes straight to "found nothing" and is never sent.
+- **Only when the person agrees, for that run:** a workflow with the node does not start until the page has said what would be sent, in the
+  words of Reconcile's own Ask the AI, and the person chose "Run and ask <provider>" or "Run without asking the AI". The run request then
+  carries `ask: true` and the provider; the server asks only with the provider the person chose and its key, and only one that uses tools
+  (Claude or Groq). Without it the node passes every line on through "found nothing", saying so.
+- **Limits:** at most 20 lines a run (`MAX_ITEMS`); a provider's limit or failure stops the asking for the rest of the run, never retried, and
+  the reply says why. The live progress counts the lines asked.
+- **Nothing kept:** unlike Reconcile, not even the agent's steps are recorded (a Playground run keeps nothing). The reply holds the app's own
+  words for each answer, never what the AI typed or searched for, and no narrations.
+- **Proven by** `test/playground-ai.test.ts`: the agent's privacy tests through a run (nothing sent without agreeing; refused without a key,
+  with a provider that cannot use tools, or with another than the one chosen; only the lines that reach the node, each with long numbers
+  hidden and no other line; never an entry, an exact match or a line settled before it; nothing the AI typed or searched for, and no narration,
+  in the reply, the progress or any file the app wrote; nothing in Tally; at most 20 lines; a failure stops the asking without a retry), and
+  `test/playground-edit.test.ts` (the editor puts it in like a category, and only once).

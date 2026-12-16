@@ -2,9 +2,10 @@
 // each step, then each line and entry with what the workflow suggests beside what the built-in Reconcile does, the differences first to hand.
 // The page follows the run as Reconcile's live steps do: a watch token sent with the run, and a small request every half second for the
 // counts (GET playground/progress). Nothing is kept: the narrations stay in the browser, the results in this page.
+// A workflow with "Ask the AI" (phase 5) does not start until the person has read what would be sent and chosen to ask or not.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BuiltIn, Difference, Progress, RunItem } from '../../server/playground/run.ts';
-import { api, money, showDate, type Ledger, type OpenCompany } from './api.ts';
+import { api, money, showDate, usable, type AiSetup, type Ledger, type OpenCompany } from './api.ts';
 import type { StatementForRun } from './BankImport.tsx';
 import { WorkflowCanvas, type Opened, type Sel } from './PlaygroundEditor.tsx';
 import { describeProposal, HowItDecided } from './Reconcile.tsx';
@@ -15,6 +16,8 @@ type RunResult = {
   period: { from: string; to: string }; ms: number; items: RunItem[];
   entries: Record<string, { type: string; number: string; date: string; paise: number; direction: 'in' | 'out'; others: string[] }>;
   lines: { row: number; date: string; paise: number; direction: 'in' | 'out' }[];
+  /** When the AI was asked: its model, how many lines, and why it stopped being asked, if it did. */
+  ai: { model: string; asked: number; stopped: string } | null;
 };
 type Show = { kind: 'all' } | { kind: 'differ' } | { kind: 'node'; id: string } | { kind: 'edge'; from: string; to: string };
 
@@ -34,7 +37,11 @@ function countsOf(items: RunItem[]) {
   return { nodes, edges };
 }
 
-export function Results({ s, company, ledgers, opened, palette }: { s: StatementForRun; company: OpenCompany; ledgers: Ledger[]; opened: Opened; palette: Palette }) {
+export function Results({ s, company, ledgers, opened, palette, ai }: { s: StatementForRun; company: OpenCompany; ledgers: Ledger[]; opened: Opened; palette: Palette; ai: AiSetup }) {
+  const hasAi = opened.workflow.nodes.some((n) => n.type === 'ai');
+  const provider = ai.providers.find((p) => p.id === ai.provider && usable(p)) ?? null;
+  // With "Ask the AI": null until the person chooses; otherwise the run starts at once, without the AI.
+  const [ask, setAsk] = useState<boolean | null>(hasAi ? null : false);
   const [result, setResult] = useState<RunResult | null>(null);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -44,8 +51,9 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
   // The chooser hands over a new object on every render: the run starts once for each statement and workflow, not on every render.
   const latest = useRef({ s, opened });
   latest.current = { s, opened };
-  const stamp = `${company.guid}|${s.bank.guid}|${s.statement.first}|${s.statement.rows.length}|${opened.id ?? JSON.stringify(opened.workflow)}`;
+  const stamp = `${company.guid}|${s.bank.guid}|${s.statement.first}|${s.statement.rows.length}|${opened.id ?? JSON.stringify(opened.workflow)}|${ask}`;
   useEffect(() => {
+    if (ask === null) return;
     let live = true, done = false;
     const { s: now, opened: o } = latest.current;
     const watch = newWatch();
@@ -57,7 +65,8 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
       }
     };
     void follow();
-    api<RunResult>('playground/run', { companyGuid: company.guid, bankGuid: now.bank.guid, ...now.statement, ...which, watch })
+    const asking = ask && provider ? { ask: true, provider: provider.id } : {};
+    api<RunResult>('playground/run', { companyGuid: company.guid, bankGuid: now.bank.guid, ...now.statement, ...which, watch, ...asking })
       .then((r) => { done = true; if (live) setResult(r); }, (e) => { done = true; if (live) setError((e as Error).message); });
     return () => { live = false; };
   }, [stamp, company.guid]);
@@ -68,6 +77,7 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
   const pickedPath = result?.items.find((it) => it.id === picked)?.path;
 
   if (error) return <div className="alert bad" role="alert"><p>{error}</p><button onClick={s.back}>Choose another statement</button></div>;
+  if (ask === null) return <AskFirst provider={provider} lines={s.lines.length} choose={setAsk} back={s.back} />;
 
   const differing = result?.items.filter((it) => it.differs?.length) ?? [];
   const entryName = (guid: string) => { const e = result?.entries[guid]; return e ? `${e.type} ${e.number}` : 'an entry'; };
@@ -98,7 +108,8 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
                 <>
                   <label className="pg-meter">Your workflow: {p.done} of {p.total}<progress max={p.total || 1} value={p.done}>{of(p.done, p.total)}%</progress></label>
                   <label className="pg-meter">The built-in Reconcile: {p.builtInDone} of {p.total}<progress max={p.total || 1} value={p.builtInDone}>{of(p.builtInDone, p.total)}%</progress></label>
-                  <p className="hint">{p.exact} matched exactly first, as Reconcile does; the rest go through the workflow one by one. The numbers on the steps count them.</p>
+                  {ask && <p className="pg-meter">Lines asked of {provider?.name ?? 'the AI'}: {p.asked}{p.aiStopped && <small> · stopped: {p.aiStopped}</small>}</p>}
+                  <p className="hint">{p.exact} matched exactly first, as Reconcile does; the rest go through the workflow one by one. The numbers on the steps count them.{ask && ' Each line asked of the AI can take up to a minute.'}</p>
                 </>
               )}
             </>
@@ -109,6 +120,9 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
               <p>{differing.length
                 ? `For these, “${opened.name}” gives a different ${[...new Set(differing.flatMap((it) => it.differs!))].map((d) => DIFFERENCES[d]).join(', ')} from the built-in Reconcile.`
                 : `“${opened.name}” suggests exactly what the built-in Reconcile does for this statement.`}</p>
+              {hasAi && <p className="hint">{result.ai
+                ? <>Asked {result.ai.model} about {result.ai.asked} {result.ai.asked === 1 ? 'line' : 'lines'}: what it suggested passed the app's check and is low confidence, for you to decide. Nothing it said was kept.{result.ai.stopped && <> It stopped being asked: {result.ai.stopped}</>}</>
+                : 'The AI was not asked: lines reaching “Ask the AI” went on through “found nothing”.'}</p>}
               <div className="segments" role="group" aria-label="Show">
                 <button aria-pressed={show.kind === 'all'} onClick={() => choose(null)}>All <small>{result.items.length}</small></button>
                 <button aria-pressed={show.kind === 'differ'} disabled={!differing.length} onClick={() => { setSelected(null); setShow({ kind: 'differ' }); }}>Differ <small>{differing.length}</small></button>
@@ -164,6 +178,28 @@ export function Results({ s, company, ledgers, opened, palette }: { s: Statement
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** What "Ask the AI" would send, said before anything is sent, as Reconcile's own Ask the AI says it (Reconcile.tsx AskBox). */
+function AskFirst({ provider, lines, choose, back }: { provider: { name: string; agent?: boolean } | null; lines: number; choose: (ask: boolean) => void; back: () => void }) {
+  const can = !!provider?.agent;
+  return (
+    <div className="alert plain pg-ask">
+      <h2>This workflow asks the AI</h2>
+      {can
+        ? <p>{provider!.name} can look into each statement line that reaches “Ask the AI”, one at a time, at most 20 of the {lines} lines. For each line it is sent the date, the amount
+          and the narration with long numbers hidden; and, when it asks, what the app finds in your books: ledger names, open bills with their amounts, entries in Tally near
+          that amount and date, and the ledgers you chose before for similar payee words. The app checks every suggestion, and you decide. Nothing it says is kept, and
+          nothing is changed in Tally.</p>
+        : <p>{provider ? `The AI agent works with Claude or Groq, which can use tools. ${provider.name} cannot yet: choose one of them in Settings to ask it.` : 'An AI can be asked once you choose Claude or Groq and add your key in Settings.'}
+          {' '}You can still run the workflow without it: lines reaching “Ask the AI” go on through “found nothing”.</p>}
+      <p className="row">
+        {can && <button className="primary" onClick={() => choose(true)}>Run and ask {provider!.name}</button>}
+        <button onClick={() => choose(false)}>Run without asking the AI</button>
+        <button onClick={back}>Choose another statement</button>
+      </p>
     </div>
   );
 }

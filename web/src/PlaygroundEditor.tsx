@@ -21,7 +21,7 @@ export type Opened = { id: number | null; name: string; workflow: Workflow };
 const SIZE = { small: { width: 110, height: 40 }, step: { width: 220, height: 78 } };
 const sizeOf = (t: NodeType) => (t === 'start' || t === 'end' ? SIZE.small : SIZE.step);
 const FIT = { padding: 24 };
-const KIND: Record<NodeType, string> = { start: '', end: '', party: 'Step', category: 'Category', branch: 'Branch' };
+const KIND: Record<NodeType, string> = { start: '', end: '', party: 'Step', category: 'Category', branch: 'Branch', ai: 'AI agent' };
 
 /** Positions for the nodes that have none, laid out top to bottom in the order the item goes through them. */
 export function layoutOf(w: Workflow): Record<string, At> {
@@ -56,7 +56,7 @@ function Step({ data }: NodeProps<Node<Data>>) {
   // While a connection is dragged, the whole step takes it: React Flow alone takes it only when dropped right on the small handle at the top.
   const dragging = useConnection((c) => c.inProgress && c.fromNode.id !== node.id);
   return (
-    <div className={`pg-node ${node.type === 'category' ? 'category' : small ? node.type : 'step'}${data.edit ? ' edit' : ''}${data.on ? ' on' : ''}${data.bad ? ' bad' : ''}${data.lit ? ' lit' : ''}${data.dim ? ' dim' : ''}`}>
+    <div className={`pg-node ${node.type === 'category' ? 'category' : node.type === 'ai' ? 'step ai' : small ? node.type : 'step'}${data.edit ? ' edit' : ''}${data.on ? ' on' : ''}${data.bad ? ' bad' : ''}${data.lit ? ' lit' : ''}${data.dim ? ' dim' : ''}`}>
       {node.type !== 'start' && <Handle type="target" position={Position.Top} isConnectable={data.edit} className={data.edit && dragging ? 'pg-drop' : undefined} />}
       <b>{data.label}</b>
       {data.count != null && <span className="pg-count" aria-label={`${data.count} ${data.count === 1 ? 'item' : 'items'}`}>{data.count}</span>}
@@ -276,6 +276,7 @@ export function Editor({ start, palette, canRun, onSaved, onClose, onRun }: {
           {palette.categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
         </select>
         <button onClick={() => add('branch', { on: 'kind' })}>Branch</button>
+        <button onClick={() => add('ai')} disabled={w.nodes.some((n) => n.type === 'ai')} title={w.nodes.some((n) => n.type === 'ai') ? 'A workflow asks the AI in one place only.' : undefined}>{palette.nodeTypes.ai.label}</button>
         <button onClick={() => add('end')}>End</button>
         <span className="pg-bar-gap" />
         <button onClick={undo} disabled={!past.length} title="Ctrl+Z">Undo</button>
