@@ -47,7 +47,7 @@ export function aboutOf(n: WorkflowNode, p: Palette): string {
   return `${c.on === 'line' ? 'For a statement line' : 'For an entry in Tally the statement does not show'}. Tries, in order: ${tried.join(', ') || 'nothing chosen yet'}.`;
 }
 
-type Data = { node: WorkflowNode; label: string; kind: string; ports: string[]; on: boolean; bad: boolean; edit: boolean };
+type Data = { node: WorkflowNode; label: string; kind: string; ports: string[]; on: boolean; bad: boolean; edit: boolean; count?: number; lit?: boolean; dim?: boolean };
 
 /** One step: its name, its kind, and a handle for each exit with the exit's words above it. */
 function Step({ data }: NodeProps<Node<Data>>) {
@@ -56,9 +56,10 @@ function Step({ data }: NodeProps<Node<Data>>) {
   // While a connection is dragged, the whole step takes it: React Flow alone takes it only when dropped right on the small handle at the top.
   const dragging = useConnection((c) => c.inProgress && c.fromNode.id !== node.id);
   return (
-    <div className={`pg-node ${node.type === 'category' ? 'category' : small ? node.type : 'step'}${data.edit ? ' edit' : ''}${data.on ? ' on' : ''}${data.bad ? ' bad' : ''}`}>
+    <div className={`pg-node ${node.type === 'category' ? 'category' : small ? node.type : 'step'}${data.edit ? ' edit' : ''}${data.on ? ' on' : ''}${data.bad ? ' bad' : ''}${data.lit ? ' lit' : ''}${data.dim ? ' dim' : ''}`}>
       {node.type !== 'start' && <Handle type="target" position={Position.Top} isConnectable={data.edit} className={data.edit && dragging ? 'pg-drop' : undefined} />}
       <b>{data.label}</b>
+      {data.count != null && <span className="pg-count" aria-label={`${data.count} ${data.count === 1 ? 'item' : 'items'}`}>{data.count}</span>}
       {!small && <small>{data.kind}</small>}
       {ports.length > 1 && <span className="pg-ports" aria-hidden>{ports.map((p) => <span key={p}>{PORT_WORDS[p]}</span>)}</span>}
       {ports.map((p, i) => (
@@ -84,8 +85,12 @@ function FitOnChange({ count }: { count: number }) {
 }
 
 /** A workflow on the canvas: read-only, or with the editor's changes passed up. */
-export function WorkflowCanvas({ w, palette, label, selected, onSelect, marked, edit }: {
+export function WorkflowCanvas({ w, palette, label, selected, onSelect, marked, edit, counts, lit }: {
   w: Workflow; palette: Palette; label: string; selected: Sel; onSelect: (s: Sel) => void; marked?: Set<string>;
+  /** A run's counts: how many items went through each step (by id) and along each connection (`from>to`). */
+  counts?: { nodes: Record<string, number>; edges: Record<string, number> };
+  /** One item's path: its steps lit, the rest dimmed. */
+  lit?: string[];
   edit?: { onMove: (at: Record<string, At>) => void; onConnect: (from: string, port: string, to: string) => void; onRemove: (s: Sel) => void };
 }) {
   const shown = useMemo(() => withLayout(w), [w]);
@@ -94,8 +99,9 @@ export function WorkflowCanvas({ w, palette, label, selected, onSelect, marked, 
     data: {
       node: n, label: labelOf(n, palette), kind: KIND[n.type], ports: portsOf(n), edit: !!edit,
       on: !!selected && 'node' in selected && selected.node === n.id, bad: !!marked?.has(n.id),
+      count: counts ? counts.nodes[n.id] ?? 0 : undefined, lit: !!lit?.includes(n.id), dim: !!lit && !lit.includes(n.id),
     },
-  })), [shown, palette, selected, marked, edit]);
+  })), [shown, palette, selected, marked, edit, counts, lit]);
   const [nodes, setNodes] = useState<Node<Data>[]>(build);
   useEffect(() => setNodes(build()), [build]);
   // Only moves are taken from React Flow: choosing and removing are the editor's own, so they go through undo like every other change.
@@ -107,13 +113,16 @@ export function WorkflowCanvas({ w, palette, label, selected, onSelect, marked, 
     const on = !!selected && 'edge' in selected && selected.edge.from === e.from && selected.edge.port === e.port;
     // Exits of one step that lead to the same place share one label, on the first of them, instead of labels drawn over each other.
     const same = shown.edges.filter((x) => x.from === e.from && x.to === e.to);
-    const label = same[0] !== e || e.port === 'next' ? undefined : same.map((x) => PORT_WORDS[x.port]).join(' or ');
+    const words = same[0] !== e || e.port === 'next' ? '' : same.map((x) => PORT_WORDS[x.port]).join(' or ');
+    const n = counts && same[0] === e ? counts.edges[`${e.from}>${e.to}`] ?? 0 : null;
+    const label = [words, n != null ? String(n) : ''].filter(Boolean).join(' · ') || undefined;
+    const litEdge = !!lit && lit.some((id, i) => i > 0 && lit[i - 1] === e.from && id === e.to);
     return {
       id: `${e.from}:${e.port}`, source: e.from, sourceHandle: e.port, target: e.to, label,
-      className: `pg-edge${e.port === 'next' ? '' : ' maybe'}${on ? ' on' : ''}`, selected: on, reconnectable: edit ? 'target' : false,
+      className: `pg-edge${e.port === 'next' ? '' : ' maybe'}${on ? ' on' : ''}${litEdge ? ' lit' : lit ? ' dim' : ''}${n === 0 ? ' unused' : ''}`, selected: on, reconnectable: edit ? 'target' : false,
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 }, labelBgPadding: [6, 3], labelBgBorderRadius: 4,
     };
-  }), [shown, selected, edit]);
+  }), [shown, selected, edit, counts, lit]);
   const valid = useCallback((c: Connection | Edge) => !!c.target && c.source !== c.target && shown.nodes.find((n) => n.id === c.target)?.type !== 'start', [shown]);
 
   return (

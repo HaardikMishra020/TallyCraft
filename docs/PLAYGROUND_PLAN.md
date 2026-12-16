@@ -115,3 +115,23 @@ Phases 3 and 4 can be built side by side once phase 2 has fixed the saved format
   editor uses the same ones (`web/src/workflowEdit.ts`, the editor's changes without React, tested in `test/playground-edit.test.ts` against
   `validate`). The checks now name exits in words ("found nothing", "an entry in Tally") and branches as the canvas does ("Line or entry?").
 - **Found while building:** React Flow 13 passes node changes as a `NodeChangeset` (`applyTo`), not the array its own docs still show.
+
+## As built (phase 4, 16 Dec 2026)
+
+- **The run, followed live:** the page sends a watch token with `POST playground/run`, as Reconcile's live steps do, and asks
+  `GET playground/progress?watch=` every half second. The answer is counts only (`Progress` in `server/playground/run.ts`): the phase, the
+  items matched exactly, how many the workflow and the built-in have settled, and how many items went through each step and along each
+  connection. It is in memory, for the latest run of that person only, and holds nothing about what the items are.
+- **The comparison:** after the workflow, the same loaded work is settled again by the built-in Reconcile itself (`runBuiltIn`: the exact
+  matches, `categories/flow.ts` `settle`, the checker), and `compare` marks each item whose outcome, category or suggestion differs, with what
+  the built-in made of it (`builtIn`: its outcome, category, suggestion, reason and the category of its own that found it). Nothing more is kept
+  than in phase 2: no run, no trail, no steps, no narrations in the reply.
+- **On the page** (`web/src/PlaygroundRun.tsx`): the workflow on the canvas fills in with a count on each step and each connection while it
+  runs, beside two progress bars (the workflow, then the built-in). Then the side says how many items differ, with All and Differ to filter;
+  a click on a step or a connection shows only the items that went that way, and a click on an item's path lights it on the canvas and dims
+  the rest. The table has the workflow's answer beside the built-in's ("Same", or what differs and what the built-in suggests).
+- **Proven by** `test/playground-run.test.ts` (on 20 generated cases the template differs nowhere, and without "Settles bills" exactly the items
+  the built-in found with it differ) and `test/playground.test.ts` (through the routes, the saved "no bills" workflow differs on the one line
+  that pays two bills, and the progress answers for the latest run only, with counts that match the items' paths).
+- **Found while building:** an item's category is not the workflow category that found it: a payment not in Tally can be found by "Settles
+  bills" (it then suggests a new payment against the bill), so the comparison keeps the finding category too, and the tests use it.

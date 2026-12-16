@@ -6,7 +6,8 @@ import type { Mine } from '../knowledge/db.ts';
 import { CATEGORIES } from '../reconcile/categories/index.ts';
 import { loadStatement, shownOf, type Deps } from '../reconcile/routes.ts';
 import { builtInGraphs } from './graphs.ts';
-import { runWorkflow, type RunItem } from './run.ts';
+import { watchOk } from '../reconcile/steps.ts';
+import { compare, newProgress, runBuiltIn, runWorkflow, type Progress, type RunItem } from './run.ts';
 import { compile, NODE_TYPES, template, validate } from './workflow.ts';
 
 export type ShownTo = 'owner' | 'everyone';
@@ -42,8 +43,10 @@ const palette = () => ({
  * one else). Workflows are the person's own (knowledge `as(user)`). A run reads Tally exactly as Reconcile does and keeps nothing.
  */
 export function playgroundRoutes(o: { access: PlaygroundAccess; owner: boolean; accounts: boolean; knowledge: Mine; reconcile: Deps }) {
-  /** One run at a time for each person: a run settles every line of a statement. */
+  /** One run at a time for each person: a run settles every line of a statement, twice (the workflow, then the built-in to compare). */
   let running = false;
+  /** How far the latest run has got, for the page that started it (by its watch token). Counts only, in memory. */
+  let progress: { watch: string; p: Progress } | null = null;
 
   function saved(id: unknown) {
     const w = Number.isInteger(Number(id)) ? o.knowledge.workflow(Number(id)) : null;
@@ -68,17 +71,22 @@ export function playgroundRoutes(o: { access: PlaygroundAccess; owner: boolean; 
     if (!workflow) throw new Refused(`This workflow cannot run yet: ${problems.slice(0, 5).join(' ')}`);
     if (running) throw new Refused('A workflow is already running. Wait for it to finish.');
     running = true;
+    const p = newProgress();
+    if (watchOk(body?.watch)) progress = { watch: body.watch, p };
     try {
       const t = Date.now();
       // The same work as Reconcile's, without recording anything: no run, no trail, no steps.
       const { loaded, book, carried, period } = await loadStatement(o.reconcile, body, { add: () => {} });
-      const items = shownOf(await runWorkflow(loaded, compile(workflow)), book, carried, period.from) as RunItem[];
+      const mine = await runWorkflow(loaded, compile(workflow), p);
+      // The built-in Reconcile on the same work, to say what the workflow changes. The phase 2 tests show the template changes nothing.
+      const items = shownOf(compare(mine, await runBuiltIn(loaded, p)), book, carried, period.from) as RunItem[];
+      p.phase = 'done';
       return {
         period, ms: Date.now() - t, items,
         entries: Object.fromEntries(book.map((b) => [b.guid, { type: b.type, number: b.number, date: b.date, paise: b.paise, direction: b.direction, others: b.others }])),
         lines: loaded.lines.map((l) => ({ row: l.row, date: l.date, paise: l.paise, direction: l.direction })),
       };
-    } finally { running = false; }
+    } catch (e) { p.phase = 'failed'; throw e; } finally { running = false; }
   }
 
   return async (method: string, b: string | undefined, url: URL, body: any): Promise<unknown> => {
@@ -89,6 +97,10 @@ export function playgroundRoutes(o: { access: PlaygroundAccess; owner: boolean; 
     if (method === 'POST' && b === 'delete') { o.knowledge.deleteWorkflow(Number(body?.id)); return { workflows: o.knowledge.workflows() }; }
     if (method === 'POST' && b === 'check') return { problems: validate(body?.workflow).problems };
     if (method === 'POST' && b === 'run') return run(body);
+    if (method === 'GET' && b === 'progress') {
+      const watch = url.searchParams.get('watch');
+      return { progress: watchOk(watch) && progress?.watch === watch ? progress.p : null };
+    }
     if (method === 'POST' && b === 'shown-to') {
       if (!o.accounts || !o.owner) throw new Refused('Only the owner of this site chooses who sees the Playground.');
       if (body?.shownTo !== 'owner' && body?.shownTo !== 'everyone') throw new Refused('Choose who sees the Playground.');

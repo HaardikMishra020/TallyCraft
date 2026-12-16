@@ -22,7 +22,7 @@ const plainWords = (w: string) => {
     return parts.length ? parts.map((p) => `“${p}”`).join(', ') : 'nothing';
   } catch { return w; }
 };
-const newWatch = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^\w-]/g, '');
+export const newWatch = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^\w-]/g, '');
 
 /**
  * Follows a request to the server as it runs: the request carries a watch token, and the steps it records are read every second until it

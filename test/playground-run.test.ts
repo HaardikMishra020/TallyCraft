@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { check, exactStep, subjectsOf, type Item } from '../server/reconcile/graph.ts';
 import { settle } from '../server/reconcile/categories/flow.ts';
 import { CATEGORIES } from '../server/reconcile/categories/index.ts';
-import { runWorkflow } from '../server/playground/run.ts';
+import { compare, newProgress, runBuiltIn, runWorkflow } from '../server/playground/run.ts';
 import { compile, template, validate, VERSION, type Workflow } from '../server/playground/workflow.ts';
 import { makeCase } from './reconcile-cases.ts';
 
@@ -52,6 +52,29 @@ test('a whole run with the template, through the checker, shows what the built-i
     assert.deepEqual(got.map(shown), expected, `seed ${seed}`);
     for (const it of got.filter((x) => x.category !== 'exact')) assert.equal(it.path[0], 'start', 'each item says the nodes it went through');
   }
+});
+
+test('phase 4: compared with the built-in Reconcile, the template differs nowhere, and a workflow without a category differs only where it would act', async () => {
+  const flow = compile(template());
+  const noBills = compile(validate({ ...template(), nodes: template().nodes.filter((n) => n.id !== 'bills'),
+    edges: template().edges.filter((e) => e.from !== 'bills').map((e) => (e.to === 'bills' ? { ...e, to: 'part' } : e)) }).workflow!);
+  let items = 0, differ = 0;
+  for (const seed of SEEDS.slice(0, 20)) {
+    const { loaded } = makeCase(seed);
+    const p = newProgress();
+    const builtIn = await runBuiltIn(loaded, p);
+    const same = compare(await runWorkflow(loaded, flow, p), builtIn);
+    assert.deepEqual(same.filter((it) => it.differs!.length).map((it) => it.id), [], `seed ${seed}: the template is the built-in`);
+    assert.equal(p.builtInDone, p.total);
+    assert.equal(p.nodes.start, p.total, 'every item the workflow settles is counted at Start');
+    items += same.length;
+    // Without "Settles bills", every item the built-in settled with it differs; nothing it settled another way does.
+    for (const it of compare(await runWorkflow(loaded, noBills), builtIn)) {
+      if (it.builtIn?.found?.category === 'bills') { differ++; assert.ok(it.differs!.length, `seed ${seed} ${it.id}`); }
+      else assert.deepEqual(it.differs, [], `seed ${seed} ${it.id}: ${it.builtIn?.found?.label}`);
+    }
+  }
+  assert.ok(items > 100 && differ > 3, `${items} items compared, ${differ} settled by bills`);
 });
 
 test('the template is a valid workflow, and LangGraph compiles it with one node per step', () => {

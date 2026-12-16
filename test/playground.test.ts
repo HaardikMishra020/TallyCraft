@@ -160,14 +160,15 @@ test('a run of the built-in template gives what Reconcile gives for the same sta
     const list = (await call('playground/workflows')).body;
     assert.deepEqual(list.workflows, []);
     assert.equal(list.categories.length, 7);
-    const mine = await call('playground/run', { ...statement, workflow: list.template });
+    const mine = await call('playground/run', { ...statement, workflow: list.template, watch: 'watch-template-1' });
     assert.equal(mine.code, 200, JSON.stringify(mine.body));
     assert.deepEqual((await call(`reconcile/runs?company=${G}&bank=${BANK}`)).body.runs, [], 'the run recorded no reconciliation');
     assert.equal(tally.writes.length, 0);
 
     const theirs = await call('reconcile/start', statement);
-    const plain = (items: any[]) => items.map(({ found: _f, path: _p, before: _b, saved: _s, ...it }: any) => it).sort((a, b) => a.id.localeCompare(b.id));
+    const plain = (items: any[]) => items.map(({ found: _f, path: _p, before: _b, saved: _s, builtIn: _i, differs: _d, ...it }: any) => it).sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(plain(mine.body.items), plain(theirs.body.items), 'the same items as Reconcile');
+    assert.deepEqual(mine.body.items.filter((it: any) => it.differs.length), [], 'and its own comparison says so');
     assert.deepEqual(Object.keys(mine.body.entries).sort(), Object.keys(theirs.body.entries).sort());
     const lump = mine.body.items.find((it: any) => it.id === 'row:4');
     assert.deepEqual([lump.category, lump.found.label, lump.path], ['lump', 'Settles bills', ['start', 'party', 'tie', 'typo', 'bills', 'end']]);
@@ -179,10 +180,27 @@ test('a run of the built-in template gives what Reconcile gives for the same sta
     const saved = await call('playground/save', { name: '  Without bills ', workflow: noBills });
     assert.equal(saved.code, 200, JSON.stringify(saved.body));
     assert.deepEqual(saved.body.workflows.map((w: any) => w.name), ['Without bills']);
-    const again = await call('playground/run', { ...statement, id: saved.body.id });
+    const again = await call('playground/run', { ...statement, id: saved.body.id, watch: 'watch-no-bills-1' });
     const changed = again.body.items.find((it: any) => it.id === 'row:4');
     assert.notEqual(changed.category, 'lump');
     assert.ok(!changed.path.includes('bills'));
+    // Phase 4: the comparison names exactly that line, with what the built-in Reconcile made of it; every other item is the same.
+    assert.deepEqual(again.body.items.filter((it: any) => it.differs.length).map((it: any) => it.id), ['row:4']);
+    assert.deepEqual(changed.differs.sort(), ['category', 'suggestion']);
+    assert.deepEqual([changed.builtIn.category, changed.builtIn.found.label], ['lump', 'Settles bills']);
+    assert.equal(changed.builtIn.proposal.bills.length, 2, 'the built-in settles both bills');
+    // And the page could follow it: the counts of the finished run, by step and by connection, as the items' paths say.
+    const followed = (await call('playground/progress?watch=watch-no-bills-1')).body.progress;
+    assert.equal(followed.phase, 'done');
+    assert.equal(followed.done, followed.total);
+    assert.equal(followed.builtInDone, followed.total);
+    // The live counts are of every item worked on; the results leave out entries in Tally from before the period, as Reconcile does (shownOf).
+    const through = again.body.items.filter((it: any) => it.path.includes('part')).length;
+    assert.ok(followed.nodes.part >= through && followed.nodes.start >= again.body.items.filter((it: any) => it.path.length).length);
+    assert.equal(followed.nodes.start, followed.total, 'every item the workflow settles starts at Start');
+    assert.ok(followed.edges['typo>part'] >= 1, 'the connection put in place of the bills');
+    assert.equal((await call('playground/progress?watch=watch-template-1')).body.progress, null, 'only the latest run is followed');
+    assert.equal((await call('playground/progress?watch=x')).body.progress, null);
     assert.equal(tally.writes.length, 0);
   } finally { app.close(); tally.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

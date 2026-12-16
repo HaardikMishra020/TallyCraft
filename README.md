@@ -105,7 +105,7 @@ On the server, in a container (the `Dockerfile` here, Node 26):
   20 minutes). While answering it uses about 2.4 GB of memory and one CPU; the model is unloaded after each answer, so between answers it uses almost none.
   The image grows by about 80 MB (only Ollama's CPU parts are kept), and `/data` by the model's 2 GB.
 - **The Playground (off by default):** `TALLY_CRAFT_PLAYGROUND=1` adds a Playground page that draws the app's workflows (reconciling, and how
-  each line is settled) as graphs, and lets each person build workflows of their own on the canvas and run them on a statement to see what they would suggest.
+  each line is settled) as graphs, and lets each person build workflows of their own on the canvas and run them on a statement to see, live, what they would suggest and where that differs from the built-in Reconcile.
   Only the owner sees it at first and can open it to everyone in it. It only reads; nothing on it reaches Tally, and a run keeps nothing.
 - **Finding ledgers by meaning (off until measured):** `TALLY_CRAFT_MEANING_MODEL=bge-m3` with `TALLY_CRAFT_LOCAL_AI=1` also downloads that embedding
   model (about 1.2 GB) after the other, and Write then offers "Closest by meaning: Staff Welfare" when no ledger is called what you wrote. The ledger

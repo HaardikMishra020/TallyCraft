@@ -1,25 +1,18 @@
 // The Playground's own workflows (docs/PLAYGROUND_PLAN.md, phases 2 and 3): the built-in template and the person's saved ones, drawn on a
 // canvas, changed in the editor (PlaygroundEditor.tsx), exported and imported as JSON, and run on a statement exactly as Reconcile reads it.
 // A run reads Tally only and keeps nothing.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { RunItem } from '../../server/playground/run.ts';
+import { useEffect, useRef, useState } from 'react';
 import type { Workflow } from '../../server/playground/shape.ts';
-import { api, money, showDate, useData, type AiSetup, type Ledger, type OpenCompany } from './api.ts';
-import { BankImport, type StatementForRun } from './BankImport.tsx';
+import { api, useData, type AiSetup, type Ledger, type OpenCompany } from './api.ts';
+import { BankImport } from './BankImport.tsx';
 import { aboutOf, draftOf, Editor, WorkflowCanvas, type Opened, type Sel } from './PlaygroundEditor.tsx';
-import { describeProposal, HowItDecided } from './Reconcile.tsx';
+import { Results } from './PlaygroundRun.tsx';
 import { blank, labelOf, type Palette } from './workflowEdit.ts';
 
 export type RunSetup = { company: OpenCompany; ledgers: Ledger[] | null; offline: boolean; ai: AiSetup };
 type Listed = { id: number; name: string; created: number; updated: number };
-type RunResult = {
-  period: { from: string; to: string }; ms: number; items: RunItem[];
-  entries: Record<string, { type: string; number: string; date: string; paise: number; direction: 'in' | 'out'; others: string[] }>;
-  lines: { row: number; date: string; paise: number; direction: 'in' | 'out' }[];
-};
 
 const TEMPLATE = 'The built-in Reconcile';
-const GROUPS: Record<RunItem['group'], string> = { matched: 'Matched', suggested: 'Suggested', unsure: 'Unsure', tally: 'In Tally only' };
 
 export function Workflows({ run }: { run: RunSetup | null }) {
   const [version, setVersion] = useState(0);
@@ -151,66 +144,6 @@ export function Workflows({ run }: { run: RunSetup | null }) {
             run={(s) => <Results key={s.statement.first + s.bank.guid} s={s} company={run.company} ledgers={run.ledgers ?? []} opened={running} palette={data} />} />
         </section>
       )}
-    </div>
-  );
-}
-
-/** One run's results: each line and entry, what the workflow suggests for it, and the nodes it went through. */
-function Results({ s, company, ledgers, opened, palette }: { s: StatementForRun; company: OpenCompany; ledgers: Ledger[]; opened: Opened; palette: Palette }) {
-  const [result, setResult] = useState<RunResult | null>(null);
-  const [error, setError] = useState('');
-  // The chooser hands over a new object on every render: the run starts once for each statement and workflow, not on every render.
-  const latest = useRef({ s, opened });
-  latest.current = { s, opened };
-  const stamp = `${company.guid}|${s.bank.guid}|${s.statement.first}|${s.statement.rows.length}|${opened.id ?? 'template'}`;
-  useEffect(() => {
-    let live = true;
-    const { s: now, opened: o } = latest.current;
-    const which = o.id != null ? { id: o.id } : { workflow: o.workflow };
-    api<RunResult>('playground/run', { companyGuid: company.guid, bankGuid: now.bank.guid, ...now.statement, ...which })
-      .then((r) => live && setResult(r), (e) => live && setError((e as Error).message));
-    return () => { live = false; };
-  }, [stamp, company.guid]);
-
-  const narration = useMemo(() => new Map(s.lines.map((l) => [l.row, l.narration])), [s.lines]);
-  const nodeLabel = useMemo(() => new Map(opened.workflow.nodes.map((n) => [n.id, labelOf(n, palette)])), [opened, palette]);
-  if (error) return <div className="alert bad" role="alert"><p>{error}</p><button onClick={s.back}>Choose another statement</button></div>;
-  if (!result) return <p className="empty" role="status">Running “{opened.name}” on {s.lines.length} lines…</p>;
-
-  const entryName = (guid: string) => { const e = result.entries[guid]; return e ? `${e.type} ${e.number}` : 'an entry'; };
-  const ledgerName = (guid: string) => ledgers.find((l) => l.guid === guid)?.name ?? 'a ledger';
-  const count = (g: RunItem['group']) => result.items.filter((it) => it.group === g).length;
-  const sorted = [...result.items].sort((a, b) => (a.row ?? 1e9) - (b.row ?? 1e9) || (result.entries[a.guid!]?.date ?? '').localeCompare(result.entries[b.guid!]?.date ?? ''));
-  return (
-    <div className="pg-results">
-      <div className="summary">
-        <p><b>{result.items.length}</b> items · {showDate(result.period.from)} to {showDate(result.period.to)} · {(result.ms / 1000).toFixed(1)} s</p>
-        {(['matched', 'suggested', 'unsure', 'tally'] as const).map((g) => <p key={g} className="pill">{GROUPS[g]}: {count(g)}</p>)}
-        <button onClick={s.back}>Choose another statement</button>
-      </div>
-      <p className="hint">What “{opened.name}” would suggest. Nothing was posted or kept; to act on a statement, use Reconcile.</p>
-      <div className="scroll">
-        <table>
-          <thead><tr><th>Line or entry</th><th>Date</th><th className="num">Amount</th><th>Outcome</th><th>Suggestion</th><th>Through</th></tr></thead>
-          <tbody>
-            {sorted.map((it) => {
-              const line = it.row != null ? result.lines.find((l) => l.row === it.row) : null;
-              const entry = it.guid && it.row == null ? result.entries[it.guid] : null;
-              const amount = line ?? entry;
-              return (
-                <tr key={it.id}>
-                  <td>{line ? <><b>{s.placeOf(line.row)}</b><br /><small>{narration.get(line.row)}</small></> : <><b>{entryName(it.guid!)}</b><br /><small>{entry?.others.join(', ')}</small></>}</td>
-                  <td>{amount ? showDate(amount.date) : ''}</td>
-                  <td className="num">{amount ? `${amount.direction === 'in' ? '+' : '−'}${money(amount.paise)}` : ''}</td>
-                  <td><b>{GROUPS[it.group]}</b>{it.found && it.found.category !== 'none' && <><br /><small>{it.found.label}{it.found.strategy ? ` · ${it.found.strategy}` : ''}</small></>}</td>
-                  <td>{it.proposal && <b>{describeProposal(it.proposal, entryName, ledgerName)}</b>}{it.proposal && <br />}<small>{it.reason}</small>{it.found && <HowItDecided trail={it.found.trail} />}</td>
-                  <td><small>{it.path.length ? it.path.map((p) => nodeLabel.get(p) ?? p).join(' → ') : 'Exact match'}</small></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }

@@ -764,3 +764,20 @@ dialog form { display: grid; gap: 14px; }
 /* While a connection is dragged, a step's target handle covers it, so a drop anywhere on the step connects. */
 .pg-node.edit .react-flow__handle.pg-drop { top: 0; left: 0; width: 100%; height: 100%; transform: none; border-radius: inherit; border: 2px dashed var(--mag); background: transparent; }
 .pg-node.edit .react-flow__handle.pg-drop.connectingto, .pg-node.edit .react-flow__handle.pg-drop.valid { background: color-mix(in srgb, var(--mag) 12%, transparent); }
+/* A run on the canvas (PlaygroundRun.tsx): how many items went through each step and along each connection, one item's path lit, the rest dim. */
+.pg-node { position: relative; }
+.pg-count { position: absolute; top: -10px; right: -8px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px;
+  background: var(--mag); color: var(--on-plum); font-size: 12px; font-weight: 700; line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
+.pg-node.lit { outline: 3px solid var(--mag); outline-offset: 2px; }
+.pg-node.dim { opacity: 0.45; }
+.pg-canvas .react-flow__edge.lit path { stroke: var(--mag); stroke-width: 3; stroke-dasharray: none; }
+.pg-canvas .react-flow__edge.dim, .pg-canvas .react-flow__edge.unused { opacity: 0.4; }
+.pg-meter { display: grid; gap: 4px; margin: 0 0 12px; font-weight: 600; font-size: 14px; }
+.pg-meter progress { width: 100%; height: 10px; accent-color: var(--mag); }
+.pg-side .segments { margin: 0 0 10px; }
+.pg-results tr.differs td { background: var(--warn-bg); }
+.pg-results tr.picked td { box-shadow: inset 0 2px 0 var(--mag), inset 0 -2px 0 var(--mag); }
+.pg-results td button.link { text-align: left; font-size: 13px; color: var(--plum); }
+.pg-same { color: var(--soft); }
+.pg-diff { display: inline-block; margin-bottom: 3px; padding: 1px 7px; border-radius: 6px; background: var(--warn); color: var(--card); font-size: 12px; font-weight: 650; }
+.pg-theirs { min-width: 200px; }
